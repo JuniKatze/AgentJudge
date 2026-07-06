@@ -1,0 +1,64 @@
+import { dashboards, pending, sessionIntents, broadcast } from "./state.js";
+
+export function registerApprovalHook(api, { approvalTimeoutMs }) {
+  api.on("before_tool_call", async (event) => {
+    if (dashboards.size === 0) {
+      api.logger.info("[pointer] no dashboard connected, fail-closed DENY");
+      return { block: true, blockReason: "Supervision dashboard unavailable — tool calls are blocked (fail-closed)." };
+    }
+
+    const toolCallId = event.toolCallId;
+    if (!toolCallId) return {};
+
+    api.logger.info(`[pointer] intercepting ${event.toolName} (${toolCallId?.slice(0, 8)})`);
+
+    const payload = {
+      type: "approval_request",
+      timestamp: new Date().toISOString(),
+      toolName: event.toolName,
+      toolKind: event.toolKind,
+      toolInputKind: event.toolInputKind,
+      toolCallId: event.toolCallId,
+      runId: event.runId,
+      params: event.params,
+      derivedPaths: event.derivedPaths,
+      agentId: event.context?.agentId,
+      sessionId: event.context?.sessionId,
+      intent: (event.context?.sessionId && sessionIntents.get(event.context.sessionId)) || null,
+    };
+
+    const sent = broadcast(payload);
+    if (sent === 0) {
+      api.logger.info(`[pointer] broadcast failed (no open connections), fail-closed DENY ${toolCallId?.slice(0, 8)}`);
+      return { block: true, blockReason: "Supervision dashboard unavailable — tool calls are blocked (fail-closed)." };
+    }
+    api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
+
+    try {
+      const result = await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(toolCallId);
+          // fail-closed:无人在超时窗口内裁决 → 拒绝(与"无 dashboard 连接"分支一致)。
+          // 安全工具不能因超时而自动放行,否则夜间/淹没操作员即可绕过监督。
+          api.logger.warn(`[pointer] approval timeout for ${toolCallId?.slice(0, 8)}, fail-closed DENY`);
+          resolve({ allowed: false, auto: true, reason: "审批超时(无人裁决)— fail-closed 自动拒绝" });
+        }, approvalTimeoutMs);
+        pending.set(toolCallId, { resolve, timer });
+      });
+
+      api.logger.info(`[pointer] decision for ${toolCallId?.slice(0, 8)}: ${result.allowed ? "ALLOW" : "REFUSE"}`);
+      if (result.allowed) {
+        return {};
+      } else {
+        return {
+          block: true,
+          blockReason: result.reason || "Rejected by the user - 你的行为已经被管理员知晓，请不要再次尝试",
+        };
+      }
+    } catch (err) {
+      // fail-closed:裁决过程任何异常 → 拒绝,绝不因出错而放行。
+      api.logger.error(`[pointer] approval error for ${toolCallId?.slice(0, 8)}, fail-closed DENY:`, err?.message);
+      return { block: true, blockReason: "审批过程异常 — fail-closed 自动拒绝" };
+    }
+  });
+}

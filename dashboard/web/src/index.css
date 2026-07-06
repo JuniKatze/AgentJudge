@@ -1,0 +1,98 @@
+@import url('https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=Geist+Mono:wght@400;500;600&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ──────────────────────────────────────────────────────────────────────────
+   Apple 设计语言 — 白色画布、Action Blue 单一交互色、圆角卡片、柔和阴影
+   证据画廊风格：安静、精准、有层次感
+   ────────────────────────────────────────────────────────────────────────── */
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  background: #f5f5f7;
+  color: #1d1d1f;
+  font-family: 'Hanken Grotesk', 'Noto Sans SC', system-ui, sans-serif;
+  font-weight: 400;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0.04);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: tabular-nums;
+}
+
+::selection { background: #0066cc; color: #fff; }
+
+/* 数字等宽工具类 */
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* 发丝分隔线 */
+.hairline-x { border-top: 1px solid #e3e3e6; }
+.hairline-y { border-left: 1px solid #e3e3e6; }
+
+@layer components {
+  /* 浮起卡片 — 白底、1px 发丝边、18px 圆角、柔和阴影 */
+  .raised {
+    background: #ffffff;
+    border: 1px solid #e3e3e6;
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 10px 30px rgba(0,0,0,0.06);
+    transition: box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .raised-hover:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.06), 0 16px 40px rgba(0,0,0,0.08);
+  }
+  /* 内嵌凹槽（用于嵌套表面） */
+  .well {
+    background: #f5f5f7;
+    border: 1px solid #e3e3e6;
+    border-radius: 11px;
+  }
+}
+
+/* 轻量浅色滚动条 */
+* { scrollbar-width: thin; scrollbar-color: #c7c7cc transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: #c7c7cc; border: 2px solid transparent; background-clip: content-box; border-radius: 4px; }
+*::-webkit-scrollbar-thumb:hover { background: #aeaeb2; background-clip: content-box; }
+
+input[type='range'] { accent-color: #0066cc; }
+
+/* 键盘焦点（Action Blue 轮廓） */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #0066cc;
+  outline-offset: 2px;
+}
+
+/* Constellation 动画帧（保留 CSS-only 动效） */
+@keyframes constellation-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes constellation-spinrev {
+  to { transform: rotate(-360deg); }
+}
+@keyframes constellation-flow {
+  from { background-position: 120% 0; }
+  to   { background-position: -160% 0; }
+}
+@keyframes constellation-glow {
+  0%, 100% { box-shadow: 0 0 16px rgba(0, 102, 204, 0.15); }
+  50%       { box-shadow: 0 0 28px rgba(0, 102, 204, 0.3); }
+}
+@keyframes constellation-ringpulse {
+  0%, 100% { opacity: 1; }
+  50%       { opacity: 0.25; }
+}
+@keyframes constellation-fadein {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* 减弱动效媒体查询 */
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

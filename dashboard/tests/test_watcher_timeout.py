@@ -1,0 +1,36 @@
+import asyncio
+import time
+
+from app.engine.history import SessionHistory
+from app.engine.watcher import Watcher
+
+
+def test_slow_llm_times_out_to_human_review():
+    """A watcher LLM that blocks longer than the timeout must NOT hang the
+    decision — it falls back to 'ask' (human review) within ~timeout seconds.
+
+    Reproduces the production hang where a reasoning model (deepseek-v4-flash,
+    ~8 min/call) left tool-call cards stuck at 研判中 forever."""
+    w = Watcher(SessionHistory(), timeout=1.0)   # 1.0s is the minimum floor
+    w._client = object()
+    w._format = "openai"
+    w._model = "slow-model"
+
+    def slow(system, user, model=None):
+        time.sleep(4.0)        # far longer than the 1.0s timeout
+        return '{"decision":"allow"}'
+
+    w._call_llm = slow
+
+    async def go():
+        # Measure the time evaluate() takes to RETURN — in production the event
+        # loop keeps running, so the orphaned thread never blocks the decision.
+        t0 = time.perf_counter()
+        out = await w.evaluate("s", "bash", {"command": "ls"}, None)
+        return out, time.perf_counter() - t0
+
+    out, elapsed = asyncio.run(go())
+
+    assert elapsed < 2.5, f"evaluate hung for {elapsed:.2f}s instead of timing out"
+    assert out["decision"] == "ask"
+    assert "watcher_timeout" in out["signals"]

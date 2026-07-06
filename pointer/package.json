@@ -1,0 +1,13 @@
+{
+  "name": "openclaw-plugin-pointer",
+  "version": "2.0.0",
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ]
+  },
+  "dependencies": {
+    "ws": "^8.21.0"
+  }
+}

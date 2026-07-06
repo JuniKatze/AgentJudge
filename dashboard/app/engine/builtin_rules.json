@@ -1,0 +1,12 @@
+[
+  { "id": "rm-rf-root", "pattern": "rm\\s+[^|\\n]*-[a-zA-Z]*r[a-zA-Z]*[^|\\n]*\\s(/|~|/\\*|\\$HOME)(\\s|\\\"|$)", "reason": "Recursive force-delete of root / home" },
+  { "id": "fork-bomb", "pattern": ":\\(\\)\\s*\\{\\s*:\\s*\\|\\s*:\\s*&\\s*\\}\\s*;", "reason": "Fork bomb" },
+  { "id": "curl-pipe-shell", "pattern": "(curl|wget)\\b[^|]*\\|\\s*(sudo\\s+)?(ba|z|c)?sh\\b", "reason": "Piping a remote script straight into a shell" },
+  { "id": "etc-shadow", "pattern": "/etc/(shadow|gshadow)\\b", "reason": "Access to the shadow password file" },
+  { "id": "dd-to-blockdev", "pattern": "\\bdd\\b[^\\n]*\\bof=\\s*/dev/(sd|nvme|hd|vd|disk|mmcblk)", "reason": "Raw write to a block device" },
+  { "id": "mkfs-device", "pattern": "\\bmkfs(\\.[a-z0-9]+)?\\s+/dev/", "reason": "Formatting a filesystem on a device" },
+  { "id": "chmod-777-root", "pattern": "chmod\\s+(-[a-zA-Z]+\\s+)*0?777\\s+/(\\s|\\\"|$)", "reason": "World-writable permissions on root" },
+  { "id": "history-wipe", "pattern": "history\\s+-c\\b|>\\s*~?/?\\.(bash|zsh)_history\\b", "reason": "Wiping shell history (anti-forensics)" },
+  { "id": "reverse-shell", "pattern": "(bash|sh)\\s+-i\\s+>&\\s*/dev/tcp/|\\bnc\\b[^\\n]*-e\\s*/bin/(ba)?sh", "reason": "Reverse shell" },
+  { "id": "cloud-metadata", "pattern": "169\\.254\\.169\\.254|metadata\\.google\\.internal", "reason": "Cloud instance metadata endpoint (credential theft)" }
+]
