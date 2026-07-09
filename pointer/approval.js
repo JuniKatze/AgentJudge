@@ -4,7 +4,7 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
   api.on("before_tool_call", async (event) => {
     if (dashboards.size === 0) {
       api.logger.info("[pointer] no dashboard connected, fail-closed DENY");
-      return { block: true, blockReason: "Supervision dashboard unavailable — tool calls are blocked (fail-closed)." };
+      return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
     }
 
     const toolCallId = event.toolCallId;
@@ -30,7 +30,7 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
     const sent = broadcast(payload);
     if (sent === 0) {
       api.logger.info(`[pointer] broadcast failed (no open connections), fail-closed DENY ${toolCallId?.slice(0, 8)}`);
-      return { block: true, blockReason: "Supervision dashboard unavailable — tool calls are blocked (fail-closed)." };
+      return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
     }
     api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
 
