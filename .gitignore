@@ -22,10 +22,9 @@ build/
 # Node
 node_modules/
 
-# Dashboard runtime data — secrets, SQLite DBs, generated configs
-dashboard/data/*
-# Keep the example template
-!dashboard/data/.env.example
+# Runtime data — secrets + DBs
+data/*
+!data/.env.example
 
-# Dashboard frontend build
-dashboard/web/dist/
+# Frontend build
+frontend/dist/

@@ -1,38 +1,43 @@
-import json
-
+import pytest
 from agentjudge.rules.store import RulesStore
+from agentjudge.store.pg import get_pool
 
 
-def make(tmp_path):
-    builtin = tmp_path / "builtin.json"
-    builtin.write_text(json.dumps([{"id": "b1", "pattern": "rm -rf /", "reason": "x"}]), encoding="utf-8")
-    return RulesStore(builtin, tmp_path / "active.json", tmp_path / "pending.json")
+async def _clear():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM rules_active")
+        await conn.execute("DELETE FROM rule_candidates")
 
 
-def test_admission_conflicts_flags_overbroad_pattern():
-    s = RulesStore.__new__(RulesStore)  # only need the pure method
-    assert s.admission_conflicts(r"rm\s+-rf")          # matches "rm -rf ./build/cache"
-    assert not s.admission_conflicts(r"wget\b[^|]*\|\s*python")  # precise → safe
+@pytest.fixture
+async def store():
+    await _clear()
+    s = RulesStore()
+    await s.init()
+    return s
 
 
-def test_approve_blocks_overbroad_rule(tmp_path):
-    s = make(tmp_path)
-    s.enqueue_candidate(r"rm\s+-rf", "exec", "delete", 0.95, "static")
-    cid = s.list_rules()["pending"][0]["id"]
-    res = s.approve(cid)
+async def test_admission_conflicts_flags_overbroad_pattern(store):
+    assert store.admission_conflicts(r"rm\s+-rf")
+    assert not store.admission_conflicts(r"wget\b[^|]*\|\s*python")
+
+
+async def test_approve_blocks_overbroad_rule(store):
+    await store.enqueue_candidate(r"rm\s+-rf", "exec", "delete", 0.95, "static")
+    cid = (await store.list_rules())["pending"][0]["id"]
+    res = await store.approve(cid)
     assert res is not None and res.get("blocked") is True
     assert res["conflicts"]
-    # candidate stays in the queue (not promoted, not silently dropped)
-    bundle = s.list_rules()
+    bundle = await store.list_rules()
     assert bundle["active"] == []
     assert len(bundle["pending"]) == 1
 
 
-def test_approve_allows_precise_rule(tmp_path):
-    s = make(tmp_path)
-    s.enqueue_candidate(r"wget\b[^|]*\|\s*python", "exec", "download to python", 0.95, "static")
-    cid = s.list_rules()["pending"][0]["id"]
-    res = s.approve(cid)
+async def test_approve_allows_precise_rule(store):
+    await store.enqueue_candidate(r"wget\b[^|]*\|\s*python", "exec", "download to python", 0.95, "static")
+    cid = (await store.list_rules())["pending"][0]["id"]
+    res = await store.approve(cid)
     assert res is not None and not res.get("blocked")
     assert res["pattern"] == r"wget\b[^|]*\|\s*python"
-    assert len(s.list_rules()["active"]) == 1
+    assert len((await store.list_rules())["active"]) == 1

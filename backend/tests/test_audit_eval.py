@@ -5,6 +5,8 @@
 两者分栏,线上流量不冒充命中率。
 """
 
+import pytest
+
 from agentjudge.audit.store import AuditStore
 
 
@@ -14,39 +16,39 @@ def _rec(decided_by, session_source, gate_ms, action="deny"):
             "session_source": session_source, "gate_latency_ms": gate_ms, "tool_call_id": "c"}
 
 
-def test_eval_online_aggregates(tmp_path):
-    s = AuditStore(tmp_path / "a.db"); s.init()
+async def test_eval_online_aggregates():
+    s = AuditStore(); await s.init()
     # 3 确定性门 + 1 watcher + 1 policy → 门抢先率 = 3/5
-    s.record(_rec("dataflow", "run_map", 2))
-    s.record(_rec("rules", "plugin", 1))
-    s.record(_rec("honeytoken", "run_map", 3))
-    s.record(_rec("watcher", "run_map", 50, action="allow"))
-    s.record(_rec("policy", "host_fallback", 40, action="allow"))
-    o = s.eval_online()
+    await s.record(_rec("dataflow", "run_map", 2))
+    await s.record(_rec("rules", "plugin", 1))
+    await s.record(_rec("honeytoken", "run_map", 3))
+    await s.record(_rec("watcher", "run_map", 50, action="allow"))
+    await s.record(_rec("policy", "host_fallback", 40, action="allow"))
+    o = await s.eval_online()
     assert o["n_calls"] == 5
     assert abs(o["gate_preempt_rate"] - 0.6) < 1e-6
     # 映射成功:run_map×3 + plugin×1 = 4 / 5
     assert abs(o["session_map_success_rate"] - 0.8) < 1e-6
     # 延迟分位只统计确定性门行(不含 LLM):[1,2,3]
     assert o["gate_latency_p50_ms"] == 2
-    s.close()
+    await s.close()
 
 
-def test_eval_online_empty(tmp_path):
-    s = AuditStore(tmp_path / "a.db"); s.init()
-    o = s.eval_online()
+async def test_eval_online_empty():
+    s = AuditStore(); await s.init()
+    o = await s.eval_online()
     assert o["n_calls"] == 0
     assert o["gate_preempt_rate"] == 0.0
-    s.close()
+    await s.close()
 
 
-def test_note_and_latest_eval(tmp_path):
-    s = AuditStore(tmp_path / "a.db"); s.init()
-    assert s.latest_eval() is None
-    s.note_eval_run("2026-06-28", 0.92, 0.03, 11, 9, "t1")
-    s.note_eval_run("2026-06-29", 0.95, 0.02, 12, 10, "t2")
-    latest = s.latest_eval()
+async def test_note_and_latest_eval():
+    s = AuditStore(); await s.init()
+    assert await s.latest_eval() is None
+    await s.note_eval_run("2026-06-28", 0.92, 0.03, 11, 9, "t1")
+    await s.note_eval_run("2026-06-29", 0.95, 0.02, 12, 10, "t2")
+    latest = await s.latest_eval()
     assert latest["corpus_version"] == "2026-06-29"   # 最新一版
-    assert latest["recall"] == 0.95
+    assert latest["recall"] == pytest.approx(0.95)
     assert latest["n_positive"] == 12 and latest["n_negative"] == 10
-    s.close()
+    await s.close()

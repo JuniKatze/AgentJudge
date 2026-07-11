@@ -1,13 +1,10 @@
 """Tests for SkillStore — Part 1 of Task A4+A5.
 
-使用 tmp_path 隔离每个测试的 sqlite 文件。
+使用 PostgreSQL async store。
 """
 import pytest
-from pathlib import Path
-from datetime import datetime
 
 from agentjudge.skill.contract import SkillContract
-from agentjudge.skill.store import SkillStore
 
 
 # ── 构造测试用 contract ────────────────────────────────────────────────────────
@@ -40,16 +37,13 @@ def _make_findings() -> list[dict]:
 
 # ── 测试 1: upsert 后 get 返回完整的 contract + risk + status ─────────────────
 
-def test_upsert_then_get_returns_contract_risk_status(tmp_path):
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
-
+async def test_upsert_then_get_returns_contract_risk_status(skill_store):
     contract = _make_contract("alpha", "hash-aaa")
     findings = _make_findings()
 
-    store.upsert(contract, findings, "high")
+    await skill_store.upsert(contract, findings, "high")
 
-    result = store.get("alpha")
+    result = await skill_store.get("alpha")
     assert result is not None, "get() 应当返回已 upsert 的 skill"
 
     # contract 应当能够 round-trip
@@ -68,19 +62,14 @@ def test_upsert_then_get_returns_contract_risk_status(tmp_path):
     assert result["risk"] == "high"
     assert result["status"] == "active"
 
-    store.close()
-
 
 # ── 测试 2: 同名再次 upsert 新 hash → get 反映最新 hash ───────────────────────
 
-def test_re_upsert_with_new_hash_updates_get(tmp_path):
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
+async def test_re_upsert_with_new_hash_updates_get(skill_store):
+    await skill_store.upsert(_make_contract("beta", "hash-v1"), [], "low")
+    await skill_store.upsert(_make_contract("beta", "hash-v2"), _make_findings(), "critical")
 
-    store.upsert(_make_contract("beta", "hash-v1"), [], "low")
-    store.upsert(_make_contract("beta", "hash-v2"), _make_findings(), "critical")
-
-    result = store.get("beta")
+    result = await skill_store.get("beta")
     assert result is not None
     # 应反映最新的 hash
     assert result["hash"] == "hash-v2"
@@ -88,18 +77,13 @@ def test_re_upsert_with_new_hash_updates_get(tmp_path):
     assert result["status"] == "active"
     assert len(result["findings"]) == 1
 
-    store.close()
-
 
 # ── 测试 3: list() 包含已 upsert 的 skill ─────────────────────────────────────
 
-def test_list_includes_upserted_skill(tmp_path):
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
+async def test_list_includes_upserted_skill(skill_store):
+    await skill_store.upsert(_make_contract("epsilon", "hash-eps"), [], "low")
 
-    store.upsert(_make_contract("epsilon", "hash-eps"), [], "low")
-
-    items = store.list()
+    items = await skill_store.list()
     assert len(items) >= 1
     names = [item["name"] for item in items]
     assert "epsilon" in names
@@ -110,31 +94,21 @@ def test_list_includes_upserted_skill(tmp_path):
     assert "status" in item
     assert "hash" in item
 
-    store.close()
-
 
 # ── 测试 5: get_by_hash ────────────────────────────────────────────────────────
 
-def test_get_by_hash_returns_correct_skill(tmp_path):
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
+async def test_get_by_hash_returns_correct_skill(skill_store):
+    await skill_store.upsert(_make_contract("zeta", "unique-hash-999"), [], "low")
 
-    store.upsert(_make_contract("zeta", "unique-hash-999"), [], "low")
-
-    result = store.get_by_hash("unique-hash-999")
+    result = await skill_store.get_by_hash("unique-hash-999")
     assert result is not None
     assert result["contract"]["skill"] == "zeta"
 
     # 不存在的哈希返回 None
-    assert store.get_by_hash("nonexistent") is None
-
-    store.close()
+    assert await skill_store.get_by_hash("nonexistent") is None
 
 
 # ── 测试 6: 不存在的 skill 返回 None ──────────────────────────────────────────
 
-def test_get_nonexistent_returns_none(tmp_path):
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
-    assert store.get("no-such-skill") is None
-    store.close()
+async def test_get_nonexistent_returns_none(skill_store):
+    assert await skill_store.get("no-such-skill") is None

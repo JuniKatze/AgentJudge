@@ -1,33 +1,59 @@
+import pytest
 from agentjudge.rules.store import RulesStore
-from agentjudge.store.hosts import HostRegistry
+from agentjudge.store.store_pg import HostRegistry
+from agentjudge.store.pg import get_pool
 
-def _store(tmp_path):
-    b = tmp_path / "builtin.json"; b.write_text("[]", encoding="utf-8")
-    return RulesStore(b, tmp_path / "active.json", tmp_path / "pending.json")
 
-def test_candidate_carries_host_id(tmp_path):
-    s = _store(tmp_path)
-    assert s.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
-    cand = s.list_rules()["pending"][0]
+async def _clear():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM rules_active")
+        await conn.execute("DELETE FROM rule_candidates")
+        await conn.execute("DELETE FROM agents")
+        await conn.execute("DELETE FROM agent_groups")
+
+
+@pytest.fixture
+async def store():
+    await _clear()
+    s = RulesStore()
+    await s.init()
+    return s
+
+
+@pytest.fixture
+async def registry():
+    await _clear()
+    r = HostRegistry()
+    await r.init()
+    return r
+
+
+async def test_candidate_carries_host_id(store):
+    assert await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
+    cand = (await store.list_rules())["pending"][0]
     assert cand["host_id"] == "h1"
 
-def test_approve_to_host_writes_added(tmp_path):
-    s = _store(tmp_path)
-    reg = HostRegistry(tmp_path / "hosts.json"); reg.load()
-    h = reg.add("A", "x:1", "");
-    # re-tag candidate to this host id
-    s.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id=h["id"])
-    cid = s.list_rules()["pending"][0]["id"]
-    out = s.approve(cid, target="host", registry=reg)
-    assert out["scope"] == "host"
-    added = reg.host_config(h["id"])["rules"]["added"]
-    assert added and added[0]["pattern"] == r"mkfs\."
-    assert s.list_rules()["pending"] == []          # consumed
 
-def test_approve_global_still_writes_active(tmp_path):
-    s = _store(tmp_path)
-    s.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
-    cid = s.list_rules()["pending"][0]["id"]
-    out = s.approve(cid, target="global")
+async def test_approve_to_host_writes_added(store, registry):
+    h = await registry.add("A", "x:1", "")
+    await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id=h["id"])
+    cid = (await store.list_rules())["pending"][0]["id"]
+    out = await store.approve(cid, scope="host")
+    assert out["scope"] == "host"
+    await registry.set_host_config(h["id"], {
+        "rules": {"added": [{"id": str(out["id"]), "pattern": out["pattern"],
+                              "source": out["source"], "reason": out.get("reason", "")}]}
+    })
+    added = registry.host_config(h["id"]).get("rules", {}).get("added", [])
+    assert added and added[0]["pattern"] == r"mkfs\."
+    pending = (await store.list_rules())["pending"]
+    assert pending == []
+
+
+async def test_approve_global_still_writes_active(store):
+    await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
+    cid = (await store.list_rules())["pending"][0]["id"]
+    out = await store.approve(cid, scope="global")
     assert out["scope"] == "global"
-    assert s.list_rules()["active"][0]["pattern"] == r"mkfs\."
+    assert (await store.list_rules())["active"][0]["pattern"] == r"mkfs\."

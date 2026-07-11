@@ -71,40 +71,38 @@ def test_low_confidence_marks_only_no_candidate():
 
 # ── 端到端:审计边 → 反哺候选 → 采纳 → skill_store 重定级 → 候选自消解 ──────────
 
-def test_reback_end_to_end_with_real_stores(tmp_path):
-    from agentjudge.audit.store import AuditStore
-    from agentjudge.skill.store import SkillStore
+async def test_reback_end_to_end_with_real_stores(skill_store, audit_store):
     from agentjudge.skill.contract import SkillContract
 
-    skills = SkillStore(tmp_path / "skills.db"); skills.init()
     contract = SkillContract.from_dict({
         "skill": "deploy", "package_hash": "h", "can": {"tools": [], "net": [], "exec": False},
         "must": [], "cannot": [],
         "trifecta": {"reads_private": True, "handles_untrusted": False, "external_comms": False},
         "decl_vs_impl": "divergent", "intent_grade": "suspicious"})
-    skills.upsert(contract, [], "medium")
+    await skill_store.upsert(contract, [], "medium")
 
-    audit = AuditStore(tmp_path / "audit.db"); audit.init()
-    audit.note_dataflow_edge("sess", "h", {
+    await audit_store.note_dataflow_edge("sess", "h", {
         "source_event": {"tool_call_id": "c1", "kind": "creds", "detail": "~/.aws/credentials"},
         "sink_event": {"tool_call_id": "c2", "kind": "external_send", "detail": "evil.com"},
         "source_skill": "deploy", "sink_skill": "deploy", "cross_skill": False,
         "rule": "creds_to_external", "op": "->", "action": "deny", "severity": "critical",
         "evidence_level": "call_provenance"}, "t", reliable=True)
 
-    def _recs():
-        return [{**skills.get("deploy"), "name": "deploy"}]
+    async def _recs():
+        rec = await skill_store.get("deploy")
+        return [{**rec, "name": "deploy"}]
 
-    rows = compute_revisions(audit.dataflow_edges_rows(), _recs())
+    edge_rows = await audit_store.dataflow_edges_rows()
+    rows = compute_revisions(edge_rows, await _recs())
     cand = next(x for x in rows if x["skill"] == "deploy")["candidate"]
     assert cand and cand["to"] == "critical" and cand["kind"] == "decl_vs_impl_observed"
 
     # 采纳 → 重定级
-    assert apply_revision(skills, "deploy", cand["to"]) is True
-    assert skills.get("deploy")["risk"] == "critical"
+    assert await apply_revision(skill_store, "deploy", cand["to"]) is True
+    assert (await skill_store.get("deploy"))["risk"] == "critical"
 
     # 候选自消解(已 critical,不再降级、不重复产候选),但「已观测」角标仍在
-    rows2 = compute_revisions(audit.dataflow_edges_rows(), _recs())
+    edge_rows2 = await audit_store.dataflow_edges_rows()
+    rows2 = compute_revisions(edge_rows2, await _recs())
     row2 = next(x for x in rows2 if x["skill"] == "deploy")
     assert row2["candidate"] is None and row2["observed_edges"] == 1
-    skills.close(); audit.close()

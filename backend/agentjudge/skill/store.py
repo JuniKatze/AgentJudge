@@ -1,22 +1,24 @@
-"""AgentJudge 合约持久化存储 — 使用独立的 skills.db（与 audit.db 解耦）。
+"""AgentJudge 合约持久化存储（PostgreSQL 后端）。
+
+与 skill/store.py（SQLite）接口一致，但所有方法均为 async，使用 agentjudge.store.pg 连接池。
 
 两张表：
 - skill_info: 每个 skill 的基本信息，name UNIQUE，hash/risk/status/updated_at
-- skill_contract: 每次 upsert 追加一条合约行，关联 skill_id
+- skill_contract: 每次 upsert 追加一条合约行，关联 skill_id，can/must/cannot/trifecta/findings/detail 均用 JSONB
 """
 
 import json
-import sqlite3
-import threading
 from datetime import datetime, timezone
-from pathlib import Path
 
+import asyncpg
+
+from agentjudge.store.pg import get_pool
 from .contract import SkillContract
 
-# ── Schema ────────────────────────────────────────────────────────────────────
-_SCHEMA = """
+# ── DDL ─────────────────────────────────────────────────────────────────────────
+_DDL = """
 CREATE TABLE IF NOT EXISTS skill_info (
-    skill_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill_id   SERIAL PRIMARY KEY,
     name       TEXT UNIQUE NOT NULL,
     version    TEXT,
     hash       TEXT,
@@ -24,90 +26,87 @@ CREATE TABLE IF NOT EXISTS skill_info (
     status     TEXT,
     updated_at TEXT
 );
+
 CREATE TABLE IF NOT EXISTS skill_contract (
-    contract_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    contract_id  SERIAL PRIMARY KEY,
     skill_id     INTEGER NOT NULL,
-    can          TEXT,
-    must         TEXT,
-    cannot       TEXT,
-    trifecta     TEXT,
+    can          JSONB,
+    must         JSONB,
+    cannot       JSONB,
+    trifecta     JSONB,
     decl_vs_impl TEXT,
     intent_grade TEXT,
-    findings     TEXT,
-    detail       TEXT,
+    findings     JSONB,
+    detail       JSONB,
     created_at   TEXT,
     FOREIGN KEY (skill_id) REFERENCES skill_info(skill_id)
 );
+
 CREATE INDEX IF NOT EXISTS idx_contract_skill_id ON skill_contract(skill_id);
 """
 
 
 class SkillStore:
-    def __init__(self, path: Path):
-        self._path = path
-        self._lock = threading.Lock()
-        self._conn: sqlite3.Connection | None = None
+    """PostgreSQL 版 SkillStore。所有方法均为 async，通过 get_pool() 获取连接。"""
 
-    def init(self) -> None:
+    def __init__(self) -> None:
+        self._ready = False
+
+    async def init(self) -> None:
         """建表（不存在则创建）。"""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        with self._lock:
-            self._conn.executescript(_SCHEMA)
-            self._migrate_detail_column()
-            self._conn.commit()
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(_DDL)
+        self._ready = True
 
-    def _migrate_detail_column(self) -> None:
-        """旧库（detail 列出现前建的）补列：CREATE IF NOT EXISTS 不会给已存在表加列。
-        必须在持有 self._lock 时调用。"""
-        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(skill_contract)")}
-        if "detail" not in cols:
-            self._conn.execute("ALTER TABLE skill_contract ADD COLUMN detail TEXT")
+    async def close(self) -> None:
+        """No-op for PG — the pool is managed externally via ``close_pool()``."""
+        pass
 
-    def upsert(self, contract: SkillContract, findings: list[dict], risk: str) -> None:
+    async def upsert(self, contract: SkillContract, findings: list[dict], risk: str) -> None:
         """插入或替换 skill_info，并追加一条新的 skill_contract 行。"""
-        if self._conn is None:
-            return
+        pool = await get_pool()
         now = datetime.now(timezone.utc).isoformat()
-        with self._lock:
-            # 先 upsert skill_info，状态重置为 active
-            self._conn.execute(
-                """
-                INSERT INTO skill_info (name, version, hash, risk, status, updated_at)
-                VALUES (?, '', ?, ?, 'active', ?)
-                ON CONFLICT(name) DO UPDATE SET
-                    hash       = excluded.hash,
-                    risk       = excluded.risk,
-                    status     = 'active',
-                    updated_at = excluded.updated_at
-                """,
-                (contract.skill, contract.package_hash, risk, now),
-            )
-            # 拿到 skill_id
-            row = self._conn.execute(
-                "SELECT skill_id FROM skill_info WHERE name = ?", (contract.skill,)
-            ).fetchone()
-            skill_id = row["skill_id"]
 
-            # 追加一条合约行（detail 承载证据链/治理产物，summary 列保持原形状）
-            detail = json.dumps({
-                "capabilities": contract.capabilities,
-                "taint": contract.taint,
-                "recommendations": contract.recommendations,
-                "dicv_items": contract.dicv_items,
-                "injection_alert": contract.injection_alert,
-                "risk_subscores": contract.risk_subscores,
-                "decl_source": contract.decl_source,
-                "trifecta_evidence": contract.trifecta_evidence,
-            })
-            self._conn.execute(
-                """
-                INSERT INTO skill_contract
-                    (skill_id, can, must, cannot, trifecta, decl_vs_impl, intent_grade, findings, detail, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
+        detail = {
+            "capabilities": contract.capabilities,
+            "taint": contract.taint,
+            "recommendations": contract.recommendations,
+            "dicv_items": contract.dicv_items,
+            "injection_alert": contract.injection_alert,
+            "risk_subscores": contract.risk_subscores,
+            "decl_source": contract.decl_source,
+            "trifecta_evidence": contract.trifecta_evidence,
+        }
+
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                # upsert skill_info，状态重置为 active
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO skill_info (name, version, hash, risk, status, updated_at)
+                    VALUES ($1, '', $2, $3, 'active', $4)
+                    ON CONFLICT (name) DO UPDATE SET
+                        hash       = EXCLUDED.hash,
+                        risk       = EXCLUDED.risk,
+                        status     = 'active',
+                        updated_at = EXCLUDED.updated_at
+                    RETURNING skill_id
+                    """,
+                    contract.skill,
+                    contract.package_hash,
+                    risk,
+                    now,
+                )
+                skill_id = row["skill_id"]
+
+                # 追加一条合约行
+                await conn.execute(
+                    """
+                    INSERT INTO skill_contract
+                        (skill_id, can, must, cannot, trifecta, decl_vs_impl, intent_grade, findings, detail, created_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    """,
                     skill_id,
                     json.dumps(contract.can),
                     json.dumps(contract.must),
@@ -116,86 +115,85 @@ class SkillStore:
                     contract.decl_vs_impl,
                     contract.intent_grade,
                     json.dumps(findings),
-                    detail,
+                    json.dumps(detail),
                     now,
-                ),
-            )
-            self._conn.commit()
+                )
 
-    def get(self, skill_name: str) -> dict | None:
+    async def get(self, skill_name: str) -> dict | None:
         """按名称查询 skill，返回 {contract, findings, risk, status, hash} 或 None。"""
-        if self._conn is None:
-            return None
-        # 在同一把锁内完成 skill_info + skill_contract 两次查询，消除 TOCTOU 窗口
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM skill_info WHERE name = ?", (skill_name,)
-            ).fetchone()
-            if row is None:
-                return None
-            return self._assemble_locked(dict(row))
+        pool = await get_pool()
 
-    def get_by_hash(self, package_hash: str) -> dict | None:
+        async with pool.acquire() as conn:
+            info = await conn.fetchrow(
+                "SELECT * FROM skill_info WHERE name = $1", skill_name
+            )
+            if info is None:
+                return None
+            return await self._assemble(conn, dict(info))
+
+    async def get_by_hash(self, package_hash: str) -> dict | None:
         """按 package_hash 查询 skill，返回最近一条或 None。"""
-        if self._conn is None:
-            return None
-        # 在同一把锁内完成 skill_info + skill_contract 两次查询，消除 TOCTOU 窗口
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM skill_info WHERE hash = ? ORDER BY skill_id DESC LIMIT 1",
-                (package_hash,),
-            ).fetchone()
-            if row is None:
-                return None
-            return self._assemble_locked(dict(row))
+        pool = await get_pool()
 
-    def list(self) -> list[dict]:
+        async with pool.acquire() as conn:
+            info = await conn.fetchrow(
+                "SELECT * FROM skill_info WHERE hash = $1 ORDER BY skill_id DESC LIMIT 1",
+                package_hash,
+            )
+            if info is None:
+                return None
+            return await self._assemble(conn, dict(info))
+
+    async def list(self) -> list[dict]:
         """返回所有 skill 的摘要列表（newest first），每项 {name, risk, status, hash}。"""
-        if self._conn is None:
-            return []
-        with self._lock:
-            rows = self._conn.execute(
+        pool = await get_pool()
+
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
                 "SELECT name, risk, status, hash FROM skill_info ORDER BY skill_id DESC"
-            ).fetchall()
+            )
         return [dict(r) for r in rows]
 
-    def close(self) -> None:
-        if self._conn is not None:
-            self._conn.close()
-            self._conn = None
+    # ── 内部辅助 ──────────────────────────────────────────────────────────────────
 
-    # ── 内部辅助 ──────────────────────────────────────────────────────────────
-
-    def _assemble_locked(self, info_row: dict) -> dict:
+    async def _assemble(self, conn: asyncpg.Connection, info_row: dict) -> dict:
         """将 skill_info 行与最新 skill_contract 行拼装为完整 dict。
 
-        必须在调用方持有 self._lock 时调用，不再重复加锁。
-        若 _conn 已关闭则返回 None。
+        调用方传入已持有的连接，不再重复获取。
         """
-        if self._conn is None:
-            return None
         skill_id = info_row["skill_id"]
-        c_row = self._conn.execute(
-                "SELECT * FROM skill_contract WHERE skill_id = ? ORDER BY contract_id DESC LIMIT 1",
-                (skill_id,),
-            ).fetchone()
+        c_row = await conn.fetchrow(
+            "SELECT * FROM skill_contract WHERE skill_id = $1 ORDER BY contract_id DESC LIMIT 1",
+            skill_id,
+        )
 
         contract_dict: dict = {}
         findings: list = []
         if c_row:
             c = dict(c_row)
+            can = c["can"]
+            must = c["must"]
+            cannot = c["cannot"]
+            trifecta = c["trifecta"]
+            detail_raw = c["detail"]
+            findings_raw = c["findings"]
+
             contract_dict = {
                 "skill": info_row["name"],
                 "package_hash": info_row["hash"],
-                "can": json.loads(c["can"] or "{}"),
-                "must": json.loads(c["must"] or "[]"),
-                "cannot": json.loads(c["cannot"] or "[]"),
-                "trifecta": json.loads(c["trifecta"] or "{}"),
+                "can": json.loads(can) if isinstance(can, str) else (can or {}),
+                "must": json.loads(must) if isinstance(must, str) else (must or []),
+                "cannot": json.loads(cannot) if isinstance(cannot, str) else (cannot or []),
+                "trifecta": json.loads(trifecta) if isinstance(trifecta, str) else (trifecta or {}),
                 "decl_vs_impl": c["decl_vs_impl"],
                 "intent_grade": c["intent_grade"],
             }
-            # detail（证据链/治理产物）展开回 contract_dict；旧行无 detail 列或为空则给默认。
-            detail = json.loads(c["detail"] or "{}") if "detail" in c else {}
+
+            # detail（证据链/治理产物）展开回 contract_dict
+            if isinstance(detail_raw, str):
+                detail = json.loads(detail_raw) if detail_raw else {}
+            else:
+                detail = detail_raw or {}
             contract_dict["capabilities"] = detail.get("capabilities") or []
             contract_dict["taint"] = detail.get("taint") or []
             contract_dict["recommendations"] = detail.get("recommendations") or []
@@ -204,7 +202,11 @@ class SkillStore:
             contract_dict["risk_subscores"] = detail.get("risk_subscores") or {}
             contract_dict["decl_source"] = detail.get("decl_source") or "regex"
             contract_dict["trifecta_evidence"] = detail.get("trifecta_evidence") or {}
-            findings = json.loads(c["findings"] or "[]")
+
+            if isinstance(findings_raw, str):
+                findings = json.loads(findings_raw) if findings_raw else []
+            else:
+                findings = findings_raw or []
 
         return {
             "contract": contract_dict,

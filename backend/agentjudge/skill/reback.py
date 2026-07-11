@@ -36,17 +36,17 @@ def classify_evidence(edges: list[dict]) -> str:
     return "mark"
 
 
-def apply_revision(skill_store, skill: str, to_band: str) -> bool:
+async def apply_revision(skill_store, skill: str, to_band: str) -> bool:
     """采纳一条候选:把该 skill 的 risk 重定级到 to_band(契约/findings 不变,仅升级风险档)。
 
     skill_store 为 duck-type(需 `.get(name)` / `.upsert(contract, findings, risk)`)。
     """
     from agentjudge.skill.contract import SkillContract
-    rec = skill_store.get(skill)
+    rec = await skill_store.get(skill)
     if not rec:
         return False
     contract = SkillContract.from_dict(rec["contract"])
-    skill_store.upsert(contract, rec.get("findings") or [], to_band)
+    await skill_store.upsert(contract, rec.get("findings") or [], to_band)
     return True
 
 

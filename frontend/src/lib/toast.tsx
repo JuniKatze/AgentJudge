@@ -26,9 +26,9 @@ export function toast(msg: string, type: ToastType = 'info') {
 }
 
 const ACCENT: Record<ToastType, string> = {
-  error: 'border-l-sred',
-  ok: 'border-l-sgreen',
-  info: 'border-l-mblue',
+  error: 'border-l-danger',
+  ok: 'border-l-success',
+  info: 'border-l-primary',
 }
 
 export function Toaster() {
@@ -46,7 +46,7 @@ export function Toaster() {
         <div
           key={t.id}
           role="status"
-          className={`pointer-events-auto animate-fade-up border border-line border-l-2 ${ACCENT[t.type]} bg-surf2 px-4 py-2.5 text-[12px] text-ink shadow-lg`}
+          className={`pointer-events-auto animate-fade-up border border-border border-l-2 ${ACCENT[t.type]} bg-card px-4 py-2.5 text-[12px] text-text shadow-lg`}
         >
           {t.msg}
         </div>

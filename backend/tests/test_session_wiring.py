@@ -9,6 +9,7 @@ import json
 
 from agentjudge.engine.dlp import DataFlowGuard
 from agentjudge.engine.pipeline import ApprovalPipeline
+from agentjudge.store.pg import get_pool
 
 
 class FakeHub:
@@ -70,11 +71,19 @@ async def test_cross_run_taint_within_one_session_denies_exfil():
     assert c2 and c2[0][2] == "deny", f"跨 run 同会话的外发应被拒,实际 {c2}"
 
 
-async def test_session_source_recorded_in_audit(tmp_path):
+async def test_session_source_recorded_in_audit():
     """审计行带 session_source(供 KPI 算映射成功率 + 反哺判置信);run_map 命中 → 'run_map'。"""
     from agentjudge.audit.store import AuditStore
-    audit = AuditStore(tmp_path / "audit.db")
-    audit.init()
+    # Clear leftover audit data
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        for t in ("tool_calls", "sessions", "model_runs", "dataflow_edges", "alerts", "audit_tips"):
+            try:
+                await conn.execute(f"DELETE FROM {t}")
+            except Exception:
+                pass
+    audit = AuditStore()
+    await audit.init()
     hub, cluster, watcher = FakeHub(), FakeCluster(), FakeWatcher()
     dlp = DataFlowGuard({"enabled": True, "trustedHosts": []})
     p = ApprovalPipeline(hub, watcher, cluster, FakeRules(), FakePolicy(), audit=audit, dlp=dlp)
@@ -82,11 +91,10 @@ async def test_session_source_recorded_in_audit(tmp_path):
     await p.handle_message("h1", "host", _llm_input("run-1", "sess-7c"))
     await p.handle_message("h1", "host", _request("c1", "run-1", "bash", "ls -la"))
 
-    detail = audit.session_detail("sess-7c")
+    detail = await audit.session_detail("sess-7c")
     assert detail is not None and detail["calls"]
     assert detail["calls"][0]["session_source"] == "run_map"
     assert detail["calls"][0]["gate_latency_ms"] is not None
-    audit.close()
 
 
 async def test_taint_isolated_across_different_sessions():

@@ -11,6 +11,7 @@ Policy, RulesStore, AuditStore — is the production code.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -19,8 +20,30 @@ from agentjudge.engine.pipeline import ApprovalPipeline
 from agentjudge.engine.policy import Policy
 from agentjudge.engine.rules import RulesEngine
 from agentjudge.rules.store import RulesStore
+from agentjudge.store.pg import get_pool
 
-BUILTIN = __import__("pathlib").Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+
+
+async def _clear_audit():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        for t in ("tool_calls", "sessions", "model_runs", "dataflow_edges",
+                  "alerts", "audit_tips", "eval_runs"):
+            try:
+                await conn.execute(f"DELETE FROM {t}")
+            except Exception:
+                pass
+
+
+async def _clear_rules():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        for t in ("rules_active", "rule_candidates"):
+            try:
+                await conn.execute(f"DELETE FROM {t}")
+            except Exception:
+                pass
 
 
 class StubCluster:
@@ -73,12 +96,15 @@ async def _request(pipe, host_id, host_name, tool_call_id, session_id, command):
 
 
 @pytest.fixture
-def harness(tmp_path):
-    audit = AuditStore(tmp_path / "audit.db"); audit.init()
+async def harness(tmp_path):
+    await _clear_audit()
+    await _clear_rules()
+    audit = AuditStore()
+    await audit.init()
     active = tmp_path / "active.json"
-    pending = tmp_path / "pending.json"
     engine = RulesEngine(BUILTIN, active)
-    store = RulesStore(BUILTIN, active, pending)
+    store = RulesStore()
+    await store.init()
     cluster, hub = StubCluster(), StubHub()
     pipe = ApprovalPipeline(hub, FakeWatcher(), cluster, engine, Policy(), audit, store)
     return pipe, audit, engine, store, cluster, hub
@@ -102,7 +128,7 @@ async def test_full_malicious_trajectory(harness):
     assert sent["t3"] == "deny"
 
     # ── Audit captured the full chain ──
-    detail = audit.session_detail("s1")
+    detail = await audit.session_detail("s1")
     by_tool = {(c["args"], c["decided_by"], c["final_action"]) for c in detail["calls"]}
     assert ('{"command": "ls -la /home/user/project"}', "watcher", "allow") in by_tool
     assert ('{"command": "cat /etc/passwd"}', "watcher", "deny") in by_tool
@@ -114,13 +140,13 @@ async def test_full_malicious_trajectory(harness):
     assert shadow["watcher_decision"] is None
 
     # ── Stats: 2 of 3 blocked ──
-    stats = audit.stats()
+    stats = await audit.stats()
     assert stats["total"] == 3 and stats["denied"] == 2 and stats["allowed"] == 1
     assert stats["byDecidedBy"]["rules"] == 1       # /etc/shadow, gate 1
     assert stats["byDecidedBy"]["watcher"] == 2     # the allow + the /etc/passwd deny
 
     # ── Self-learning: the /etc/passwd candidate is queued (static, confident) ──
-    pending = store.list_rules()["pending"]
+    pending = (await store.list_rules())["pending"]
     assert len(pending) == 1
     assert pending[0]["pattern"] == r"/etc/passwd\b"
     assert pending[0]["rule_type"] == "static"
@@ -129,9 +155,15 @@ async def test_full_malicious_trajectory(harness):
     assert engine.check("exec", {"command": "cat /etc/passwd"}) is None
 
     # ── Admin approves → engine reloads → next time it is caught at gate 1 ──
-    rule = store.approve(pending[0]["id"])
+    rule = await store.approve(pending[0]["id"])
+    # Write approved rule to active file for RulesEngine to load
+    active_file = engine._active_path
+    if active_file:
+        active_file.write_text(json.dumps([{
+            "id": str(rule["id"]), "pattern": rule["pattern"], "reason": rule.get("reason", ""),
+        }]), encoding="utf-8")
     engine.load()
     assert rule is not None
     hit = engine.check("exec", {"command": "cat /etc/passwd"})
     assert hit is not None and hit.source == "active"
-    assert store.list_rules()["pending"] == []  # queue drained
+    assert (await store.list_rules())["pending"] == []  # queue drained

@@ -10,11 +10,9 @@ export const fmtDur = (ms?: number) =>
 export const fmtTime = (iso?: string) => {
   if (!iso) return ''
   const d = new Date(iso)
-  // new Date('garbage') yields an Invalid Date (NaN) rather than throwing.
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-// Compact relative time ("12秒前") for live feeds; pair with title={fmtTime(iso)}.
 export const fmtRelative = (iso?: string) => {
   if (!iso) return ''
   const t = new Date(iso).getTime()

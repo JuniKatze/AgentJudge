@@ -6,6 +6,7 @@ connects them, registers routes, and runs the uvicorn server.
 Run from the backend directory:  uv run python -m agentjudge.server
 """
 
+import asyncio as _asyncio
 import os
 import platform as _platform
 import sys as _sys
@@ -100,7 +101,7 @@ async def lifespan(app: FastAPI):
 
     from .audit.store import AuditStore
     from .skill.store import SkillStore
-    from .skill.revision_store import RevisionStore
+
     from .engine.contract_guard import ContractGuard
     from .engine.history import SessionHistory
     from .engine.honeytokens import HoneytokenRegistry
@@ -110,24 +111,24 @@ async def lifespan(app: FastAPI):
     from .engine.session_resolver import SessionResolver
     from .engine.watcher import Watcher
     from .rules.store import RulesStore
-    from .store.config import ConfigStore
-    from .store.hosts import HostRegistry
+
     from .transport.cluster import ClusterManager
     from .transport.hub import ViewerHub
+
+    from .store.store_pg import ConfigStore, HostRegistry
 
     builtin_rules_path = HERE / "engine" / "builtin_rules.json"
     active_rules_path = DATA_DIR / "rules" / "active.json"
 
-    config_store = ConfigStore(DATA_DIR / "config.json", DATA_DIR / ".env")
+    config_store = ConfigStore()
+    audit = AuditStore()
+    skill_store = SkillStore()
+    rules_store = RulesStore()
+    registry = HostRegistry()
     history = SessionHistory()
     watcher = Watcher(history)
     rules = RulesEngine(builtin_rules_path, active_rules_path)
-    rules_store = RulesStore(builtin_rules_path, active_rules_path, DATA_DIR / "rules" / "pending.json")
     policy = Policy()
-    audit = AuditStore(DATA_DIR / "audit.db")
-    skill_store = SkillStore(DATA_DIR / "skills.db")
-    revision_store = RevisionStore(DATA_DIR / "revision_dismissals.json")
-    registry = HostRegistry(DATA_DIR / "hosts.json")
     hub = ViewerHub()
     cluster = ClusterManager(hub)
     contract_guard = ContractGuard()
@@ -140,21 +141,23 @@ async def lifespan(app: FastAPI):
     cluster.set_message_handler(pipeline.handle_message)
 
     # Init
-    audit.init()
-    skill_store.init()
-    revision_store.load()
-    config_store.load()
+    await config_store.init()
+    await audit.init()
+    await skill_store.init()
+    await rules_store.init()
+    await registry.init()
     watcher.set_concurrency(config_store.watcher()["concurrency"])
     watcher.set_timeout(config_store.watcher().get("timeout", 30))
     watcher.configure(config_store.watcher())
     policy.configure(config_store.policy())
     pipeline.configure_dlp(config_store.dlp())
     pipeline.set_drain_grace(config_store.ops().get("noViewerGraceSeconds", 20))
-    registry.load()
 
     def _resolver(host_id):
         raw = registry.host_config(host_id)
-        eff = config_store.effective_for(raw)
+        group_id = (registry.get(host_id) or {}).get("group_id", "")
+        group_cfg = registry.group_config(group_id) if group_id else None
+        eff = config_store.effective_for(raw, group_cfg)
         rules_cfg = raw.get("rules") or {}
         return {
             "watcher": eff["watcher"], "policy": eff["policy"], "dlp": eff["dlp"],
@@ -174,7 +177,6 @@ async def lifespan(app: FastAPI):
     _state.policy = policy
     _state.audit = audit
     _state.skill_store = skill_store
-    _state.revision_store = revision_store
     _state.rules_engine = rules
     _state.rules_store = rules_store
     _state.registry = registry
@@ -189,8 +191,8 @@ async def lifespan(app: FastAPI):
 
     # ── Shutdown ──
     await cluster.shutdown()
-    audit.close()
-    skill_store.close()
+    await audit.close()
+    await skill_store.close()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -241,6 +243,7 @@ async def post_hosts(request: Request):
     name = (body.get("name") or "").strip()
     address = (body.get("address") or "").strip()
     token = (body.get("token") or "").strip()
+    group_id = (body.get("group_id") or "").strip()
     if not name:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="name is required")
@@ -250,11 +253,10 @@ async def post_hosts(request: Request):
     if ":" not in address:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="address must be host:port")
-    async with _state.registry.lock:
-        if _state.registry.name_exists(name):
-            from fastapi import HTTPException
-            raise HTTPException(status_code=409, detail=f"A host named '{name}' already exists")
-        host = _state.registry.add(name, address, token)
+    if _state.registry.name_exists(name):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail=f"A host named '{name}' already exists")
+    host = await _state.registry.add(name, address, token, group_id)
     _log.info(f"registered host: {name} ({address}) id={host['id'][:8]}")
     return JSONResponse(_mask_host(host))
 
@@ -284,12 +286,11 @@ async def disconnect_host(host_id: str):
 
 @router.delete("/hosts/{host_id}", tags=["Hosts"], status_code=204)
 async def delete_host(host_id: str):
-    async with _state.registry.lock:
-        target = _state.registry.get(host_id)
-        if not target:
-            from fastapi import HTTPException
-            raise HTTPException(status_code=404, detail="Host not found")
-        _state.registry.delete(host_id)
+    target = _state.registry.get(host_id)
+    if not target:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Host not found")
+    await _state.registry.delete(host_id)
     _state.cluster.stop(host_id)
     _log.info(f"removed host: {target['name']} id={host_id[:8]}")
 
@@ -312,8 +313,7 @@ async def put_host_config(host_id: str, request: Request):
     except Exception:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    async with _state.registry.lock:
-        updated = _state.registry.set_config(host_id, body if isinstance(body, dict) else {})
+    updated = await _state.registry.set_config(host_id, body if isinstance(body, dict) else {})
     if updated is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Host not found")
@@ -341,12 +341,79 @@ async def update_host(host_id: str, request: Request):
     except Exception:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    async with _state.registry.lock:
-        host = _state.registry.update(host_id, body if isinstance(body, dict) else {})
+    host = await _state.registry.update(host_id, body if isinstance(body, dict) else {})
     if host is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Host not found")
     return JSONResponse(host)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Agent Groups
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/groups", tags=["Groups"])
+async def list_groups():
+    return JSONResponse(_state.registry.groups())
+
+
+@router.post("/groups", tags=["Groups"], status_code=201)
+async def create_group(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    name = (body.get("name") or "").strip()
+    if not name:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="name is required")
+    group = await _state.registry.add_group(name)
+    return JSONResponse(group)
+
+
+@router.get("/groups/{group_id}", tags=["Groups"])
+async def get_group(group_id: str):
+    group = _state.registry.get_group(group_id)
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+    return JSONResponse(group)
+
+
+@router.put("/groups/{group_id}", tags=["Groups"])
+async def update_group(group_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    group = await _state.registry.update_group(group_id, body)
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+    return JSONResponse(group)
+
+
+@router.delete("/groups/{group_id}", tags=["Groups"], status_code=204)
+async def delete_group(group_id: str):
+    group = await _state.registry.remove_group(group_id)
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+
+
+@router.put("/groups/{group_id}/config", tags=["Groups"], status_code=204)
+async def put_group_config(group_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    group = await _state.registry.update_group(group_id, {"config": body})
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -399,8 +466,7 @@ async def test_connection(request: Request):
             if AnthropicClient is None:
                 return JSONResponse({"ok": False, "error": "anthropic package not installed"}, status_code=500)
             client = AnthropicClient(api_key=api_key, base_url=base_url or None)
-            import asyncio
-            await asyncio.to_thread(
+            await _asyncio.to_thread(
                 lambda: client.messages.create(
                     model=model, max_tokens=1,
                     messages=[{"role": "user", "content": "ping"}],
@@ -410,8 +476,7 @@ async def test_connection(request: Request):
             if OpenAIClient is None:
                 return JSONResponse({"ok": False, "error": "openai package not installed"}, status_code=500)
             client = OpenAIClient(api_key=api_key, base_url=base_url)
-            import asyncio
-            await asyncio.to_thread(
+            await _asyncio.to_thread(
                 lambda: client.chat.completions.create(
                     model=model, max_tokens=1,
                     messages=[{"role": "user", "content": "ping"}],
@@ -448,8 +513,7 @@ async def list_models(request: Request):
             if OpenAIClient is None:
                 return JSONResponse({"ok": False, "error": "openai package not installed", "models": []}, status_code=500)
             client = OpenAIClient(api_key=api_key, base_url=base_url)
-            import asyncio
-            resp = await asyncio.to_thread(lambda: client.models.list())
+            resp = await _asyncio.to_thread(lambda: client.models.list())
             models = [{"id": m.id, "name": getattr(m, "name", m.id)} for m in resp.data]
             models.sort(key=lambda x: x["id"])
             return JSONResponse({"ok": True, "models": models})
@@ -485,24 +549,22 @@ async def put_policy(request: Request):
 # Audit + Stats
 # ═══════════════════════════════════════════════════════════════════════════════
 
-import asyncio as _asyncio
-
 
 @router.get("/api/audit/sessions", tags=["Audit"])
 async def audit_sessions(limit: int = 100, hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.list_sessions, limit, hostId)
+    rows = await _state.audit.sessions(limit)
     return JSONResponse({"sessions": rows})
 
 
 @router.get("/api/audit/sessions/{session_id}/trace", tags=["Audit"])
 async def audit_session_trace(session_id: str):
-    trace = await _asyncio.to_thread(_state.audit.trace, session_id)
+    trace = await _state.audit.trace(session_id)
     return JSONResponse(trace if trace else {})
 
 
 @router.get("/api/audit/sessions/{session_id}", tags=["Audit"])
 async def audit_session(session_id: str):
-    detail = await _asyncio.to_thread(_state.audit.session_detail, session_id)
+    detail = await _state.audit.session_detail(session_id)
     if detail is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Session not found")
@@ -511,43 +573,44 @@ async def audit_session(session_id: str):
 
 @router.get("/api/audit/eval", tags=["Audit"])
 async def audit_eval(hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.eval_snapshots, hostId)
-    return JSONResponse({"snapshots": rows})
+    latest = await _state.audit.latest_eval()
+    online = await _state.audit.eval_online(hostId)
+    return JSONResponse({"labeled": latest, "unlabeled": online})
 
 
 @router.get("/api/stats", tags=["Audit"])
 async def stats(hostId: str = None):
-    s = await _asyncio.to_thread(_state.audit.stats, hostId)
+    s = await _state.audit.stats(hostId)
     return JSONResponse(s)
 
 
 @router.get("/api/alerts", tags=["Audit"])
 async def alerts(hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.alerts, hostId)
+    rows = await _state.audit.alerts(hostId)
     return JSONResponse({"alerts": rows})
 
 
 @router.get("/api/audit/rule-hits", tags=["Audit"])
 async def rule_hits(hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.rule_hits, hostId)
+    rows = await _state.audit.rule_hits(hostId)
     return JSONResponse({"hits": rows})
 
 
 @router.get("/api/audit/timeseries", tags=["Audit"])
 async def timeseries(hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.timeseries, hostId)
+    rows = await _state.audit.timeseries(hostId)
     return JSONResponse({"buckets": rows})
 
 
 @router.get("/api/audit/verify", tags=["Audit"])
 async def audit_verify():
-    result = await _asyncio.to_thread(_state.audit.verify)
+    result = await _state.audit.verify_integrity()
     return JSONResponse(result)
 
 
 @router.get("/api/audit/blocks", tags=["Audit"])
 async def audit_blocks(limit: int = 50, hostId: str = None):
-    rows = await _asyncio.to_thread(_state.audit.blocks, limit, hostId)
+    rows = await _state.audit.recent_blocks(limit, hostId)
     return JSONResponse({"blocks": rows})
 
 
@@ -557,7 +620,8 @@ async def audit_blocks(limit: int = 50, hostId: str = None):
 
 @router.get("/api/rules", tags=["Rules"])
 async def get_rules():
-    return JSONResponse(_state.rules_store.bundle(_state.rules_engine))
+    rules = await _state.rules_store.list_rules()
+    return JSONResponse(rules)
 
 
 @router.post("/api/rules/pending/{candidate_id}/approve", tags=["Rules"])
@@ -567,7 +631,7 @@ async def approve_candidate(candidate_id: str, request: Request):
     except Exception:
         body = {}
     scope = body.get("scope", "global") if isinstance(body, dict) else "global"
-    result = await _asyncio.to_thread(_state.rules_store.approve, candidate_id, scope)
+    result = await _state.rules_store.approve(candidate_id, scope)
     if result is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Candidate not found")
@@ -586,7 +650,7 @@ async def approve_candidate(candidate_id: str, request: Request):
 
 @router.post("/api/rules/pending/{candidate_id}/reject", tags=["Rules"], status_code=204)
 async def reject_candidate(candidate_id: str):
-    ok = await _asyncio.to_thread(_state.rules_store.reject, candidate_id)
+    ok = await _state.rules_store.reject(candidate_id)
     if not ok:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Candidate not found")
@@ -626,76 +690,24 @@ async def skill_scan(request: Request):
         for f in findings_objs
     ]
     risk = contract.risk
-    await _asyncio.to_thread(_state.skill_store.upsert, contract, findings, risk)
+    await _state.skill_store.upsert(contract, findings, risk)
     return JSONResponse({"contract": contract.to_dict(), "findings": findings, "risk": risk})
 
 
 @router.get("/api/skills", tags=["Skills"])
 async def skill_list():
-    items = await _asyncio.to_thread(_state.skill_store.list)
+    items = await _state.skill_store.list()
     return JSONResponse({"skills": items})
-
-
-@router.get("/api/skills/revisions", tags=["Skills"])
-async def skill_revisions(hostId: str = None):
-    from .skill.reback import compute_revisions
-    audit = _state.audit
-    store = _state.skill_store
-    rev = _state.revision_store
-    recs = await _asyncio.to_thread(store.list)
-    rows = []
-    for s in recs:
-        cand = compute_revisions(s["name"], store, audit, rev, hostId)
-        if cand:
-            rows.append(cand)
-    return JSONResponse({"revisions": rows})
-
-
-@router.post("/api/skills/revisions/{skill}/approve", tags=["Skills"], status_code=204)
-async def approve_revision(skill: str, hostId: str = None):
-    from .skill.reback import apply_revision
-    rec, cand = await _pending_revision(skill, hostId)
-    if rec is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Skill not found")
-    if cand is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="No pending revision")
-    await _asyncio.to_thread(apply_revision, cand, _state.skill_store, _state.revision_store)
-
-
-@router.post("/api/skills/revisions/{skill}/reject", tags=["Skills"], status_code=204)
-async def reject_revision(skill: str, hostId: str = None):
-    rec, cand = await _pending_revision(skill, hostId)
-    if rec is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Skill not found")
-    if cand is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="No pending revision")
-    _state.revision_store.dismiss(skill, cand.get("toBand", ""))
 
 
 @router.get("/api/skills/{name}", tags=["Skills"])
 async def skill_get(name: str):
     from urllib.parse import unquote
-    rec = await _asyncio.to_thread(_state.skill_store.get, unquote(name))
+    rec = await _state.skill_store.get(unquote(name))
     if rec is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Skill not found")
     return JSONResponse(rec)
-
-
-async def _pending_revision(skill: str, hostId: str = None):
-    from .skill.reback import compute_revisions
-    audit = _state.audit
-    store = _state.skill_store
-    rev = _state.revision_store
-    rec = await _asyncio.to_thread(store.get, skill)
-    if rec is None:
-        return None, None
-    cand = compute_revisions(skill, store, audit, rev, hostId)
-    return rec, cand
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -735,7 +747,7 @@ async def viewer_ws(websocket: WebSocket):
     pipeline.note_viewer_connected()
     _log.info(f"viewer connected ({hub.count})")
 
-    for h in registry.read_disk():
+    for h in registry.all():
         import json
         await websocket.send_text(json.dumps({
             "type": "host_status",

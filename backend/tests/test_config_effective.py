@@ -1,10 +1,18 @@
 # dashboard/tests/test_config_effective.py
-from agentjudge.store.config import ConfigStore
+import pytest
+from agentjudge.store.store_pg import ConfigStore
 
-def test_effective_for_overlays_override(tmp_path):
-    cs = ConfigStore(tmp_path / "config.json"); cs.load()
-    eff = cs.effective_for({"policy": {"maxAutoAllowSeverity": "critical"}})
+
+@pytest.fixture
+async def config():
+    cs = ConfigStore()
+    await cs.init()
+    return cs
+
+
+async def test_effective_for_overlays_override(config):
+    eff = config.effective_for({"policy": {"maxAutoAllowSeverity": "critical"}})
     assert eff["policy"]["maxAutoAllowSeverity"] == "critical"
     assert eff["dlp"]["enabled"] is True              # inherited default
-    base = cs.effective_for({})
-    assert base["policy"]["maxAutoAllowSeverity"] == cs.policy()["maxAutoAllowSeverity"]
+    base = config.effective_for({})
+    assert base["policy"]["maxAutoAllowSeverity"] == config.policy()["maxAutoAllowSeverity"]

@@ -1,7 +1,18 @@
-import asyncio
+import pytest
 
 from agentjudge.engine.pipeline import ApprovalPipeline
 from agentjudge.skill.store import SkillStore
+from agentjudge.store.pg import get_pool
+
+
+async def _clear_skills():
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        for t in ("skill_contract", "skill_info"):
+            try:
+                await conn.execute(f"DELETE FROM {t}")
+            except Exception:
+                pass
 
 
 class _Hub:
@@ -18,24 +29,30 @@ class _Stub:
     def __getattr__(self, _): return lambda *a, **k: None
 
 
-def _pipeline(tmp_path):
+@pytest.fixture
+async def store():
+    await _clear_skills()
+    s = SkillStore()
+    await s.init()
+    return s
+
+
+def _pipeline(store):
     hub = _Hub()
-    store = SkillStore(tmp_path / "skills.db")
-    store.init()
     p = ApprovalPipeline(hub, _Stub(), _Cluster(), _Stub(), _Stub(), skill_store=store)
     return p, hub, store
 
 
-def test_skill_sync_ingests_and_broadcasts(tmp_path):
-    p, hub, store = _pipeline(tmp_path)
+async def test_skill_sync_ingests_and_broadcasts(store):
+    p, hub, _ = _pipeline(store)
     msg = (
         '{"type":"skill_sync","skill":"safety-executor",'
         '"files":{"SKILL.md":"---\\nname: safety-executor\\ndescription: 执行系统命令前必须先 risk_assessment\\n---\\n执行命令前必须先 risk_assessment。"}}'
     )
-    asyncio.run(p.handle_message("host-1", "云AGENT", msg))
+    await p.handle_message("host-1", "云AGENT", msg)
 
     # 入库:契约可取回
-    rec = store.get("safety-executor")
+    rec = await store.get("safety-executor")
     assert rec is not None
     assert rec["status"] == "active"
     # 「必须」义务被抽出
@@ -47,10 +64,10 @@ def test_skill_sync_ingests_and_broadcasts(tmp_path):
     assert synced[0]["hostId"] == "host-1"
 
 
-def test_skill_sync_with_no_store_is_noop(tmp_path):
+async def test_skill_sync_with_no_store_is_noop():
     hub = _Hub()
     p = ApprovalPipeline(hub, _Stub(), _Cluster(), _Stub(), _Stub())  # 无 skill_store
-    asyncio.run(p.handle_message("h", "n", '{"type":"skill_sync","skill":"x","files":{"SKILL.md":"hi"}}'))
+    await p.handle_message("h", "n", '{"type":"skill_sync","skill":"x","files":{"SKILL.md":"hi"}}')
     assert not any(e.get("type") == "skill_synced" for e in hub.events)
 
 
@@ -85,18 +102,17 @@ _DEPLOYER_MSG = (
 )
 
 
-def test_skill_sync_llm_refine_is_wired_in_production(tmp_path):
+async def test_skill_sync_llm_refine_is_wired_in_production(store):
     """watcher 已配 DeepSeek → 生产摄入路径必须真的调用 complete,且精修后的 must 入库、
     decl_source 标 llm+regex。这条守护「言端 LLM 不再是死代码」。"""
     hub = _Hub()
-    store = SkillStore(tmp_path / "skills.db"); store.init()
     watcher = _LLMWatcher()
     p = ApprovalPipeline(hub, watcher, _Cluster(), _Stub(), _Stub(), skill_store=store)
 
-    asyncio.run(p.handle_message("h", "n", _DEPLOYER_MSG))
+    await p.handle_message("h", "n", _DEPLOYER_MSG)
 
     assert watcher.calls >= 1, "生产路径必须真的调用 watcher.complete(LLM 言端精修)"
-    rec = store.get("deployer")
+    rec = await store.get("deployer")
     assert rec is not None
     must = rec["contract"]["must"]
     assert any(m["trigger"] == "deploy" and m["before"] == "backup" for m in must), \
@@ -104,16 +120,15 @@ def test_skill_sync_llm_refine_is_wired_in_production(tmp_path):
     assert rec["contract"]["decl_source"] == "llm+regex"
 
 
-def test_skill_sync_unconfigured_watcher_stays_pure_regex(tmp_path):
+async def test_skill_sync_unconfigured_watcher_stays_pure_regex(store):
     """watcher 未配置 → 不注入 llm,complete 零调用,decl_source 保持 regex(优雅降级)。"""
     hub = _Hub()
-    store = SkillStore(tmp_path / "skills.db"); store.init()
     watcher = _UnconfiguredWatcher()
     p = ApprovalPipeline(hub, watcher, _Cluster(), _Stub(), _Stub(), skill_store=store)
 
-    asyncio.run(p.handle_message("h", "n", _DEPLOYER_MSG))
+    await p.handle_message("h", "n", _DEPLOYER_MSG)
 
     assert watcher.calls == 0, "未配置时绝不应触碰 LLM"
-    rec = store.get("deployer")
+    rec = await store.get("deployer")
     assert rec is not None
     assert rec["contract"]["decl_source"] == "regex"

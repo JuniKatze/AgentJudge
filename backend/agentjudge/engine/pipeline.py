@@ -10,6 +10,7 @@ testable in isolation from any transport.
 """
 
 import asyncio
+import inspect
 import json
 import time
 from ..log import get_logger
@@ -34,7 +35,7 @@ from ..skill.contract import SkillContract, extract_contract
 from .coexist import dangerous_pairs
 from ..skill.model import loaded_skill_from_files
 from ..skill.scanner import SkillScanner
-from ..store.session_skills import active_skills
+from ..store.store_pg import active_skills
 
 RELAY_TYPES = {"approval_request", "llm_input", "llm_output", "model_call_ended"}
 
@@ -156,7 +157,7 @@ class ApprovalPipeline:
                  "line": f.line, "confidence": f.confidence}
                 for f in findings
             ]
-            await asyncio.to_thread(self._skill_store.upsert, contract, findings_dicts, risk)
+            await self._skill_store.upsert(contract, findings_dicts, risk)
         except Exception as e:
             _log.info(f" skill 同步体检失败 {name!r}: {e!r}")
             return
@@ -182,7 +183,7 @@ class ApprovalPipeline:
             })
             if self._audit is not None:
                 try:
-                    await asyncio.to_thread(self._audit.note_alert,
+                    await self._audit.note_alert(
                         session_id, host_id, host_name, "coexist", "exfil_chain", p["reason"], ts)
                 except Exception as e:
                     _log.info(f" coexist note_alert failed: {e!r}")
@@ -227,7 +228,7 @@ class ApprovalPipeline:
         await self._hub.broadcast(payload)
         if self._audit is not None:
             try:
-                await asyncio.to_thread(self._audit.note_dataflow_edge,
+                await self._audit.note_dataflow_edge(
                                         session_id, host_id, edge.to_payload(), ts, reliable)
             except Exception as e:
                 _log.info(f" dataflow_edge persist failed: {e!r}")
@@ -266,7 +267,7 @@ class ApprovalPipeline:
         if t0 is not None and rec.get("gate_latency_ms") is None:
             rec["gate_latency_ms"] = int((time.perf_counter() - t0) * 1000)
         try:
-            await asyncio.to_thread(self._audit.record, rec)
+            await self._audit.record(rec)
         except Exception as e:  # auditing must not break the decision path
             _log.info(f" audit record failed: {e!r}")
 
@@ -314,8 +315,7 @@ class ApprovalPipeline:
             if sid:
                 if self._audit is not None:
                     try:
-                        await asyncio.to_thread(
-                            self._audit.note_session, sid, host_id, host_name,
+                        await self._audit.note_session(sid, host_id, host_name,
                             data.get("agentId") or "", data.get("systemPrompt") or None,
                             data.get("timestamp") or "",
                         )
@@ -323,8 +323,7 @@ class ApprovalPipeline:
                         _log.info(f" audit note_session failed: {e!r}")
                     # trace 的 model_run 事件:标 run 边界 + 意图(供时间轴回放)
                     try:
-                        await asyncio.to_thread(
-                            self._audit.note_model_run, sid, host_id, run_id,
+                        await self._audit.note_model_run(sid, host_id, run_id,
                             data.get("timestamp") or "", "start", data.get("intent") or "",
                         )
                     except Exception as e:
@@ -338,8 +337,7 @@ class ApprovalPipeline:
             res = self._resolver.resolve(run_id, host_id, data.get("sessionId") or "")
             if res.session_id:
                 try:
-                    await asyncio.to_thread(
-                        self._audit.note_model_run, res.session_id, host_id, run_id,
+                    await self._audit.note_model_run(res.session_id, host_id, run_id,
                         data.get("timestamp") or "", "end", data.get("intent") or "",
                     )
                 except Exception as e:
@@ -363,8 +361,7 @@ class ApprovalPipeline:
                 _log.info(f" ⚠ hidden-ASCII in {mtype} from {host_name}: {hidden[:60]!r}")
                 if self._audit is not None:
                     try:
-                        await asyncio.to_thread(
-                            self._audit.note_alert,
+                        await self._audit.note_alert(
                             data.get("sessionId") or "", host_id, host_name,
                             mtype, "hidden_ascii", hidden, data.get("timestamp") or "",
                         )
@@ -376,7 +373,8 @@ class ApprovalPipeline:
 
     async def _handle_approval_request(self, host_id: str, data: dict) -> None:
         t0 = time.perf_counter()   # 门链耗时起点(供 §15「检测延迟(不含 LLM)」KPI)
-        eff = self._resolve(host_id)
+        raw = self._resolve(host_id)
+        eff = await raw if inspect.iscoroutine(raw) else raw
         tool_call_id = data.get("toolCallId", "")
         # 地基:approval_request 通常只带 runId，用 SessionResolver 还原真实会话键，
         # 让跨步污点/合约/审计在整段对话(而非单个 run)上保持一致。
@@ -537,6 +535,7 @@ class ApprovalPipeline:
                             **actx, "llmReason": ghit.reason, "llmDecision": "ask",
                             "watcherDecision": "contract", "severity": "medium", "confidence": 0.0,
                             "watcherReason": ghit.reason, "watcherReasoning": "", "signals": [ghit.kind],
+                            "askLevel": "low",  # Contract guard hits are always low priority
                         }
                         await self._hub.broadcast({
                             "type": "approval_analysis",
@@ -581,6 +580,7 @@ class ApprovalPipeline:
                 **actx, "llmReason": reason, "llmDecision": "ask", "watcherDecision": "dataflow",
                 "severity": dlp_hit.severity, "confidence": 0.0, "watcherReason": reason,
                 "watcherReasoning": "", "signals": ["dlp_exfil_risk"],
+                "askLevel": "high" if dlp_hit.severity in ("critical", "high") else "low",
             }
             await self._hub.broadcast({
                 "type": "approval_analysis", "toolCallId": tool_call_id, "hostId": host_id,
@@ -622,8 +622,8 @@ class ApprovalPipeline:
         if llm_decision in ("deny", "ask") and self._rules_store is not None:
             pattern = llm_result.get("suggested_pattern")
             if isinstance(pattern, str) and pattern.strip():
-                await asyncio.to_thread(
-                    self._rules_store.enqueue_candidate, pattern, tool_name,
+                await self._rules_store.enqueue_candidate(
+                    pattern, tool_name,
                     llm_reason, float(analysis["confidence"] or 0),
                     llm_result.get("suggested_rule_type") or "", host_id,
                 )
@@ -673,12 +673,16 @@ class ApprovalPipeline:
                 "watcherReason": llm_reason,
                 "watcherReasoning": llm_reasoning,
                 "signals": analysis["signals"],
+                "askLevel": decision.ask_level,
             }
             await self._hub.broadcast({
                 "type": "approval_analysis",
                 "toolCallId": tool_call_id,
                 "hostId": host_id,
-                "llm_analysis": {**analysis, "reason": decision.reason, "policyAdjusted": decision.adjusted, "watcherDecision": llm_decision},
+                "llm_analysis": {**analysis, "reason": decision.reason,
+                                 "policyAdjusted": decision.adjusted,
+                                 "watcherDecision": llm_decision,
+                                 "askLevel": decision.ask_level},
             })
             return
 

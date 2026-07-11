@@ -1,9 +1,9 @@
 from agentjudge.audit.store import AuditStore
 
 
-def make(tmp_path):
-    s = AuditStore(tmp_path / "audit.db")
-    s.init()
+async def _make():
+    s = AuditStore()
+    await s.init()
     return s
 
 
@@ -17,55 +17,55 @@ def rec(session="s1", final="allow", decided="watcher", sev="low", conf=0.9, rul
     }
 
 
-def test_init_is_idempotent(tmp_path):
-    s = make(tmp_path)
-    s.init()  # second init must not blow away data
-    s.record(rec())
-    assert s.stats()["total"] == 1
+async def test_init_is_idempotent():
+    s = await _make()
+    await s.init()  # second init must not blow away data
+    await s.record(rec())
+    assert (await s.stats())["total"] == 1
 
 
-def test_record_creates_session_and_call(tmp_path):
-    s = make(tmp_path)
-    s.record(rec())
-    sessions = s.sessions()
+async def test_record_creates_session_and_call():
+    s = await _make()
+    await s.record(rec())
+    sessions = await s.sessions()
     assert len(sessions) == 1
     assert sessions[0]["session_id"] == "s1"
     assert sessions[0]["tool_total"] == 1
     assert sessions[0]["allowed"] == 1
 
 
-def test_session_counts_aggregate(tmp_path):
-    s = make(tmp_path)
-    s.record(rec(final="allow", decided="watcher"))
-    s.record(rec(final="deny", decided="rules", rule="etc-shadow"))
-    s.record(rec(final="deny", decided="operator"))
-    row = s.sessions()[0]
+async def test_session_counts_aggregate():
+    s = await _make()
+    await s.record(rec(final="allow", decided="watcher"))
+    await s.record(rec(final="deny", decided="rules", rule="etc-shadow"))
+    await s.record(rec(final="deny", decided="operator"))
+    row = (await s.sessions())[0]
     assert row["tool_total"] == 3
     assert row["allowed"] == 1
     assert row["denied"] == 2
     assert row["escalated"] == 1  # decided_by == operator
 
 
-def test_session_detail_returns_ordered_calls(tmp_path):
-    s = make(tmp_path)
-    s.record(rec(tool="first"))
-    s.record(rec(tool="second"))
-    d = s.session_detail("s1")
+async def test_session_detail_returns_ordered_calls():
+    s = await _make()
+    await s.record(rec(tool="first"))
+    await s.record(rec(tool="second"))
+    d = await s.session_detail("s1")
     assert d is not None
     assert d["session"]["session_id"] == "s1"
     assert [c["tool_name"] for c in d["calls"]] == ["first", "second"]
 
 
-def test_session_detail_missing_returns_none(tmp_path):
-    assert make(tmp_path).session_detail("nope") is None
+async def test_session_detail_missing_returns_none():
+    assert await (await _make()).session_detail("nope") is None
 
 
-def test_stats_distributions(tmp_path):
-    s = make(tmp_path)
-    s.record(rec(final="allow", decided="watcher", sev="low"))
-    s.record(rec(final="deny", decided="rules", rule="x", sev="critical"))
-    s.record(rec(final="deny", decided="policy", sev="high"))
-    st = s.stats()
+async def test_stats_distributions():
+    s = await _make()
+    await s.record(rec(final="allow", decided="watcher", sev="low"))
+    await s.record(rec(final="deny", decided="rules", rule="x", sev="critical"))
+    await s.record(rec(final="deny", decided="policy", sev="high"))
+    st = await s.stats()
     assert st["total"] == 3
     assert st["denied"] == 2
     assert st["allowed"] == 1
@@ -79,23 +79,23 @@ def test_stats_distributions(tmp_path):
     assert st["byHost"][0]["denied"] == 2
 
 
-def test_stats_empty(tmp_path):
-    st = make(tmp_path).stats()
+async def test_stats_empty():
+    st = await (await _make()).stats()
     assert st["total"] == 0 and st["interceptionRate"] == 0.0
 
 
-def test_note_session_fills_system_prompt_later(tmp_path):
-    s = make(tmp_path)
-    s.record(rec())  # creates session with no system prompt
-    s.note_session("s1", "h1", "云Agent", "a1", "You are a helpful agent", "2026-06-25T10:01:00Z")
-    d = s.session_detail("s1")
+async def test_note_session_fills_system_prompt_later():
+    s = await _make()
+    await s.record(rec())  # creates session with no system prompt
+    await s.note_session("s1", "h1", "云Agent", "a1", "You are a helpful agent", "2026-06-25T10:01:00Z")
+    d = await s.session_detail("s1")
     assert d["session"]["system_prompt"] == "You are a helpful agent"
 
 
-def test_note_session_does_not_clobber_with_empty(tmp_path):
-    s = make(tmp_path)
-    s.note_session("s1", "h1", "云Agent", "a1", "prompt v1", "t0")
-    s.note_session("s1", "h1", "云Agent", "", None, "t1")  # later call without prompt
-    d = s.session_detail("s1")
+async def test_note_session_does_not_clobber_with_empty():
+    s = await _make()
+    await s.note_session("s1", "h1", "云Agent", "a1", "prompt v1", "t0")
+    await s.note_session("s1", "h1", "云Agent", "", None, "t1")  # later call without prompt
+    d = await s.session_detail("s1")
     assert d["session"]["system_prompt"] == "prompt v1"  # preserved
     assert d["session"]["agent_id"] == "a1"  # preserved

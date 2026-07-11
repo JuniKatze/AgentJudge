@@ -1,6 +1,6 @@
 """Tests for dashboard/app/store/session_skills.py — 会话技能解析（TDD，Part 1）。"""
 
-from agentjudge.store.session_skills import active_skills
+from agentjudge.store.store_pg import active_skills
 
 
 # ── 测试 1：known 列表过滤，返回出现在 prompt 中的子集（已排序）────────────────

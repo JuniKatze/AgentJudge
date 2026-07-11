@@ -115,4 +115,43 @@ def test_default_policy_shape():
     assert set(DEFAULT_POLICY) == {
         "maxAutoAllowSeverity", "minAllowConfidence",
         "fallbackAction", "denyDowngrade", "denyDowngradeBelow",
+        "askHighSeverity", "askHighConfidence",
     }
+
+
+# ── ask_level triage ──
+
+def test_ask_high_severity_high_confidence_is_high():
+    d = Policy().arbitrate(verdict("ask", "high", 0.9))
+    assert d.action == "ask" and d.ask_level == "high"
+
+
+def test_ask_low_severity_is_low():
+    d = Policy().arbitrate(verdict("ask", "low", 0.9))
+    assert d.action == "ask" and d.ask_level == "low"
+
+
+def test_ask_high_severity_low_confidence_is_low():
+    d = Policy().arbitrate(verdict("ask", "high", 0.5))
+    assert d.action == "ask" and d.ask_level == "low"
+
+
+def test_deny_has_empty_ask_level():
+    d = Policy().arbitrate(verdict("deny", "critical", 0.95))
+    assert d.action == "deny" and d.ask_level == ""
+
+
+def test_allow_has_empty_ask_level():
+    d = Policy().arbitrate(verdict("allow", "low", 0.9))
+    assert d.action == "allow" and d.ask_level == ""
+
+
+def test_allow_tightened_to_ask_inherits_ask_level():
+    d = Policy().arbitrate(verdict("allow", "high", 0.9))
+    assert d.action == "ask" and d.ask_level == "high"
+
+
+def test_custom_ask_high_thresholds():
+    p = Policy({"askHighSeverity": "critical", "askHighConfidence": 0.95})
+    assert p.arbitrate(verdict("ask", "high", 0.9)).ask_level == "low"
+    assert p.arbitrate(verdict("ask", "critical", 0.96)).ask_level == "high"
