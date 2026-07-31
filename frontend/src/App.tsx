@@ -11,6 +11,9 @@ import SkillReports from './pages/SkillReports'
 import SkillReportDetail from './pages/SkillReportDetail'
 import GroupSettings from './pages/GroupSettings'
 import SystemSettings from './pages/SystemSettings'
+import WatcherSettings from './pages/settings/WatcherSettings'
+import NotifySettings from './pages/settings/NotifySettings'
+import AccountSettings from './pages/settings/AccountSettings'
 import Login from './pages/Login'
 import SelfCheck from './pages/SelfCheck'
 import SignedApprove from './pages/SignedApprove'
@@ -56,7 +59,12 @@ export default function App() {
         <Route path="/settings/hosts" element={<HostList />} />
         <Route path="/settings/hosts/:id" element={<Navigate to="/settings/hosts" replace />} />
         <Route path="/settings/groups" element={<GroupSettings />} />
-        <Route path="/settings/system" element={<SystemSettings />} />
+        <Route path="/settings/system" element={<SystemSettings />}>
+          <Route index element={<Navigate to="/settings/system/watcher" replace />} />
+          <Route path="watcher" element={<WatcherSettings />} />
+          <Route path="notify" element={<NotifySettings />} />
+          <Route path="account" element={<AccountSettings />} />
+        </Route>
         <Route path="/settings/selfcheck" element={<SelfCheck />} />
 
         <Route path="/traffic" element={<Navigate to="/supervision/approvals" replace />} />

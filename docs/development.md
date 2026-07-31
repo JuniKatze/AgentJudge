@@ -242,7 +242,8 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 | `/reports/skills` `/reports/skills/:scanId` | Skill 报告 / 详情 |
 | `/supervision/approvals` `/supervision/rules` `/supervision/trial` | 实时事务审批 / 规则自学习 / 策略试运行 |
 | `/audit/sessions` `/audit/sessions/:sessionId` | 会话审计 |
-| `/settings/hosts` `/settings/groups` `/settings/system` `/settings/selfcheck` | 主机 / 主机组 / 系统 / 系统自检 |
+| `/settings/hosts` `/settings/groups` `/settings/selfcheck` | 主机 / 主机组 / 系统自检 |
+| `/settings/system/watcher` `/settings/system/notify` `/settings/system/account` | 系统（左侧二级导航）：Watcher 与策略 / 通知与集成 / 管理员账户 |
 
 ### 8.2 约定
 

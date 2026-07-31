@@ -84,6 +84,9 @@ const BREAD: Record<string, BreadcrumbItem[]> = {
   '/settings/hosts': [{ label: '设置' }, { label: '主机' }],
   '/settings/groups': [{ label: '设置' }, { label: '主机组' }],
   '/settings/system': [{ label: '设置' }, { label: '系统' }],
+  '/settings/system/watcher': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: 'Watcher 与策略' }],
+  '/settings/system/notify': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '通知与集成' }],
+  '/settings/system/account': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '管理员账户' }],
   '/settings/selfcheck': [{ label: '设置' }, { label: '系统自检' }],
 }
 
