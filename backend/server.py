@@ -1119,6 +1119,59 @@ async def retire_rule(rule_id: str, request: Request):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# 单事件策略试运行（DESIGN §15 第 5 项）
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.post("/api/trial-run", tags=["Trial"])
+async def trial_run(request: Request):
+    """对指定主机（或主机组/全局）的工具调用运行完整裁决链，但不执行、不落库。"""
+    from fastapi import HTTPException
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="body must be an object")
+
+    host_id = str(body.get("host_id") or "").strip()
+    group_id = str(body.get("group_id") or "").strip()
+    tool_name = str(body.get("tool_name") or "").strip()
+    if not tool_name:
+        raise HTTPException(status_code=400, detail="tool_name is required")
+
+    params = body.get("params")
+    if params is not None and not isinstance(params, dict):
+        raise HTTPException(status_code=400, detail="params must be an object")
+    intent = body.get("intent")
+    if intent is not None and not isinstance(intent, str):
+        intent = str(intent)
+    include_watcher = bool(body.get("include_watcher", True))
+
+    eff = None
+    host_label = host_id or group_id or "global"
+    if not host_id and group_id:
+        # 主机组试运行：按组配置构造有效配置（等价于组内主机的解析结果）。
+        registry = _state.registry
+        group_cfg = registry.group_config(group_id)
+        group = registry.get_group(group_id) or {}
+        eff = _state.config_store.effective_for(group_cfg)
+        eff["group_id"] = group_id
+        eff["group_name"] = group.get("name", "")
+        eff["config_version"] = (
+            f"{_state.config_store.version}:{group.get('version', 1)}"
+        )
+        eff["rules_disabled"] = set()
+        eff["rules_added"] = _state.rules_store.effective_rules(group_id)
+        eff["shadow_rules"] = _state.rules_store.shadow_rules(group_id)
+
+    result = await _state.pipeline.simulate_event(
+        host_label, tool_name, params or {}, intent,
+        eff=eff, include_watcher=include_watcher,
+    )
+    return JSONResponse(result)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # Skills
 # ═══════════════════════════════════════════════════════════════════════════════
 

@@ -524,6 +524,59 @@ export interface RulesBundle {
   retired: ActiveRule[]
 }
 
+// ── 单事件策略试运行 ──
+
+export type TrialVerdict = 'clear' | 'deny' | 'ask' | 'shadow' | 'skipped' | 'unknown'
+
+export interface TrialLayer {
+  stage: string
+  name: string
+  verdict: TrialVerdict | string
+  detail: Record<string, unknown> | string
+  active_rule_count?: number
+}
+
+export interface TrialEffectiveConfig {
+  host_id: string
+  group_id: string
+  group_name: string
+  config_version: string
+  watcher: { enabled: boolean; model: string; timeout?: number }
+  policy: Record<string, unknown>
+  dlp_enabled: boolean
+  active_rules: Array<{ id: string; pattern: string; action?: string; source?: string; version?: number }>
+  shadow_rules: Array<{ id: string; pattern: string; action?: string }>
+}
+
+export interface TrialFinalDecision {
+  action: 'allow' | 'deny' | 'ask' | null
+  decided_by: string | null
+  reason: string
+  detail?: Record<string, unknown>
+}
+
+export interface TrialSelfLearning {
+  suggested_pattern: string | null
+  rule_type: string | null
+  eligible: boolean
+  note: string
+}
+
+export interface TrialRunResult {
+  trial_id: string
+  input: {
+    host_id: string
+    tool_name: string
+    params?: Record<string, unknown>
+    intent?: string | null
+    args_text: string
+  }
+  effective_config: TrialEffectiveConfig
+  layers: TrialLayer[]
+  final_decision: TrialFinalDecision
+  self_learning: TrialSelfLearning
+}
+
 // ── Eval ──
 
 export interface EvalResult {

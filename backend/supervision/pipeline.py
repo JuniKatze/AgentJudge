@@ -1319,6 +1319,268 @@ class ApprovalPipeline:
             )
             return
 
+    # ── 单事件策略试运行（DESIGN §15 第 5 项）────────────────────────────────
+    async def simulate_event(
+        self,
+        host_id: str,
+        tool_name: str,
+        params: dict | None,
+        intent: str | None = None,
+        *,
+        eff: dict | None = None,
+        include_watcher: bool = True,
+    ) -> dict:
+        """只运行完整裁决链，不执行、不交付、不落库、不广播、不登记。
+
+        返回分层结果：每一层使用的有效配置、命中详情与判定；最终策略按真实链路
+        的短路顺序取第一个决定性判定（地板原则：确定性结论不被 Watcher 放宽）。
+        试运行使用独立的合成会话，不触碰运行时台账与历史。
+        """
+        if eff is None:
+            raw = self._resolve(host_id)
+            eff = await raw if inspect.iscoroutine(raw) else raw
+        tool_call_id = f"trial:{uuid.uuid4().hex[:12]}"
+        session_id = f"trial:{host_id}:{tool_call_id}"
+        args_text = _args_text(params)
+
+        layers: list[dict] = []
+        final: dict | None = None
+
+        def note_decision(action: str, stage: str, reason: str,
+                          detail: dict | None = None) -> None:
+            nonlocal final
+            if final is None:
+                final = {"action": action, "decided_by": stage, "reason": reason}
+                if detail is not None:
+                    final["detail"] = detail
+
+        # 1) 诱捕令牌 — 最廉价的确定性绊线
+        ht = (self._honeytokens.check(args_text + " " + (intent or ""))
+              if self._honeytokens is not None else None)
+        layers.append({
+            "stage": "honeytoken", "name": "诱捕令牌",
+            "verdict": "deny" if ht is not None else "clear",
+            "detail": f"[诱捕令牌] 命中诱饵: {ht[:80]}" if ht is not None else "未命中诱捕令牌",
+        })
+        if ht is not None:
+            note_decision("deny", "honeytoken", f"[诱捕令牌] 访问了诱捕诱饵: {ht[:80]}")
+
+        # 2) 隐写扫描 — 不可见 Unicode 注入预检
+        scan_target = args_text + (f" {intent}" if intent else "") + f" {tool_name}"
+        hidden = self._scanner.scan(scan_target) if self._scanner is not None else None
+        layers.append({
+            "stage": "scanner", "name": "隐写扫描",
+            "verdict": "deny" if hidden is not None else "clear",
+            "detail": (f"[隐写拦截] 检测到不可见 Unicode 注入: {hidden[:160]}"
+                       if hidden is not None else "未检测到不可见 Unicode 注入"),
+        })
+        if hidden is not None:
+            note_decision("deny", "scanner",
+                          f"[隐写拦截] 检测到不可见 Unicode 注入: {hidden[:160]}")
+
+        # 3) 规则引擎 — 确定性预过滤
+        shadow_hit = (
+            self._rules.check_shadow(tool_name, params, eff.get("shadow_rules"))
+            if hasattr(self._rules, "check_shadow") else None
+        )
+        hit = self._rules.check(
+            tool_name, params, eff.get("rules_disabled"), eff.get("rules_added")
+        )
+        rules_detail: dict = {}
+        if hit is not None:
+            rules_detail = {
+                "id": hit.rule_id, "pattern": hit.pattern, "reason": hit.reason,
+                "action": hit.action, "severity": hit.severity,
+                "source": hit.source, "version": hit.version,
+            }
+        elif shadow_hit is not None:
+            rules_detail = {
+                "shadow_hit": {"id": shadow_hit.rule_id, "pattern": shadow_hit.pattern,
+                               "reason": shadow_hit.reason},
+            }
+        layers.append({
+            "stage": "rules", "name": "确定性规则",
+            "verdict": (hit.action if hit is not None
+                        else ("shadow" if shadow_hit is not None else "clear")),
+            "detail": rules_detail or "未命中确定性规则",
+            "active_rule_count": len(eff.get("rules_added") or []),
+        })
+        if hit is not None:
+            note_decision(
+                hit.action, "rules",
+                f"[规则{'拦截' if hit.action == 'deny' else '复核'}] {hit.reason}",
+                rules_detail,
+            )
+
+        # 4) Skill 合约 — permission + obligation
+        contracts = await self._active_contracts(session_id, host_id)
+        ghit = None
+        if contracts and self._contract_guard is not None:
+            trace = (self._history.recent_calls_this_turn(session_id, n=20)
+                     if self._history is not None else [])
+            ghit = (
+                self._contract_guard.check_permission(contracts, tool_name, args_text)
+                or self._contract_guard.check_obligation(
+                    contracts, trace, tool_name, args_text, intent or ""
+                )
+            )
+        contract_detail: dict = {
+            "active_contracts": [c.skill for c in contracts],
+            "hit": None,
+        }
+        if ghit is not None:
+            contract_detail["hit"] = {
+                "kind": ghit.kind, "rule": ghit.rule, "reason": ghit.reason,
+                "action": ghit.action,
+            }
+        layers.append({
+            "stage": "contract", "name": "Skill 合约",
+            "verdict": ghit.action if ghit is not None else "clear",
+            "detail": contract_detail,
+        })
+        if ghit is not None:
+            note_decision(ghit.action, "contract", f"[Skill契约] {ghit.reason}")
+
+        # 5) 数据流门 — 跨步敏感数据外泄
+        dlp_hit = self._dlp.inspect(
+            session_id, tool_name, args_text, eff.get("dlp"), tool_call_id
+        )
+        dlp_detail = None
+        if dlp_hit is not None:
+            dlp_detail = {
+                "reason": dlp_hit.reason, "action": dlp_hit.action,
+                "rule": dlp_hit.rule, "severity": dlp_hit.severity,
+            }
+        layers.append({
+            "stage": "dataflow", "name": "数据流门",
+            "verdict": dlp_hit.action if dlp_hit is not None else "clear",
+            "detail": dlp_detail or "未命中敏感数据流",
+        })
+        if dlp_hit is not None:
+            note_decision(
+                dlp_hit.action, "dataflow",
+                f"[数据流{'拦截' if dlp_hit.action == 'deny' else '复核'}] {dlp_hit.reason}",
+            )
+
+        # 6) Watcher — LLM 语义研判（独立会话，不污染真实轨迹）
+        wcfg = eff.get("watcher") or {}
+        llm_result = None
+        if not include_watcher or self._watcher is None:
+            layers.append({
+                "stage": "watcher", "name": "Watcher (LLM 研判)",
+                "verdict": "skipped",
+                "detail": {"note": "试运行未包含 Watcher 研判"},
+            })
+        else:
+            try:
+                timeout = min(float(wcfg.get("timeout") or 15.0),
+                              _WATCHER_PHASE_MAX_SECONDS)
+            except (TypeError, ValueError):
+                timeout = _WATCHER_PHASE_MAX_SECONDS
+            llm_result = await self._watcher.evaluate(
+                session_id, tool_name, params, intent,
+                model=(wcfg.get("model") or None),
+                enabled=bool(wcfg.get("enabled", True)),
+                timeout=timeout,
+            )
+            layers.append({
+                "stage": "watcher", "name": "Watcher (LLM 研判)",
+                "verdict": llm_result.get("decision", "unknown"),
+                "detail": {
+                    "decision": llm_result.get("decision"),
+                    "reason": llm_result.get("reason"),
+                    "severity": llm_result.get("severity"),
+                    "confidence": llm_result.get("confidence"),
+                    "signals": llm_result.get("signals") or [],
+                    "model": wcfg.get("model") or "",
+                    "enabled": bool(wcfg.get("enabled", True)),
+                    "latency_ms": llm_result.get("watcher_latency_ms"),
+                    "suggested_pattern": llm_result.get("suggested_pattern"),
+                },
+            })
+
+        # 7) 策略仲裁 — 只收紧，不放松确定性结论
+        decision = None
+        if llm_result is not None:
+            decision = self._policy.arbitrate(llm_result, eff.get("policy"))
+            layers.append({
+                "stage": "policy", "name": "策略仲裁",
+                "verdict": decision.action,
+                "detail": {
+                    "reason": decision.reason,
+                    "adjusted": decision.adjusted,
+                    "watcher_decision": llm_result.get("decision"),
+                },
+            })
+            if final is None:
+                note_decision(
+                    decision.action,
+                    "policy" if decision.adjusted else "watcher",
+                    decision.reason or str(llm_result.get("reason") or ""),
+                )
+
+        if final is None:
+            final = {
+                "action": "allow" if include_watcher else None,
+                "decided_by": "watcher" if include_watcher else None,
+                "reason": ("链路无阻断，最终放行" if include_watcher
+                           else "链路无阻断；未运行 Watcher，无法给出最终策略"),
+            }
+
+        suggested = (llm_result or {}).get("suggested_pattern")
+        rule_type = (llm_result or {}).get("suggested_rule_type")
+        eligible = bool(suggested) and rule_type == "static"
+        self_learning = {
+            "suggested_pattern": suggested,
+            "rule_type": rule_type,
+            "eligible": eligible,
+            "note": (
+                "满足候选入队条件（static），可进入规则自学习队列"
+                if eligible else "未产生可入队的确定性候选规则"
+            ),
+        }
+
+        watcher_cfg = dict(wcfg)
+        effective_config = {
+            "host_id": host_id,
+            "group_id": eff.get("group_id", ""),
+            "group_name": eff.get("group_name", ""),
+            "config_version": eff.get("config_version", ""),
+            "watcher": {
+                "enabled": bool(watcher_cfg.get("enabled", True)),
+                "model": watcher_cfg.get("model") or "",
+                "timeout": watcher_cfg.get("timeout"),
+            },
+            "policy": eff.get("policy") or {},
+            "dlp_enabled": bool(eff.get("dlp")),
+            "active_rules": [
+                {"id": r.get("id"), "pattern": r.get("pattern"),
+                 "action": r.get("action"), "source": r.get("source"),
+                 "version": r.get("version")}
+                for r in (eff.get("rules_added") or [])
+            ],
+            "shadow_rules": [
+                {"id": r.get("id"), "pattern": r.get("pattern"),
+                 "action": r.get("action")}
+                for r in (eff.get("shadow_rules") or [])
+            ],
+        }
+
+        return {
+            "trial_id": tool_call_id,
+            "input": {
+                "host_id": host_id,
+                "tool_name": tool_name,
+                "params": params,
+                "intent": intent,
+                "args_text": args_text,
+            },
+            "effective_config": effective_config,
+            "layers": layers,
+            "final_decision": final,
+            "self_learning": self_learning,
+        }
+
     async def resolve_pointer_timeout(self, host_id: str, tool_call_id: str,
                                       reason: str = "") -> bool:
         """Mirror Pointer's terminal timeout into backend/UI state.

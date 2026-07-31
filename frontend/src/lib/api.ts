@@ -20,6 +20,7 @@ import type {
   RuleCandidate,
   PromotionAdvice,
   ReplayResult,
+  TrialRunResult,
   SkillSummary,
   SkillScan,
   SkillVersionSummary,
@@ -305,6 +306,22 @@ export function rejectCandidate(id: string): Promise<void> {
 
 export function retireRule(id: string): Promise<void> {
   return request(`/api/rules/${encodeURIComponent(id)}/retire`, { method: 'POST' })
+}
+
+// ── 单事件策略试运行 ──
+
+export function trialRun(body: {
+  host_id?: string
+  group_id?: string
+  tool_name: string
+  params?: Record<string, unknown>
+  intent?: string
+  include_watcher?: boolean
+}): Promise<TrialRunResult> {
+  return request('/api/trial-run', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 // ── Skills ──

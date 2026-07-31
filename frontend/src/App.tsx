@@ -6,6 +6,7 @@ import HostList from './pages/HostList'
 import Audit from './pages/Audit'
 import Approvals from './pages/Approvals'
 import RuleGovernance from './pages/RuleGovernance'
+import TrialRun from './pages/TrialRun'
 import SkillReports from './pages/SkillReports'
 import SkillReportDetail from './pages/SkillReportDetail'
 import GroupSettings from './pages/GroupSettings'
@@ -46,6 +47,7 @@ export default function App() {
         <Route path="/reports/skills/:scanId" element={<SkillReportDetail />} />
         <Route path="/supervision/approvals" element={<Approvals />} />
         <Route path="/supervision/rules" element={<RuleGovernance />} />
+        <Route path="/supervision/trial" element={<TrialRun />} />
         <Route path="/audit/sessions" element={<Audit />} />
         <Route path="/audit/sessions/:sessionId" element={<Audit />} />
         <Route path="/settings/hosts" element={<HostList />} />
