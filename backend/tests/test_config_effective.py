@@ -51,6 +51,14 @@ async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
     assert config.watcher()["fallback_models"] == ["b1", "b2", "b3", "b4", "b5"]
 
 
+async def test_watcher_credential_name_persisted(config):
+    """M14.3-1：Provider 凭据名随配置持久化，重启后仍能选中。"""
+    await config.update_bundle({
+        "watcher": {"model": "m", "credential": "provider-b-key"},
+    }, actor="test-operator", reason="credential-name")
+    assert config.watcher()["credential"] == "provider-b-key"
+
+
 async def test_notify_config_persists_and_masks_secrets(config):
     """M8 契约：通知配置可持久化，密码/webhook 在查询时掩码。"""
     await config.update_bundle({

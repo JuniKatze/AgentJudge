@@ -745,6 +745,8 @@ async def get_config():
         "policy": cfg.get("policy", {}),
         "dlp": cfg.get("dlp", {}),
         "ops": cfg.get("ops", {}),
+        "notify": cfg.get("notify", {}),
+        "masking": cfg.get("masking", {}),
         "watcherCredential": credential,
         "version": _state.config_store.version,
     })
@@ -940,7 +942,7 @@ async def approval_state_history(host_id: str, tool_call_id: str):
     return JSONResponse({"history": rows})
 
 
-@router.post("/api/approvals/signed-decision", tags=["Approvals"])
+@app.post("/api/approvals/signed-decision", tags=["Approvals"])
 async def signed_approval_decision(request: Request):
     """一次性签名审批入口（DESIGN §15 第 8 项）：不登录、只允许裁决单个事件。"""
     from setting.sign import load_signing_secret, verify_decision

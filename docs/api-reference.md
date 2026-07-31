@@ -112,7 +112,7 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 | 接口 | 说明 |
 |---|---|
 | `POST /api/rules/candidates/{id}/shadow` body `{scope_id}` | 候选进入影子验证 |
-| `POST /api/rules/pending/{id}/approve` body `{scope: "global"|"group", scope_id, mandatory}` | 生效；返回 `replay`+`advice`；过宽时 409 `{blocked:true, conflicts:[]}` |
+| `POST /api/rules/pending/{id}/approve` body `{scope: "global"|"group", scope_id, mandatory}` | 生效；返回 `replay`+`advice`；过宽时 409 `{"detail": {"blocked": true, "conflicts": [...]}}` |
 | `POST /api/rules/pending/{id}/reject` | 拒绝候选 |
 | `POST /api/rules/{id}/false-positive` body `{note, tool_call_id}` | 影子规则误报反馈 |
 | `POST /api/rules/{id}/retire` | 生效规则退役 |
@@ -290,9 +290,10 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 
 - 路径：`/ws`（登录 Cookie 鉴权）。
 - 连接后服务端先推 `host_status` 列表与 `snapshot`（重连时清空/恢复客户端状态）。
-- 事件：`approval_request / approval_analysis / approval_resolved /
-  approval_state_snapshot / llm_input / llm_output / model_call_ended /
-  rule_shadow_match / skill_violation / dataflow_edge / host_status`。
+- 事件：`snapshot`（连接时权威重建）与 `host_status / approval_request /
+  approval_analysis / approval_resolved / approval_conflict / llm_input /
+  llm_output / model_call_ended / rule_shadow_match / skill_violation /
+  skill_synced / skill_removed / dataflow_edge / coexist_warning`。
 - 审批生命周期消息携带 `version`；**客户端必须按 version 丢弃过期消息**
   （见 `frontend/src/lib/store.ts`）。
 

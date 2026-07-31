@@ -352,6 +352,10 @@ class ConfigStore:
             "baseUrl": str(w.get("baseUrl", cur.get("baseUrl", ""))).strip(),
             "apiFormat": str(w.get("apiFormat", cur.get("apiFormat", "openai"))).strip(),
             "model": str(w.get("model", cur.get("model", ""))).strip(),
+            "credential": (
+                str(w.get("credential", cur.get("credential", "watcher_api_key"))).strip()
+                or "watcher_api_key"
+            ),
             "concurrency": max(1, min(20, int(w.get("concurrency", cur.get("concurrency", 5))))),
             "timeout": max(1, min(_WATCHER_TIMEOUT_MAX_SECONDS,
                                   int(w.get("timeout", cur.get("timeout", 10))))),
