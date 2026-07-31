@@ -14,8 +14,11 @@ the same call), so the throttle travels with the component.
 import asyncio
 import json
 import time
+import uuid
+from datetime import datetime, timezone
 
 from .drift import presignal_drift
+from .diagnostics import WatcherDiagnostics, mask_secrets
 from .history import SessionHistory
 from .prompts import (
     FAIL_SAFE_DECISION,
@@ -43,8 +46,10 @@ class Watcher:
         self._client = None        # opaque LLM client (OpenAI or Anthropic)
         self._format = ""           # "openai" | "anthropic"
         self._model = ""
+        self._fallback_models: list[str] = []
         self._timeout = max(1.0, float(timeout))   # hard cap per LLM call (seconds)
         self._sem = asyncio.Semaphore(concurrency)
+        self._diagnostics = WatcherDiagnostics()
 
     # ── Concurrency ──
     def set_concurrency(self, n: int) -> None:
@@ -64,6 +69,7 @@ class Watcher:
             self._client = None
             self._format = ""
             self._model = ""
+            self._fallback_models = []
             _log.info(" watcher not configured — LLM watcher disabled")
             return
 
@@ -71,6 +77,13 @@ class Watcher:
         base_url = wcfg.get("baseUrl", "").strip()
         api_key = wcfg["apiKey"].strip()
         model = wcfg.get("model", "").strip()
+        # 备用模型顺序（简单降级）：主模型失败/超时/解析失败时按序尝试。
+        fallbacks: list[str] = []
+        for raw in (wcfg.get("fallback_models") or []):
+            name = str(raw).strip()
+            if name and name != model and name not in fallbacks:
+                fallbacks.append(name)
+        self._fallback_models = fallbacks[:5]
 
         if fmt == "anthropic":
             if AnthropicClient is None:
@@ -97,6 +110,10 @@ class Watcher:
 
         self._model = model
         _log.info(f" watcher ready: format={fmt} model={model} base_url={base_url}")
+
+    @property
+    def diagnostics(self) -> WatcherDiagnostics:
+        return self._diagnostics
 
     # ── 配置态 + 通用补全(供静态体检层「言」精修复用,不只服务运行时研判)──────────────
     @property
@@ -175,17 +192,46 @@ class Watcher:
                 call_timeout = max(0.1, min(call_timeout, float(timeout)))
             except (TypeError, ValueError):
                 pass
+        budget_ms = int(call_timeout * 1000)
+
+        sent_summary = {
+            "intent": mask_secrets(intent, 160) if intent else None,
+            "args": "",
+            "recent_calls": 0,
+        }
 
         if not enabled or self._client is None:
+            reason = ("Watcher 未启用 —— 升级人工复核" if not enabled
+                      else "Watcher 未配置 —— 升级人工复核")
+            self._diagnostics.record({
+                "id": uuid.uuid4().hex[:12],
+                "ts": datetime.now(timezone.utc).isoformat(),
+                "session_id": mask_secrets(session_id, 24),
+                "tool_name": tool_name,
+                "model": "",
+                "attempted_models": [],
+                "budget_ms": budget_ms,
+                "latency_ms": None,
+                "outcome": "disabled",
+                "degradation": "disabled",
+                "decision": FAIL_SAFE_DECISION,
+                "severity": "medium",
+                "confidence": 0.0,
+                "signals": ["watcher_disabled"],
+                "reason": reason,
+                "error": "",
+                "sent": sent_summary,
+            })
             return {
                 "reasoning": "本机 Watcher 未启用,无法研判。" if not enabled else "Watcher 未配置,无法对该调用进行研判。",
                 "decision": FAIL_SAFE_DECISION,
-                "reason": "Watcher 未启用 —— 升级人工复核" if not enabled else "Watcher 未配置 —— 升级人工复核",
+                "reason": reason,
                 "severity": "medium",
                 "signals": ["watcher_disabled"],
                 "confidence": 0.0,
                 "suggested_pattern": None,
                 "suggested_rule_type": None,
+                "watcher_model": "",
             }
 
         if intent:
@@ -205,47 +251,90 @@ class Watcher:
         prompt = build_watcher_prompt(
             stated, recent, tool_name, args_str, active_flagged, self._history.turn_summaries(session_id)
         )
+        sent_summary["args"] = mask_secrets(args_str, 300)
+        sent_summary["recent_calls"] = len(recent)
 
+        # 主模型 + 备用模型顺序；任一模型成功解析即终止，否则按序降级。
+        primary_model = model or self._model
+        candidates = [primary_model] + [
+            fallback for fallback in self._fallback_models
+            if fallback != primary_model
+        ]
+        attempts: list[dict] = []
         raw_text = ""
         proposal = None
-        try:
-            # Hard cap: a slow/hanging model (e.g. a heavy reasoning model that
-            # can take minutes per call) must never freeze the card at 研判中.
-            # On timeout we escalate to human review instead of blocking forever.
-            raw_text = await asyncio.wait_for(
-                asyncio.to_thread(self._call_llm, WATCHER_SYSTEM_PROMPT, prompt, model),
-                timeout=call_timeout,
-            )
-            proposal = extract_first_json(raw_text)
-        except (asyncio.TimeoutError, TimeoutError):
-            _log.info(f" watcher 研判超时 (>{call_timeout:.1f}s) — 升级人工复核")
-            return {
-                "reasoning": f"Watcher 在自动研判阶段超过 {call_timeout:.1f}s，未形成结论，已转人工审批。",
-                "decision": FAIL_SAFE_DECISION,
-                "reason": f"Watcher 自动研判超时(>{call_timeout:.1f}s) —— 已转人工审批",
-                "severity": "medium",
-                "signals": ["watcher_timeout"],
-                "confidence": 0.0,
-                "suggested_pattern": None,
-                "suggested_rule_type": None,
-                "watcher_latency_ms": int((time.perf_counter() - t0) * 1000),
-            }
-        except Exception as e:
-            raw_text = f"<<LLM call failed: {e!r}>>"
-            proposal = None
+        last_error_type = ""
+        last_error_detail = ""
+        actual_model = primary_model
+
+        for index, candidate in enumerate(candidates):
+            try:
+                # Hard cap: a slow/hanging model (e.g. a heavy reasoning model
+                # that can take minutes per call) must never freeze the card at
+                # 研判中. On timeout we escalate to human review instead of
+                # blocking forever (or try the next fallback model first).
+                raw_text = await asyncio.wait_for(
+                    asyncio.to_thread(self._call_llm, WATCHER_SYSTEM_PROMPT, prompt, candidate),
+                    timeout=call_timeout,
+                )
+            except (asyncio.TimeoutError, TimeoutError):
+                attempts.append({"model": candidate, "status": "timeout"})
+                last_error_type = "timeout"
+                last_error_detail = f"Watcher 自动研判超时(>{call_timeout:.1f}s)"
+            except Exception as exc:
+                attempts.append({"model": candidate, "status": "error",
+                                 "detail": mask_secrets(repr(exc), 200)})
+                last_error_type = "llm_error"
+                last_error_detail = mask_secrets(repr(exc), 200)
+            else:
+                attempts.append({"model": candidate, "status": "ok"})
+                actual_model = candidate
+                proposal = extract_first_json(raw_text)
+                if proposal is not None:
+                    break
+                attempts[-1]["status"] = "parse_failure"
+                last_error_type = "parse_failure"
+                last_error_detail = f"Watcher 输出无法解析（模型 {candidate}）"
+            if index < len(candidates) - 1:
+                _log.warning(f" watcher {candidate} 失败({attempts[-1]['status']})，降级到下一个备用模型")
 
         if not isinstance(proposal, dict) or proposal.get("decision") not in {"allow", "ask", "deny"}:
-            _log.info(f" watcher parse failure, raw: {raw_text[:200]!r}")
-            proposal = {
-                "reasoning": "Watcher 返回的内容无法解析为有效判定。",
-                "decision": FAIL_SAFE_DECISION,
-                "reason": "Watcher 输出无法解析 —— 升级人工复核",
-                "severity": "medium",
-                "signals": ["watcher_parse_failure"],
-                "confidence": 0.0,
-                "suggested_pattern": None,
-                "suggested_rule_type": None,
-            }
+            if last_error_type == "timeout":
+                _log.info(" watcher 研判超时 — 升级人工复核")
+                proposal = {
+                    "reasoning": f"Watcher 在自动研判阶段超过 {call_timeout:.1f}s，未形成结论，已转人工审批。",
+                    "decision": FAIL_SAFE_DECISION,
+                    "reason": f"Watcher 自动研判超时(>{call_timeout:.1f}s) —— 已转人工审批",
+                    "severity": "medium",
+                    "signals": ["watcher_timeout"],
+                    "confidence": 0.0,
+                    "suggested_pattern": None,
+                    "suggested_rule_type": None,
+                }
+            elif last_error_type == "llm_error":
+                _log.info(" watcher 调用失败 — 升级人工复核")
+                proposal = {
+                    "reasoning": "Watcher 调用失败，未形成结论，已转人工审批。",
+                    "decision": FAIL_SAFE_DECISION,
+                    "reason": "Watcher 调用失败 —— 升级人工复核",
+                    "severity": "medium",
+                    "signals": ["watcher_llm_error"],
+                    "confidence": 0.0,
+                    "suggested_pattern": None,
+                    "suggested_rule_type": None,
+                }
+            else:
+                _log.info(f" watcher parse failure, raw: {raw_text[:200]!r}")
+                proposal = {
+                    "reasoning": "Watcher 返回的内容无法解析为有效判定。",
+                    "decision": FAIL_SAFE_DECISION,
+                    "reason": "Watcher 输出无法解析 —— 升级人工复核",
+                    "severity": "medium",
+                    "signals": ["watcher_parse_failure"],
+                    "confidence": 0.0,
+                    "suggested_pattern": None,
+                    "suggested_rule_type": None,
+                }
 
         # 漂移地板折叠器:确定性预信号(看本轮已有调用 + 当前提议调用)折进 LLM 判定,只收紧。
         traj = recent + [{"tool_name": tool_name, "args": args_str}]
@@ -263,4 +352,33 @@ class Watcher:
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         final["watcher_latency_ms"] = latency_ms
+        final["watcher_model"] = actual_model
+        final["watcher_attempts"] = attempts
+
+        if attempts and any(a.get("status") == "ok" for a in attempts):
+            outcome = "fallback_ok" if len(attempts) > 1 else "ok"
+            degradation = "fallback_used" if len(attempts) > 1 else "none"
+        else:
+            outcome = last_error_type or "error"
+            degradation = last_error_type or "error"
+
+        self._diagnostics.record({
+            "id": uuid.uuid4().hex[:12],
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "session_id": mask_secrets(session_id, 24),
+            "tool_name": tool_name,
+            "model": actual_model,
+            "attempted_models": [a.get("model") for a in attempts],
+            "budget_ms": budget_ms,
+            "latency_ms": latency_ms,
+            "outcome": outcome,
+            "degradation": degradation,
+            "decision": final.get("decision"),
+            "severity": final.get("severity"),
+            "confidence": final.get("confidence"),
+            "signals": final.get("signals") or [],
+            "reason": mask_secrets(final.get("reason"), 200),
+            "error": mask_secrets(last_error_detail if last_error_type else "", 240),
+            "sent": sent_summary,
+        })
         return final

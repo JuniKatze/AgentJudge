@@ -834,6 +834,13 @@ async def list_models(request: Request):
         return JSONResponse({"ok": False, "error": str(e)[:300], "models": []}, status_code=400)
 
 
+@router.get("/api/watcher/diagnostics", tags=["Watcher"])
+async def watcher_diagnostics(limit: int = 50):
+    """返回最近 Watcher 调用诊断（模型/预算/脱敏字段/错误/降级原因），进程内缓冲。"""
+    entries = _state.watcher.diagnostics.recent(limit)
+    return JSONResponse({"entries": entries, "count": len(entries)})
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # Audit + Stats
 # ═══════════════════════════════════════════════════════════════════════════════

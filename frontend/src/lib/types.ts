@@ -296,6 +296,31 @@ export interface WatcherConfig {
   model: string
   concurrency: number
   timeout?: number
+  fallback_models?: string[]
+}
+
+export interface WatcherDiagnosticsEntry {
+  id: string
+  ts: string
+  session_id: string
+  tool_name: string
+  model: string
+  attempted_models: string[]
+  budget_ms: number
+  latency_ms: number | null
+  outcome: string
+  degradation: string
+  decision: string
+  severity: string
+  confidence: number
+  signals: string[]
+  reason: string
+  error: string
+  sent: {
+    intent?: string | null
+    args: string
+    recent_calls: number
+  }
 }
 
 export interface WatcherCredentialMeta {

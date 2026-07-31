@@ -314,6 +314,12 @@ class ConfigStore:
 
     def _apply_watcher(self, w: dict) -> None:
         cur = self._config.setdefault("watcher", dict(DEFAULT_CONFIG["watcher"]))
+        primary = str(w.get("model", cur.get("model", ""))).strip()
+        fallback_models: list[str] = []
+        for raw in (w.get("fallback_models") or []):
+            name = str(raw).strip()
+            if name and name != primary and name not in fallback_models:
+                fallback_models.append(name)
         cur.update({
             "enabled": bool(w.get("enabled", cur.get("enabled", True))),
             "baseUrl": str(w.get("baseUrl", cur.get("baseUrl", ""))).strip(),
@@ -322,6 +328,7 @@ class ConfigStore:
             "concurrency": max(1, min(20, int(w.get("concurrency", cur.get("concurrency", 5))))),
             "timeout": max(1, min(_WATCHER_TIMEOUT_MAX_SECONDS,
                                   int(w.get("timeout", cur.get("timeout", 10))))),
+            "fallback_models": fallback_models[:5],
         })
 
     async def update_watcher(self, w: dict) -> None:

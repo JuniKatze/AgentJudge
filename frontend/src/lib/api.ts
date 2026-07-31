@@ -21,6 +21,7 @@ import type {
   PromotionAdvice,
   ReplayResult,
   TrialRunResult,
+  WatcherDiagnosticsEntry,
   SkillSummary,
   SkillScan,
   SkillVersionSummary,
@@ -322,6 +323,12 @@ export function trialRun(body: {
     method: 'POST',
     body: JSON.stringify(body),
   })
+}
+
+// ── Watcher 诊断 ──
+
+export function getWatcherDiagnostics(limit = 50): Promise<{ entries: WatcherDiagnosticsEntry[]; count: number }> {
+  return request(`/api/watcher/diagnostics?limit=${limit}`)
 }
 
 // ── Skills ──

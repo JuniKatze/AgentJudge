@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type Rea
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Btn from '../components/Btn'
-import { adminAvatarUrl, changeAdminPassword, getConfig, listWatcherModels, putSystemConfig, testConnection, updateAdminProfile } from '../lib/api'
-import type { DlpConfig, OpsConfig, PolicyConfig, WatcherConfig } from '../lib/types'
+import { adminAvatarUrl, changeAdminPassword, getConfig, getWatcherDiagnostics, listWatcherModels, putSystemConfig, testConnection, updateAdminProfile } from '../lib/api'
+import type { DlpConfig, OpsConfig, PolicyConfig, WatcherConfig, WatcherDiagnosticsEntry } from '../lib/types'
 import Icon from '../components/Icon'
 import { useAuth } from '../lib/auth-context'
 
@@ -15,12 +15,67 @@ const watcherDefaults: WatcherConfig = {
   model: '',
   concurrency: 4,
   timeout: 10,
+  fallback_models: [],
+}
+
+const DEGRADATION_META: Record<string, { label: string; className: string }> = {
+  none: { label: '正常', className: 'bg-success-light text-signal-green' },
+  disabled: { label: '未启用', className: 'bg-surface-2 text-text-muted' },
+  fallback_used: { label: '已降级', className: 'bg-warning-light text-signal-amber' },
+  timeout: { label: '超时', className: 'bg-danger-light text-signal-red' },
+  llm_error: { label: '调用错误', className: 'bg-danger-light text-signal-red' },
+  parse_failure: { label: '解析失败', className: 'bg-danger-light text-signal-red' },
+}
+
+function DegradationBadge({ degradation }: { degradation: string }) {
+  const meta = DEGRADATION_META[degradation] || { label: degradation, className: 'bg-surface-2 text-text-muted' }
+  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${meta.className}`}>{meta.label}</span>
+}
+
+function DiagnosticsList({ entries }: { entries: WatcherDiagnosticsEntry[] }) {
+  if (!entries.length) {
+    return <div className="rounded-md border border-dashed border-border px-4 py-6 text-center text-xs text-text-muted">暂无诊断记录——Watcher 发生研判后会出现在这里。</div>
+  }
+  return (
+    <div className="space-y-2">
+      {entries.map((entry) => (
+        <div key={entry.id} className="rounded-md border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs font-semibold text-text">{entry.model || '未配置'}</span>
+              <DegradationBadge degradation={entry.degradation} />
+              <span className="text-[11px] text-text-muted">{entry.decision} · {entry.tool_name}</span>
+            </div>
+            <span className="text-[10px] text-text-muted">{entry.ts.replace('T', ' ').slice(0, 19)}</span>
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-text-secondary">
+            <span>预算 {entry.budget_ms}ms · 实际 {entry.latency_ms != null ? `${entry.latency_ms}ms` : '—'}</span>
+            {entry.attempted_models.length > 1 && <span>尝试：{entry.attempted_models.join(' → ')}</span>}
+          </div>
+          {entry.reason && <p className="mt-1 text-[11px] leading-5 text-text-secondary">{entry.reason}</p>}
+          {entry.error && <p className="mt-1 break-all font-mono text-[10px] leading-4 text-signal-red">{entry.error}</p>}
+          {entry.sent && (
+            <div className="mt-1.5 border-t border-border pt-1.5 text-[10px] leading-4 text-text-muted">
+              <span>发送字段（已脱敏）：</span>
+              {entry.sent.intent != null && <span>意图「{entry.sent.intent}」· </span>}
+              <span>参数「{entry.sent.args || '（空）'}」· 轨迹 {entry.sent.recent_calls} 步</span>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export default function SystemSettings() {
   const queryClient = useQueryClient()
   const auth = useAuth()
   const { data } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const { data: diagnostics } = useQuery({
+    queryKey: ['watcher-diagnostics'],
+    queryFn: () => getWatcherDiagnostics(50),
+    refetchInterval: 5000,
+  })
   const [watcher, setWatcher] = useState<WatcherConfig>(watcherDefaults)
   const [policy, setPolicy] = useState<PolicyConfig | null>(null)
   const [dlp, setDlp] = useState<DlpConfig | null>(null)
@@ -281,6 +336,17 @@ export default function SystemSettings() {
             <Field label="自动研判超时（秒）">
               <input type="number" min={1} max={10} value={watcher.timeout || 10} onChange={(event) => setWatcherField('timeout', Number(event.target.value))} className="field" />
             </Field>
+            <Field label="备用模型（降级顺序）">
+              <input
+                value={(watcher.fallback_models || []).join(', ')}
+                onChange={(event) => {
+                  const list = event.target.value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean)
+                  setWatcherField('fallback_models', list.slice(0, 5))
+                }}
+                className="field font-mono"
+                placeholder="model-b, model-c"
+              />
+            </Field>
           </div>
           <div className="mt-5 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
             <div><div className="text-xs font-medium text-text">启用 Watcher</div><div className="mt-0.5 text-[11px] text-text-muted">{watcher.enabled ? '语义研判已启用' : '语义研判已停用'}</div></div>
@@ -316,6 +382,17 @@ export default function SystemSettings() {
           )}
         </section>
       </div>
+
+      <section className="mt-10 border-t border-border pt-7" aria-labelledby="watcher-diagnostics-title">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <div>
+            <h3 id="watcher-diagnostics-title" className="text-sm font-semibold text-text">Watcher 诊断</h3>
+            <p className="mt-1 text-xs text-text-muted">最近 50 次调用：实际模型、耗时预算、降级原因与脱敏后的发送字段（进程内缓冲，不落库）。</p>
+          </div>
+          <span className="shrink-0 rounded bg-surface-1 px-2 py-1 text-[11px] text-text-muted">{diagnostics?.count ?? 0} 条</span>
+        </div>
+        <DiagnosticsList entries={diagnostics?.entries || []} />
+      </section>
 
       <div className="mt-8 flex items-center border-t border-border pt-5">
         <Btn variant="solid" onClick={save}>保存全局设置</Btn>
