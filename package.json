@@ -1,9 +1,7 @@
 {
   "name": "agentjudge-docs",
   "private": true,
-  "scripts": {
-    "docs:render": "python3 docs/render.py"
-  },
+  "scripts": {},
   "dependencies": {
     "@mermaid-js/mermaid-cli": "^11.16.0"
   }
