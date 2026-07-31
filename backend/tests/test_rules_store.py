@@ -59,6 +59,17 @@ async def test_pending_rows_carry_quantified_advice(store):
     assert isinstance(advice["reasons"], list) and advice["reasons"]
 
 
+async def test_pending_rows_carry_pattern_explanation(store):
+    """M4 契约：候选/影子行必须带可读的模式解释（advisory only）。"""
+    assert await store.enqueue_candidate(r"cat\s+/etc/shadow", "bash", "读取口令", 0.95, "static")
+    row = (await store.list_rules())["pending"][0]
+    explanation = row["explanation"]
+    assert explanation["summary"]
+    assert explanation["targets"]
+    assert explanation["advice"]["recommendation"] in ("promote", "observe", "reject")
+    assert explanation["plain"].startswith(explanation["summary"])
+
+
 async def test_shadow_false_positive_penalises_advice(store):
     """M4 契约：操作员误报反馈后 false_positives 递增且晋升分数下降。"""
     assert await store.enqueue_candidate("rm -rf /build/cache", "exec", "cache cleanup", 0.95, "static")

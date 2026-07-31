@@ -11,7 +11,7 @@ import {
   retireRule,
   startShadow,
 } from '../lib/api'
-import type { ActiveRule, PromotionAdvice, RuleCandidate } from '../lib/types'
+import type { ActiveRule, PromotionAdvice, RuleCandidate, RuleExplanation } from '../lib/types'
 import { toast } from '../lib/toast-store'
 
 type Stage = 'candidate' | 'shadow' | 'active' | 'rejected' | 'retired'
@@ -62,6 +62,44 @@ function EvidenceLines({ evidence }: { evidence?: Array<Record<string, unknown>>
           {entry.toolCallId ? ` · ${String(entry.toolCallId).slice(0, 12)}` : ''}
         </div>
       ))}
+    </div>
+  )
+}
+
+function PatternExplanation({ explanation }: { explanation: RuleExplanation }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-accent"
+      >
+        {open ? '收起' : '查看'}规则解释
+      </button>
+      {open && (
+        <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-surface-1 p-3 text-xs leading-5">
+          <p className="text-text">{explanation.summary}</p>
+          {explanation.matched_shape && (
+            <p className="font-mono text-[11px] text-text-secondary">命令形态 ≈ {explanation.matched_shape}</p>
+          )}
+          {explanation.targets.length > 0 && (
+            <p className="text-text-secondary">针对：{explanation.targets.join('、')}</p>
+          )}
+          {explanation.risk_factors.map((risk, index) => (
+            <p key={`risk-${index}`} className="text-signal-amber">风险：{risk}</p>
+          ))}
+          {explanation.warnings.map((warning, index) => (
+            <p key={`warn-${index}`} className="text-signal-amber">⚠ {warning}</p>
+          ))}
+          {explanation.evidence_notes.map((note, index) => (
+            <p key={`note-${index}`} className="text-text-muted">依据：{note}</p>
+          ))}
+          <p className="text-accent">
+            治理建议：{explanation.advice.label}（{Math.round(explanation.advice.score)} 分）
+          </p>
+        </div>
+      )}
     </div>
   )
 }
@@ -189,6 +227,7 @@ export default function RuleGovernance() {
               <p className="mt-1 text-xs leading-5 text-text-secondary">{rule.reason || '暂无说明'}</p>
               <div className="mt-2"><RuleMeta rule={rule} /></div>
               {'evidence' in rule && <EvidenceLines evidence={rule.evidence} />}
+              {'explanation' in rule && rule.explanation && <PatternExplanation explanation={rule.explanation} />}
             </div>
 
             <div className="flex flex-wrap gap-2 lg:justify-end">

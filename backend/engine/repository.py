@@ -18,6 +18,7 @@ from .learning import (
     same_candidate_key,
     validate_pattern,
 )
+from .explain import explain_pattern
 
 _log = get_logger(__name__)
 
@@ -338,6 +339,7 @@ class RulesStore:
                 row.get("false_positives"),
                 corpus_hits=len(admission_conflicts(row.get("pattern") or "")),
             )
+            row["explanation"] = explain_pattern(row)
         result["pending"] = result["candidate"] + result["shadow"]
         return result
 

@@ -475,6 +475,20 @@ export interface ReplayResult {
   by_tool: Record<string, number>
 }
 
+export interface RuleExplanation {
+  summary: string
+  targets: string[]
+  matched_shape: string
+  risk_factors: string[]
+  warnings: string[]
+  evidence_notes: string[]
+  advice: {
+    recommendation: PromotionAdvice['recommendation']
+    label: string
+    score: number
+  }
+}
+
 export interface RuleCandidate {
   id: string
   pattern: string
@@ -495,6 +509,7 @@ export interface RuleCandidate {
   false_positives?: number
   support_count?: number
   advice?: PromotionAdvice
+  explanation?: RuleExplanation
   reviewed_by?: string
   updated_at?: string
 }

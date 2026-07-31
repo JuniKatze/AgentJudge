@@ -40,8 +40,7 @@ supervision → engine / watcher / skill / audit / setting
 业务 Repository → store
 ```
 
-旧的 `engine.pipeline`、`rules.store` 和 `store.store_pg` 迁移入口已经删除；所有代码
-直接依赖目标模块。
+（旧 `engine.pipeline`、`rules.store`、`store.store_pg` 迁移入口已删除，见 [README.md](../README.md)。）
 
 ## 数据权威
 
