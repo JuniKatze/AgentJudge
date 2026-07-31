@@ -9,15 +9,15 @@ dicv 用 duck-type 小桩（risk.py 不在模块顶层 import dicv，按属性�
 
 from dataclasses import dataclass, field
 
-from agentjudge.skill.risk import (
+from skill.risk import (
     WEIGHTS,
     BAND_THRESHOLDS,
     FLOOR_RULES,
     RiskResult,
     grade_risk,
 )
-from agentjudge.skill.scanner import Finding
-from agentjudge.skill.capability import Capability, TaintFlow, Evidence
+from skill.scanner import Finding
+from skill.capability import Capability, TaintFlow, Evidence
 
 
 # ── duck-type dicv 桩（不依赖尚未存在的 dicv.py）─────────────────────────────
@@ -106,6 +106,8 @@ def test_result_shape_and_subscore_keys():
     assert r.band in ("low", "medium", "high", "critical")
     assert 0.0 <= r.score <= 1.0
     assert set(r.subscores) == {"dangerous", "over_privilege", "decl_mismatch", "injection", "taint"}
+    assert r.formula_band in ("low", "medium", "high", "critical")
+    assert isinstance(r.floor_reasons, list)
 
 
 # ── 良性一切 → low ───────────────────────────────────────────────────────────
@@ -123,6 +125,8 @@ def test_single_taint_forces_critical():
     r = grade_risk([], _EMPTY_TRIFECTA, "ok", [_taint()], _DicvStub(), [])
     assert r.band == "critical"
     assert r.subscores["taint"] == 1.0
+    assert r.floor_band == "critical"
+    assert any(reason["id"] == "taint_flow" for reason in r.floor_reasons)
 
 
 # ── 硬规则下限：读私有 + confirmed 外联 → 至少 high ────────────────────────────

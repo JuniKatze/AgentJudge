@@ -1,7 +1,7 @@
-"""Tests for dashboard/app/skill/scanner.py — static IOC scanner."""
+"""Tests for skill/scanner.py — static IOC scanner."""
 from pathlib import Path
-from agentjudge.skill.model import load_skill
-from agentjudge.skill.scanner import Finding, SkillScanner
+from skill.model import load_skill
+from skill.scanner import Finding, SkillScanner
 
 
 def _make_clean_skill(tmp_path: Path) -> Path:

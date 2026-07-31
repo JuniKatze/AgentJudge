@@ -1,4 +1,7 @@
-import { dashboards, pending, sessionIntents, broadcast } from "./state.js";
+import {
+  dashboards, pending, terminalDecisions, rememberTerminal,
+  sessionIntents, broadcast, runtimeIdentity,
+} from "./state.js";
 
 export function registerApprovalHook(api, { approvalTimeoutMs }) {
   api.on("before_tool_call", async (event) => {
@@ -8,13 +11,18 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
     }
 
     const toolCallId = event.toolCallId;
-    if (!toolCallId) return {};
+    if (!toolCallId) return { block: true, blockReason: "Missing toolCallId — tool call blocked (fail-closed)." };
+    if (terminalDecisions.has(toolCallId) || pending.has(toolCallId)) {
+      return { block: true, blockReason: "Duplicate toolCallId — tool call blocked (fail-closed)." };
+    }
 
     api.logger.info(`[pointer] intercepting ${event.toolName} (${toolCallId?.slice(0, 8)})`);
 
     const payload = {
       type: "approval_request",
       timestamp: new Date().toISOString(),
+      approvalTimeoutMs,
+      deadlineAt: new Date(Date.now() + approvalTimeoutMs).toISOString(),
       toolName: event.toolName,
       toolKind: event.toolKind,
       toolInputKind: event.toolInputKind,
@@ -23,6 +31,7 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
       params: event.params,
       derivedPaths: event.derivedPaths,
       agentId: event.context?.agentId,
+      ...runtimeIdentity,
       sessionId: event.context?.sessionId,
       intent: (event.context?.sessionId && sessionIntents.get(event.context.sessionId)) || null,
     };
@@ -36,14 +45,39 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
 
     try {
       const result = await new Promise((resolve) => {
-        const timer = setTimeout(() => {
+        const entry = {
+          resolve,
+          timer: null,
+          extensionId: null,
+          deadlineAt: payload.deadlineAt,
+          expire: null,
+        };
+        entry.expire = () => {
+          // A terminal decision may have cleared or replaced this entry.
+          if (pending.get(toolCallId) !== entry) return;
           pending.delete(toolCallId);
           // fail-closed:无人在超时窗口内裁决 → 拒绝(与"无 dashboard 连接"分支一致)。
           // 安全工具不能因超时而自动放行,否则夜间/淹没操作员即可绕过监督。
           api.logger.warn(`[pointer] approval timeout for ${toolCallId?.slice(0, 8)}, fail-closed DENY`);
-          resolve({ allowed: false, auto: true, reason: "审批超时(无人裁决)— fail-closed 自动拒绝" });
-        }, approvalTimeoutMs);
-        pending.set(toolCallId, { resolve, timer });
+          const reason = "审批超时(无人裁决)— fail-closed 自动拒绝";
+          rememberTerminal(toolCallId, {
+            decisionId: `pointer-timeout:${toolCallId}`,
+            decision: "deny",
+            reason,
+            appliedAt: new Date().toISOString(),
+          });
+          // Tell AgentJudge that Pointer has already reached its terminal
+          // decision, so the backend does not keep a stale pending card.
+          broadcast({
+            type: "approval_timeout",
+            timestamp: new Date().toISOString(),
+            toolCallId,
+            reason,
+          });
+          resolve({ allowed: false, auto: true, reason });
+        };
+        entry.timer = setTimeout(entry.expire, approvalTimeoutMs);
+        pending.set(toolCallId, entry);
       });
 
       api.logger.info(`[pointer] decision for ${toolCallId?.slice(0, 8)}: ${result.allowed ? "ALLOW" : "REFUSE"}`);

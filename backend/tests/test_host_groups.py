@@ -1,8 +1,8 @@
 """Tests for HostRegistry agent group CRUD operations."""
 
 import pytest
-from agentjudge.store.store_pg import HostRegistry
-from agentjudge.store.pg import get_pool
+from setting.service import HostRegistry
+from store.pg import get_pool
 
 
 async def _clear_hosts():
@@ -29,7 +29,7 @@ async def test_add_group(registry):
     assert g["name"] == "production"
     assert "id" in g
     assert g["config"] == {}
-    assert len(registry.groups()) == 1
+    assert {item["id"] for item in registry.groups()} == {"default", g["id"]}
 
 
 async def test_get_group(registry):
@@ -58,10 +58,10 @@ async def test_update_group_config(registry):
 
 async def test_remove_group(registry):
     g = await registry.add_group("temp")
-    assert len(registry.groups()) == 1
+    assert len(registry.groups()) == 2
     removed = await registry.remove_group(g["id"])
     assert removed is not None
-    assert len(registry.groups()) == 0
+    assert [item["id"] for item in registry.groups()] == ["default"]
 
 
 async def test_remove_nonexistent_group(registry):
@@ -97,6 +97,18 @@ async def test_update_host_group_id(registry):
     assert updated["group_id"] == g2["id"]
 
 
-async def test_host_without_group(registry):
+async def test_host_without_group_joins_default(registry):
     host = await registry.add("agent3", "10.0.1.3:9999", "tok")
-    assert "group_id" not in host or not host.get("group_id")
+    assert host["group_id"] == "default"
+
+
+async def test_default_group_cannot_be_removed(registry):
+    with pytest.raises(ValueError, match="default"):
+        await registry.remove_group("default")
+
+
+async def test_nonempty_group_cannot_be_removed(registry):
+    group = await registry.add_group("production")
+    await registry.add("agent4", "10.0.1.4:9999", "tok", group_id=group["id"])
+    with pytest.raises(ValueError, match="non-empty"):
+        await registry.remove_group(group["id"])

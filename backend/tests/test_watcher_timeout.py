@@ -1,8 +1,8 @@
 import asyncio
 import time
 
-from agentjudge.engine.history import SessionHistory
-from agentjudge.engine.watcher import Watcher
+from watcher.history import SessionHistory
+from watcher.watcher import Watcher
 
 
 def test_slow_llm_times_out_to_human_review():

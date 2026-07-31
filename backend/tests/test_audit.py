@@ -1,4 +1,4 @@
-from agentjudge.audit.store import AuditStore
+from audit.store import AuditStore
 
 
 async def _make():
@@ -39,11 +39,13 @@ async def test_session_counts_aggregate():
     await s.record(rec(final="allow", decided="watcher"))
     await s.record(rec(final="deny", decided="rules", rule="etc-shadow"))
     await s.record(rec(final="deny", decided="operator"))
+    await s.record(rec(final="deny", decided="admin"))
+    await s.record(rec(final="deny", decided="backend_timeout"))
     row = (await s.sessions())[0]
-    assert row["tool_total"] == 3
+    assert row["tool_total"] == 5
     assert row["allowed"] == 1
-    assert row["denied"] == 2
-    assert row["escalated"] == 1  # decided_by == operator
+    assert row["denied"] == 4
+    assert row["escalated"] == 2  # legacy operator + authenticated username
 
 
 async def test_session_detail_returns_ordered_calls():
@@ -77,6 +79,14 @@ async def test_stats_distributions():
     assert st["byHost"][0]["host_id"] == "h1"
     assert st["byHost"][0]["total"] == 3
     assert st["byHost"][0]["denied"] == 2
+
+
+async def test_stats_count_authenticated_username_as_human_escalation():
+    s = await _make()
+    await s.record(rec(final="deny", decided="security-admin"))
+    await s.record(rec(final="deny", decided="operator_logout"))
+    await s.record(rec(final="deny", decided="backend_timeout"))
+    assert (await s.stats())["escalated"] == 1
 
 
 async def test_stats_empty():

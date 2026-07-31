@@ -1,32 +1,86 @@
-.PHONY: install build dev test pg-up pg-down clean
+.PHONY: install build dev test test-db-up pg-up pg-down pg-restart restart logs admin-init clean
+
+# Docker image — try upstream first, fall back to the domestic mirror.
+PG_IMAGE ?= postgres:16-alpine
+TEST_DB ?= agentjudge_test
+TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 
 install:
 	cd backend && uv sync
 	cd frontend && npm install
-	cd pointer && npm install
+	cd pointer && npm install --omit=peer
 
 build:
 	cd frontend && npm run build
 
 dev:
-	@echo "Terminal 1 (PG):  docker run --rm --name agentjudge-pg -e POSTGRES_USER=agentjudge -e POSTGRES_DB=agentjudge -e POSTGRES_HOST_AUTH_METHOD=trust -p 5432:5432 postgres:16-alpine"
-	@echo "Terminal 2 (API): cd backend && uv run python -m agentjudge.server"
+	@echo "Terminal 1 (PG):  make pg-up"
+	@echo "Terminal 2 (API): cd backend && AGENTJUDGE_DB_DSN='postgresql://agentjudge@localhost:5432/agentjudge' uv run python -m server"
 	@echo "Terminal 3 (Web): cd frontend && npm run dev"
 
-test:
-	cd backend && AGENTJUDGE_DB_DSN='postgresql://agentjudge@localhost:5432/agentjudge' uv run pytest -q
+test: test-db-up
+	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q
 	cd frontend && npx tsc --noEmit
+	cd pointer && npm test
+
+test-db-up: pg-up
+	@docker exec agentjudge-pg psql -U agentjudge -d postgres -tAc \
+		"SELECT 1 FROM pg_database WHERE datname='$(TEST_DB)'" | grep -q '^1$$' || \
+		docker exec agentjudge-pg createdb -U agentjudge '$(TEST_DB)'
+	@echo "Test PostgreSQL: 127.0.0.1:5432 (db=$(TEST_DB), isolated)"
 
 pg-up:
-	docker run -d --name agentjudge-pg \
-		-e POSTGRES_USER=agentjudge \
-		-e POSTGRES_DB=agentjudge \
-		-e POSTGRES_HOST_AUTH_METHOD=trust \
-		-p 5432:5432 \
-		postgres:16-alpine
+	@docker ps --format '{{.Names}}' | grep -q '^agentjudge-pg$$' && \
+		echo "agentjudge-pg already running" || \
+	( \
+		docker ps -a --format '{{.Names}}' | grep -q '^agentjudge-pg$$' && \
+			docker start agentjudge-pg || \
+		( \
+			docker pull $(PG_IMAGE) 2>/dev/null || \
+			docker pull docker.xuanyuan.run/postgres:16-alpine && \
+			PG_IMAGE=docker.xuanyuan.run/postgres:16-alpine ; \
+				docker run -d --name agentjudge-pg \
+					-e POSTGRES_USER=agentjudge \
+					-e POSTGRES_DB=agentjudge \
+					-e POSTGRES_HOST_AUTH_METHOD=trust \
+					-p 127.0.0.1:5432:5432 \
+					$$PG_IMAGE \
+		) \
+	)
+	@docker port agentjudge-pg 5432/tcp | grep -q '^127\.0\.0\.1:' || \
+		{ echo "ERROR: agentjudge-pg is exposed beyond loopback. Recreate it before continuing."; exit 1; }
+	@echo "PostgreSQL: 127.0.0.1:5432 (user=agentjudge, db=agentjudge, loopback-only trust auth)"
 
 pg-down:
 	docker stop agentjudge-pg
+
+pg-restart: pg-down
+	@sleep 1
+	@make pg-up
+
+restart:
+	@echo "==> Killing existing backend..."
+	@kill $$(ps aux | grep '[p]ython -m server' | awk '{print $$2}') 2>/dev/null; true
+	@sleep 1
+	@echo "==> Building frontend..."
+	@cd frontend && npm run build
+	@echo "==> Starting backend..."
+	@set -a; \
+		if [ -f ./.env ]; then . ./.env; fi; \
+		set +a; \
+		cd backend; \
+		nohup uv run python -m server </dev/null > /tmp/agentjudge.log 2>&1 & \
+		echo "   PID=$$!"
+	@sleep 4
+	@curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/auth/status 2>/dev/null | grep -q 200 && \
+		echo "✓ Backend ready — http://localhost:3001" || \
+		echo "⚠ Backend may still be starting, check /tmp/agentjudge.log"
+
+logs:
+	@tail -f /tmp/agentjudge.log
+
+admin-init:
+	cd backend && uv run python -m admin_init
 
 clean:
 	rm -rf frontend/dist

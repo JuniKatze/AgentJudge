@@ -5,8 +5,8 @@ complete() 把 watcher 已配的 DeepSeek 客户端封成 `llm(prompt)->str|None
 返回 None(声明抽取据此回退正则地板),绝不抛错。
 """
 
-from agentjudge.engine.history import SessionHistory
-from agentjudge.engine.watcher import Watcher
+from watcher.history import SessionHistory
+from watcher.watcher import Watcher
 
 
 def _watcher() -> Watcher:

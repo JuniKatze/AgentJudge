@@ -1,5 +1,5 @@
-# dashboard/tests/test_resolve.py
-from agentjudge.store.store_pg import resolve_effective
+# backend/tests/test_resolve.py
+from setting.service import resolve_effective
 
 GLOBAL = {
     "watcher": {"enabled": True, "model": "deepseek-chat", "concurrency": 5},
@@ -7,13 +7,13 @@ GLOBAL = {
     "dlp": {"enabled": True, "trustedHosts": ["api.github.com"]},
 }
 
-def test_empty_override_equals_global_sections():
+def test_empty_group_equals_global_sections():
     eff = resolve_effective(GLOBAL, {})
     assert eff["watcher"]["model"] == "deepseek-chat"
     assert eff["policy"]["maxAutoAllowSeverity"] == "low"
     assert eff["dlp"]["trustedHosts"] == ["api.github.com"]
 
-def test_override_merges_per_field():
+def test_group_merges_per_field():
     eff = resolve_effective(GLOBAL, {"policy": {"maxAutoAllowSeverity": "critical"},
                                      "watcher": {"model": "deepseek-reasoner"}})
     assert eff["policy"]["maxAutoAllowSeverity"] == "critical"
@@ -26,32 +26,26 @@ def test_does_not_mutate_inputs():
     resolve_effective(g, {"policy": {"a": 2}})
     assert g["policy"]["a"] == 1
 
-def test_empty_override_returns_copies_not_refs():
+def test_empty_group_returns_copies_not_refs():
     eff = resolve_effective(GLOBAL, {})
     assert eff["watcher"] is not GLOBAL["watcher"]
     assert eff["policy"] is not GLOBAL["policy"]
     assert eff["dlp"] is not GLOBAL["dlp"]
 
-def test_none_override_inherits_global():
+def test_none_group_inherits_global():
     eff = resolve_effective(GLOBAL, None)
     assert eff["policy"]["maxAutoAllowSeverity"] == "low"
     assert eff["watcher"]["model"] == "deepseek-chat"
 
 
-# ── Three-tier merge tests ──
+# ── Two-tier merge tests ──
 
 GROUP = {
     "watcher": {"model": "deepseek-v4-flash", "timeout": 45},
     "policy": {"maxAutoAllowSeverity": "medium"},
 }
 
-HOST = {
-    "watcher": {"concurrency": 10},
-    "dlp": {"enabled": False},
-}
-
-
-def test_three_tier_group_override_global():
+def test_group_overrides_global():
     eff = resolve_effective(GLOBAL, GROUP)
     # Group overrides global
     assert eff["watcher"]["model"] == "deepseek-v4-flash"
@@ -59,31 +53,27 @@ def test_three_tier_group_override_global():
     # Global fields still inherited
     assert eff["watcher"]["enabled"] is True
     assert eff["policy"]["minAllowConfidence"] == 0.6
-    # Group-only fields present
-    assert eff["watcher"]["timeout"] == 45
+    # Group timeout is accepted but capped by the automatic-analysis phase.
+    assert eff["watcher"]["timeout"] == 10
 
 
-def test_three_tier_host_beats_group():
-    eff = resolve_effective(GLOBAL, GROUP, HOST)
-    # Host beats group
-    assert eff["watcher"]["concurrency"] == 10
-    # Group beats global
-    assert eff["watcher"]["model"] == "deepseek-v4-flash"
-    # Host beats all on dlp
-    assert eff["dlp"]["enabled"] is False
-    # Global inherited
-    assert eff["policy"]["minAllowConfidence"] == 0.6
-
-
-def test_three_tier_group_none_equals_two_tier():
-    eff = resolve_effective(GLOBAL, None, HOST)
-    assert eff["watcher"]["concurrency"] == 10
-    assert eff["watcher"]["model"] == "deepseek-chat"  # from global
-    assert eff["dlp"]["enabled"] is False
-
-
-def test_three_tier_empty_group_equals_two_tier():
-    eff = resolve_effective(GLOBAL, {}, HOST)
-    assert eff["watcher"]["concurrency"] == 10
-    assert eff["watcher"]["model"] == "deepseek-chat"  # from global
-
+def test_group_cannot_override_system_watcher_service_or_credential():
+    global_cfg = {
+        **GLOBAL,
+        "watcher": {
+            **GLOBAL["watcher"],
+            "baseUrl": "https://system.example/v1",
+            "apiKey": "system-secret",
+            "apiFormat": "openai",
+        },
+    }
+    eff = resolve_effective(global_cfg, {"watcher": {
+        "baseUrl": "https://attacker.example",
+        "apiKey": "group-secret",
+        "apiFormat": "anthropic",
+        "model": "group-model",
+    }})
+    assert eff["watcher"]["baseUrl"] == "https://system.example/v1"
+    assert eff["watcher"]["apiKey"] == "system-secret"
+    assert eff["watcher"]["apiFormat"] == "openai"
+    assert eff["watcher"]["model"] == "group-model"

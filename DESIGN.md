@@ -2,247 +2,810 @@
 
 ## 1. 系统定位
 
-面向 OpenClaw Agent 集群的实时监督审计系统。三层组件：
+AgentJudge 是面向企业 OpenClaw Agent 集群的实时监督、规则治理、Skill
+体检与审计系统。系统需要在不改变 Agent 主要工作方式的前提下，对工具调用进行
+实时裁决，并为安全人员提供可解释、可回放、可追责的管理界面。
 
-- **pointer/** — 装在每个 Agent 上的 Node.js 插件，拦截工具调用、上报 LLM 遥测、同步 Skill 文件
-- **backend/** — Python (FastAPI) 中心监督服务器，运行 7 道安全决策门，持久化审计日志
-- **frontend/** — React 单页 Dashboard，7 个页面（集群总览 / 主机列表 / 主机详情 / 实时流量 / 技能体检 / 审计追溯 / 安全策略）
+系统由三部分组成：
 
-## 2. 运行时架构
+- **Pointer**：部署在 OpenClaw Agent 中的插件。拦截待执行的工具调用并等待
+  AgentJudge 裁决；同时上报 LLM 输入输出、模型调用边界、Skill 文件和主机状态。
+- **Backend**：AgentJudge 的中心后端。负责连接 Agent、编排实时监督流程、执行
+  规则和 LLM 研判、维护配置与规则、生成审计记录。
+- **Frontend**：面向系统管理员的审批、规则、报告、审计和设置界面。
 
-```
-Agent (OpenClaw + pointer 插件)
-  │  WebSocket ws://host:18789/pointer
-  ▼
-ClusterManager ──▶ ApprovalPipeline (7 道门)
-                      │
-                      ├─ ❶ Honeytoken Check        (零误报蜜罐)
-                      ├─ ❷ Hidden ASCII Scan       (Unicode 隐写)
-                      ├─ ❸ Rules Engine            (确定性正则)
-                      ├─ ❹ Contract Guard          (运行时契约)
-                      ├─ ❺ DataFlow Guard          (跨步外泄)
-                      ├─ ❻ LLM Watcher             (AI 研判)
-                      └─ ❼ Policy Arbitrate         (策略仲裁，只收紧)
-                      │
-                      ▼ allow / deny / ask
-                      │
-                      ▼ AuditStore.record()   (HMAC 防篡改链)
-```
+AgentJudge 的核心目标是回答三个问题：
 
-### 七道决策门详解
+1. 当前工具调用是否应当执行？
+2. 系统为什么作出这个判断？
+3. 过去发生过什么，判断依据和处理人员分别是谁？
 
-| 顺序 | 门名 | 类型 | 说明 |
-|------|------|------|------|
-| ❶ | Honeytoken | 确定性 | 预植入诱饵令牌（AWS/Azure 风格、路径蜜罐），一旦命中即为铁证恶意，零误报 |
-| ❷ | Hidden ASCII | 确定性 | 扫描参数/意图中的不可见 Unicode Tag Block 注入（隐写攻击），近似零误报 |
-| ❸ | Rules Engine | 确定性 | 双源正则引擎（Builtin + Active），毫秒级匹配已知危险模式；命中即 deny，省去下游 LLM 调用 |
-| ❹ | Contract Guard | 确定性 | 根据活跃 Skill 的权限契约（can/must/cannot）做运行时校验，违规可 deny 或 ask |
-| ❺ | DataFlow Guard | 确定性 | 跨步骤污点追踪：读取敏感来源 + 后续外发到外部出口 = 拦截/转人工，产生数据流边 |
-| ❻ | LLM Watcher | AI | 经前 5 道确定性门筛过后仍存疑的调用，交由 LLM 做语义级威胁研判 |
-| ❼ | Policy Arbitrate | 规则 | 最终仲裁：可收紧不可放宽（allow → ask），绝不放松（deny 永不降级为 allow） |
+## 2. 设计原则
 
-Fail-closed 原则贯穿全链路：Watcher 不可用 → 回退策略；Viewer 全部断开 → 宽限期后自动 deny 所有待审批项。
+1. **确定性优先**：能够由确定性规则判断的行为，不依赖 LLM。
+2. **地板原则**：确定性安全结论不能被 LLM 放宽；LLM 只能补充判断或收紧结果。
+3. **Fail-closed**：超时、关键组件异常或必须人工审批但无人可处理时，默认拒绝。
+4. **集中治理、分组生效**：规则和配置集中存储、统一审计，根据全局或主机组范围生效。
+5. **可解释性**：每次裁决必须记录来源、理由、证据、配置版本和规则版本。
+6. **最小个性化**：常规策略以主机组为单位管理，避免每台主机形成独立配置。
+7. **协议一致**：Pointer 与 Backend 必须使用同一版协议并对消息进行版本化；开发阶段
+   可以不兼容地调整协议，但必须同步修改两端和测试，不保留无实际用途的兼容分支。
+8. **敏感数据最小暴露**：工具参数、模型输入输出和密钥在展示、日志和导出时按策略脱敏。
+9. **开发期可变性**：当前处于开发环境，数据库结构与数据、内部 API、模块边界和实现方案
+   都不是兼容性承诺。只要更符合目标并能通过验证，就可以直接迁移、重建或删除；不得因为
+   迁就尚未交付的旧结构而长期保留残留表、字段、文件或兼容代码。
 
-## 3. 存储架构（PostgreSQL 单库）
+## 3. 部署拓扑与通信关系
 
-### 连接池
-
-`agentjudge.store.pg` — 基于 `asyncpg` 的单例连接池（min=2, max=10），通过环境变量 `AGENTJUDGE_DB_DSN` 或分项 `DB_HOST/PORT/NAME/USER/PASS` 配置。
-
-### 数据库表
-
-**配置与注册（`agentjudge/store/store_pg.py`）：**
-- `config_global` — 单行全局配置（watcher / policy / dlp / ops），JSONB
-- `agent_groups` — Agent 分组定义，含可选的组级 config JSONB
-- `agents` — Agent 注册信息（id / name / address / token / enabled / group_id / config）
-
-**审计与追踪（`agentjudge/audit/`）：**
-- `tool_calls` — 每次工具调用的裁决记录，含 `session_seq`（会话内序列号）和 `hmac`（会话级防篡改链）
-- `sessions` — 会话元数据（host / agent / system_prompt / 起止时间）
-- `model_runs` — LLM 调用边界事件（phase=start/end），供时间轴回放
-- `dataflow_edges` — 数据流边（source→sink），含 skill 归因、可信度标记
-- `alerts` — 非阻塞安全告警（如中间接注入检测）
-- `audit_tips` — 每个会话的 HMAC 链尾锚点（防截断篡改）
-- `eval_runs` — 离线回归评估快照
-
-**规则治理（`agentjudge/rules/store.py`）：**
-- `rules_active` — 已批准的自学习规则（unique on pattern）
-- `rule_candidates` — 待审核的规则候选（准入门+去重）
-
-**技能体检（`agentjudge/skill/store.py`）：**
-- `skill_info` — 技能基本信息（name UNIQUE / hash / risk / status）
-- `skill_contract` — 契约版本历史（can / must / cannot / trifecta / findings / detail，均 JSONB）
-
-## 4. 配置与状态管理
-
-### 配置分层（3 层合并）
-
-```
-全局默认 (config_global)
-  └─ Agent 组 (agent_groups.config)
-       └─ Agent 个体覆盖 (agents.config)
+```text
+OpenClaw Agent
+    │
+    └── Pointer 插件
+          ▲
+          │ WebSocket /pointer
+          │
+Backend Transport
+    │
+    ├── Supervision 编排中心
+    ├── 业务模块
+    └── PostgreSQL
+          ▲
+          │ HTTP API + WebSocket /ws
+          │
+Frontend Dashboard
 ```
 
-合并逻辑在 `store_pg.resolve_effective(global_cfg, group_cfg, host_override)`：每个 section（watcher / policy / dlp）逐层覆盖，个体 > 分组 > 全局。
+Pointer 在 OpenClaw Gateway 中提供 `/pointer` WebSocket 端点，Backend 主动连接
+已注册且启用的主机。Frontend 通过 HTTP API 管理系统，通过 `/ws` 接收实时事件
+并提交人工审批结果。
 
-### 配置 section
+Pointer 只负责拦截、上报和执行裁决，不在本地复制完整的中心策略。Backend 是策略
+和审计的权威来源，PostgreSQL 是持久化状态的权威来源。
 
-| Section | 关键字段 |
-|---------|---------|
-| watcher | enabled, baseUrl, apiKey, apiFormat, model, concurrency, timeout |
-| policy | maxAutoAllowSeverity, minAllowConfidence, fallbackAction, denyDowngrade, askHighSeverity, askHighConfidence |
-| dlp | enabled, trustedHosts |
-| ops | noViewerGraceSeconds |
+## 4. 后端模块划分
 
-API Key 支持 `{{ENV_VAR}}` 模板引用，运行时从环境变量解析，持久化时自动剥离保护。
+后端模块分为基础设施模块、业务能力模块和业务编排模块。
 
-### 运行时状态（全内存，单实例绑定）
+### 4.1 业务编排模块：`supervision`
 
-| 状态 | 持有者 | 生命周期 |
-|------|--------|---------|
-| 会话工具调用历史 | SessionHistory | 会话持续期间 |
-| 污点账本（DLP 跨步追踪） | DataFlowGuard | 会话持续期间 |
-| runId→sessionId 映射 | SessionResolver | 会话持续期间 |
-| 系统提示词缓存 | ApprovalPipeline | 最近 2000 条 |
-| Viewer WebSocket 集合 | ViewerHub | Viewer 连接期间 |
-| Agent WebSocket 连接 | ClusterManager | Agent 连接期间 |
-| 待审批事件队列 | ApprovalPipeline._pending_asks | 审批流程期间 |
+`supervision` 是从旧 `engine` 中独立出来的实时监督编排中心。
 
-## 5. 审批分级（Ask Triage）
+它负责：
 
-Policy.arbitrate 将 `ask` 状态分为两级：
+- 接收并校验 Pointer 消息。
+- 解析主机、分组、会话和工具调用身份。
+- 获取本次调用的有效配置和规则快照。
+- 按固定顺序调用 Engine、Watcher、Skill Contract、DataFlow 等能力。
+- 执行提前退出、超时控制、Fail-closed 和最终策略仲裁。
+- 管理待人工审批事件。
+- 将最终裁决发送给 Pointer。
+- 向 Frontend 广播实时状态。
+- 将完整裁决链写入 Audit。
 
-- **ask_high**：严重度 ≥ `askHighSeverity`（默认 high）且置信度 ≥ `askHighConfidence`（默认 0.8）→ 实时告警，必须立刻处理
-- **ask_low**：其余所有 `ask` → 聚合队列，可批量审查
+它不负责：
 
-裁决源矩阵：
+- 实现具体正则规则。
+- 直接调用 LLM API。
+- 编写数据库 SQL。
+- 建立 WebSocket 连接。
+- 实现 Skill 静态扫描算法。
 
-| 来源 | 决策 | ask_level |
-|------|------|-----------|
-| Watcher LLM 研判 | deny/ask/allow | 按严重度+置信度 |
-| Policy 收紧 (allow→ask) | ask | 按严重度+置信度 |
-| Policy 降级 (deny→ask) | ask | 固定 low |
-| DLP dataflow ask | ask | high（critical/high 严重度）/ low（其他） |
-| Contract guard ask | ask | 固定 low |
+建议目录：
 
-## 6. HMAC 防篡改链
-
-每会话独立链（非全局顺序），设计要点：
-
-- `tool_calls.session_seq` — 会话内自增序列号（1, 2, 3, ...）
-- `tool_calls.hmac` — HMAC-SHA256(prev_hmac | row_values)，prev_hmac 来自同一会话的上一条记录
-- `audit_tips` — 每会话的尾锚点（{count, tip, mac}），mac = HMAC(count|tip)，防截断篡改
-- key 路由：环境变量 `AGENTJUDGE_AUDIT_HMAC_KEY` → `data/audit.hmac.key`（持久化随机 32 字节）
-- `verify_integrity()` 方法：逐会话重建链并校验尾锚点，发现断裂即报告
-
-## 7. Skill 静态分析流水线
-
-```
-Skill 文件 (LOADED_SKILL.md + 附属文件)
-       │
-       ▼
-  ① model          加载并解析 skill 结构（LoadedSkill 数据类）
-       │
-       ▼
-  ② scanner        IOC 扫描：提示词注入(PI)、危险代码(DC)、混淆/编码(OB)，正则匹配，毫秒级
-       │
-       ▼
-  ③ capability     单文件 AST 污点分析：声明-实现差距检测（声明了 has_side_effects 却执行了 rm/subprocess？）
-       │
-       ▼
-  ④ declaration    声明提取：can/must/cannot 三要素 + trifecta（reads_private / writes_files / external_comms）
-       │
-       ▼
-  ⑤ dicv           DICV 风险栅格（Declaration-Implementation Cross Validation）：交叉验证声明与实现
-       │
-       ▼
-  ⑥ risk            加权综合定级（low/medium/high/critical）：硬规则下限 + 加权分数，含 risk_subscores
-       │
-       ▼
-  ⑦ contract        SkillContract 整合：含 LLM 精修（Watcher 已配 DeepSeek 时注入，否则退回纯正则地板）
+```text
+supervision/
+├── pipeline.py          # 单次调用的编排流程
+├── decision.py          # 统一裁决模型
+├── session.py           # runId、sessionId 和调用归属
+├── pending.py           # 待人工审批队列
+└── policy.py            # 最终仲裁和 Fail-closed 策略
 ```
 
-### 运行时契约检查（Contract Guard）
+### 4.2 确定性规则模块：`engine`
 
-pipeline 中根据活跃 skill 列表动态解析 SkillContract，执行两类检查：
+`engine` 只负责不依赖会话语义和 LLM 的确定性判断，以及静态规则的治理。
 
-- **permission check**：工具的 can/cannot 权限匹配
-- **obligation check**：跨调用的 must 义务追踪（需结合 SessionHistory 近期调用轨迹）
+它负责：
 
-### 组合泄密预警（Coexist）
+- 内置规则和已激活规则的加载与匹配。
+- 工具名称及结构化参数的规则求值。
+- Hidden ASCII 等确定性输入检测。
+- 候选规则的合法性检查、去重和冲突检测。
+- 规则影子运行、命中统计和晋升数据计算。
 
-运行时会话级检测：若活跃 skill 集合中存在「A 读私有数据 + B 能外发」的危险配对，广播一次性 `coexist_warning`（非逐调用拦截——真外泄那刻由 DLP 数据流门拦截）。
+建议目录：
 
-## 8. 闭环反哺（Reback）
-
-纯函数管线（不碰 DB / 不调 LLM）：
-
-```
-运行时观测 (dataflow_edges) × 静态契约 (trifecta)
-       │
-       ▼
-  classify_evidence     三档: critical / high / mark
-       │
-       ▼
-  compute_revisions     对每个被数据流边归因的 skill
-                        产出 {skill, observed_edges, candidate|None}
-                        candidate = risk 升级提案（修正契约定级）
+```text
+engine/
+├── evaluator.py         # 确定性规则执行
+├── model.py             # Rule 数据模型
+├── learning.py          # 候选、影子验证、晋升和退役
+├── repository.py        # 规则持久化接口
+├── hidden_ascii.py      # 确定性输入检测
+└── builtin_rules.json   # 随代码发布的安全基线
 ```
 
-- 高危规则（creds_to_external 等）命中 → critical
-- 多次高置信非高危边 → high
-- 单条低置信边 → mark（仅标记，不升级）
+### 4.3 LLM 研判模块：`watcher`
 
-## 9. 规则治理（三层）
+`watcher` 只负责无法由确定性规则直接判断的语义风险分析。
 
-| 层级 | 存储表 | 说明 |
-|------|--------|------|
-| builtin | `agentjudge/engine/builtin_rules.json` | 开发者维护的基线规则，随代码发布 |
-| active | `rules_active`（PG） | 已批准的自学习规则，含准入门（admission_conflicts: 禁止匹配常见安全命令） |
-| pending | `rule_candidates`（PG） | Watcher 建议的候选规则，待管理员审核 |
+它负责：
 
-自学习准入条件：`static` 类型 + 有效正则 + confidence ≥ 0.8 + 去重（不在 active / pending 中）。
+- 构造 LLM 研判输入。
+- 维护必要且受限的会话记忆。
+- 调用不同格式的 LLM API。
+- 校验并规范化 LLM 的结构化输出。
+- 返回 `decision`、`severity`、`confidence`、`reason`、`evidence` 和可选规则建议。
 
-## 10. WebSocket 协议
+Watcher 的结果是监督流程的一项输入，不是最终裁决。Watcher 提出的规则只能进入
+候选规则流程，不能直接成为生效规则。
 
-### Agent ↔ 后端（pointer WebSocket）
+### 4.4 Skill 模块：`skill`
 
-| 消息类型 | 流向 | 频率 |
-|---------|------|------|
-| `skill_sync` | Agent → 后端 | Agent 连接时 1 次 |
-| `approval_request` | Agent → 后端 → Viewer | 每次工具调用 |
-| `approval_analysis` | 后端 → Viewer | 每次 LLM 研判完成 |
-| `approval_resolved` | 后端 → Viewer | 每次裁决完成 |
-| `approval_decision` | Viewer → 后端 → Agent | 运维手动审批 |
-| `llm_input` / `llm_output` / `model_call_ended` | Agent → 后端 → Viewer | 每次 LLM 调用 |
-| `host_status` | 后端 → Viewer | 连接状态变化时 |
-| `snapshot` | 后端 → Viewer | Viewer 重连时 |
-| `skill_violation` | 后端 → Viewer | 契约/蜜罐命中时 |
-| `dataflow_edge` | 后端 → Viewer | 数据流门命中时 |
-| `coexist_warning` | 后端 → Viewer | 组合泄密危险配对检测到 |
+`skill` 负责 Skill 静态体检和运行时契约能力：
 
-### Viewer WebSocket（Dashboard `/ws`）
+- 加载 Skill 文件并计算包哈希。
+- 扫描提示词注入、危险代码、混淆和可疑外联。
+- 分析声明能力与实际能力。
+- 生成 `can / must / cannot` 合约。
+- 计算风险等级和风险分项。
+- 为 Supervision 提供运行时合约检查能力。
 
-- 认证：`AGENTJUDGE_DASHBOARD_TOKEN` 环境变量或 `token` 查询参数
-- 重连时自动推送 `snapshot`（最近 400 条可回放事件）+ 全量 `host_status`
-- 无 Viewer 时：等待 `noViewerGraceSeconds`（默认 20s）后自动 deny 所有待审批项（fail-closed）
+### 4.5 审计模块：`audit`
 
-## 11. 前端 Dashboard（7 页面）
+`audit` 负责：
 
-| 页面 | 路由 | 功能 |
-|------|------|------|
-| 集群总览 | `/` | 汇总 KPI（拦截率/会话数/严重度分布）+ 在线主机状态 |
-| 主机列表 | `/hosts` | Agent 注册/启停/分组管理 + 连接状态 |
-| 主机详情 | `/hosts/:id` | 单主机配置覆盖 + 规则禁用/追加 |
-| 实时流量 | `/traffic` | 实时工具调用卡片流 + 审批按钮 + 数据流边时间轴 |
-| 技能体检 | `/skills` | Skill 扫描入口 + 契约/风险/findings 浏览 |
-| 审计追溯 | `/audit` | 会话列表 + 时间轴回放 + HMAC 完整性验证 + 统计图表 |
-| 安全策略 | `/rules` | 规则三层管理（builtin 查看 / active 管理 / pending 审批） + Policy 阈值配置 |
+- 以追加方式保存会话、模型调用、工具调用、裁决步骤、人工操作和数据流边。
+- 按会话维护防篡改链。
+- 提供会话、时间线、统计和完整性查询。
+- 按配置执行脱敏导出。
 
-## 12. 设计原则
+Audit 不参与实时裁决，只忠实记录事实和裁决依据。
 
-1. **Fail-closed**：任何异常（超时、断连、LLM 不可用）→ 拒绝或转人工，安全底线不妥协
-2. **地板原则**：确定性规则结果不能被 LLM 覆盖，LLM 只能收紧不能放松
-3. **HMAC 防篡改**：审计日志的完整性校验按会话独立链维护，支持运行时验证
-4. **Pointer 协议稳定**：Agent 侧 pointer 插件协议保持向后兼容
-5. **PostgreSQL 单后端**：所有持久化均由 asyncpg 连接池承载，配置/规则/审计/skill 统一入库
+### 4.6 设置模块：`setting`
+
+`setting` 负责：
+
+- 全局系统配置。
+- 主机注册、启停和连接信息。
+- 主机组的创建、修改和删除。
+- 主机与主机组的一对多关系。
+- 全局配置与分组配置的合并。
+- 配置版本、变更记录和有效配置快照。
+
+身份认证属于 `setting.auth` 的独立子域。当前维护一个管理员账户和可撤销会话；
+所有管理 API 与 Viewer WebSocket 都必须通过服务端会话认证，浏览器不得自报操作者身份。
+
+### 4.7 传输模块：`transport`
+
+`transport` 只负责：
+
+- Backend 与 Pointer 的 WebSocket 建立、断开、重连和消息收发。
+- Frontend Viewer 的 WebSocket 会话和广播。
+- 心跳、认证、协议版本和基础消息校验。
+
+Transport 不作安全判断，也不直接操作业务数据库。
+
+### 4.8 存储模块：`store`
+
+`store` 是基础设施模块，只提供：
+
+- PostgreSQL 连接池。
+- 事务管理。
+- Repository 的公共持久化能力。
+- 数据库迁移入口。
+
+业务 SQL 应通过所属模块的 Repository 管理，避免所有业务逻辑重新集中到
+`store/store_pg.py`。
+
+### 4.9 模块依赖方向
+
+```text
+server
+  ├── transport
+  ├── setting
+  └── supervision
+        ├── engine
+        ├── watcher
+        ├── skill
+        ├── audit
+        └── setting
+
+各业务模块 ──> store 基础设施
+transport ──> supervision 的消息入口
+```
+
+核心业务模块不应导入 FastAPI 路由对象；除 Repository 实现外，不应直接依赖
+`asyncpg`。依赖方向不能反转，避免业务模块之间形成循环导入。
+
+## 5. 实时监督流程
+
+一次工具调用按以下流程处理：
+
+```text
+Pointer approval_request
+        │
+        ▼
+Supervision：身份、会话、配置和规则快照
+        │
+        ├─ 1. Honeytoken
+        ├─ 2. Hidden ASCII
+        ├─ 3. Engine 确定性规则
+        ├─ 4. Skill Contract
+        ├─ 5. DataFlow
+        ├─ 6. Watcher 语义研判
+        └─ 7. Policy 最终仲裁
+        │
+        ├─ allow ──> Pointer 执行
+        ├─ deny  ──> Pointer 拒绝
+        └─ ask   ──> 人工审批 ──> allow / deny
+        │
+        ▼
+Audit 记录完整裁决链
+```
+
+审批协议使用分阶段截止时间。Pointer 首先开启 **20 秒自动研判窗口**，Watcher
+单次最多使用 10 秒；预算不足、调用超时或解析失败时由组级 Policy 转人工或
+拒绝。只有 Policy 的最终动作为 `ask` 时，Backend 才向 Pointer 发送 `approval_window`，
+并在收到 `approval_window_ack` 后开启独立的 **60 秒人工审批窗口**。续期未确认时
+必须立即 fail-closed 拒绝，不得向操作员展示 Pointer 无法执行的虚假审批。
+
+Backend 发出的 `approval_decision` 必须带 `decisionId`，Pointer 返回
+`approval_decision_ack`，明确 `applied / replay / conflict`。同一 `toolCallId` 的相同终态
+可以安全重放，不同终态必须报告冲突。Frontend 只提交 `toolCallId + action`；实际目标主机
+始终取自 Backend 保存的原始待审批记录，操作者身份取自经过认证的服务端通道。
+
+“授权裁决”和“Pointer 是否确认应用”是两个事实。未收到 ACK 时界面和审计必须展示
+“交付未确认”，不能把未确认的放行伪装成已拒绝，也不能假定工具已经执行。
+
+确定性高置信结论可以提前退出，避免不必要的 LLM 请求。进入人工审批的事件必须使用
+统一模型，不假设一定存在 Watcher 结果：
+
+```text
+Decision {
+  action,
+  severity,
+  source,
+  reason,
+  evidence,
+  confidence,
+  rule_version,
+  config_version
+}
+```
+
+`source` 至少支持：
+
+- `honeytoken`
+- `hidden_ascii`
+- `rule`
+- `contract`
+- `dataflow`
+- `watcher`
+- `policy`
+- `operator`
+- `fallback`
+
+## 6. 规则模型与自学习
+
+### 6.1 静态规则的定义
+
+静态规则是指：
+
+> 只依赖当前工具名称和结构化参数，不依赖会话历史、用户意图或 LLM 推理，就能稳定
+> 判断为违反安全策略的行为。
+
+规则不应只保存一段未经约束的命令字符串。推荐模型：
+
+```text
+Rule {
+  id,
+  name,
+  tool_selector,
+  argument_predicates,
+  action,               # deny | ask
+  severity,
+  scope_type,           # global | group
+  scope_id,
+  mandatory,
+  confidence,
+  evidence,
+  status,
+  version,
+  created_by,
+  reviewed_by,
+  created_at,
+  updated_at,
+  expires_at
+}
+```
+
+### 6.2 中央规则库和作用域
+
+系统只维护一个中央规则库，不为每个分组建立独立物理数据库。规则通过作用域决定
+在哪些主机生效：
+
+1. **全局强制规则**：企业安全底线，任何分组都不能关闭。
+2. **全局普通规则**：默认适用于所有分组，经过审批后允许特定分组例外。
+3. **分组规则**：只对指定业务场景的主机组生效。
+4. **主机临时例外**：不属于常规规则层，只用于有理由、有审批人、有过期时间的特殊情况。
+
+有效规则的计算顺序为：
+
+```text
+全局强制规则
+  + 全局普通规则
+  + 当前主机组规则
+  - 已批准且未过期的例外
+```
+
+任何例外都不能覆盖全局强制规则。
+
+### 6.3 自学习生命周期
+
+Watcher 或安全事件只能产生候选规则：
+
+```text
+candidate ──> shadow ──> active ──> retired
+    │            │
+    └────────────┴─────> rejected
+```
+
+- **candidate**：记录规则建议、来源主机、来源分组和证据，不参与裁决。
+- **shadow**：执行匹配和统计，但不改变真实调用结果。
+- **active**：人工审批后正式执行。
+- **rejected**：确认无效或风险过高，不再进入晋升流程。
+- **retired**：停止执行但保留历史、版本和既有审计引用。
+
+新候选规则默认在来源分组进行影子验证。同一分组内验证稳定后，可以晋升为分组规则；
+只有在多个不同业务分组中都得到验证，并通过管理员审批，才允许晋升为全局规则。
+
+### 6.4 自学习安全控制
+
+为了避免误报和规则投毒，规则晋升前必须：
+
+- 通过语法和复杂度检查，避免灾难性正则或过宽匹配。
+- 对内置安全命令语料和历史审计样本进行回放。
+- 检查与现有规则是否重复、包含或冲突。
+- 统计影子命中次数、人工确认次数和误报次数。
+- 保存产生规则的原始证据，但展示时按配置脱敏。
+- 由管理员审批。
+- 支持版本化、灰度、立即回滚和退役。
+
+Watcher 的判断不是训练真值，单台主机的一次事件不能直接产生全局拦截规则。
+
+## 7. 主机、分组和配置
+
+### 7.1 分组模型
+
+- 每台主机必须且只能属于一个主机组。
+- 系统初始化时创建不可删除的“默认组”。
+- 新注册主机自动进入默认组。
+- 非空分组不能直接删除；必须先迁移其中主机。
+- 主机换组后，新到达的调用立即使用新组配置。
+- 已经进入处理或等待审批的调用继续使用接收时的配置快照，避免处理中途改变语义。
+
+### 7.2 配置继承
+
+常规有效配置只采用两层：
+
+```text
+全局默认配置
+    └── 主机组配置
+```
+
+不提供常规的主机级 Watcher 参数覆盖。主机仅维护：
+
+- 名称和说明。
+- 地址及认证信息。
+- 所属分组。
+- 启用状态。
+- 连接状态和最后在线时间。
+
+确有必要的单机差异通过带审批和过期时间的临时例外处理。
+
+### 7.3 配置归属
+
+**全局系统设置：**
+
+- LLM Provider 地址、模型目录和凭据引用。
+- Dashboard 认证与用户权限。
+- 数据库、审计密钥和保留期限。
+- Fail-closed、无人审批宽限期。
+- 通知、脱敏、导出和系统级限流策略。
+
+**主机组设置：**
+
+- Watcher 是否启用、模型、超时和研判参数。
+- Policy 阈值和默认动作。
+- DataFlow/DLP 策略和可信目标。
+- 适用于该组的规则策略。
+- 组级并发或调用配额。
+
+所有配置变更必须产生版本和审计记录。每次工具调用保存实际使用的
+`config_version`，历史审计不能用当前配置反推过去的判断。
+
+### 7.4 系统凭据管理
+
+Watcher 使用的 API Key 属于 AgentJudge 的系统设置，由管理员在管理端维护；
+它不是由服务器运维人员日常维护的普通环境配置。系统必须把“凭据由谁管理”和
+“密钥最终保存在哪里”分开：
+
+- 全局配置只保存 `credential_id` 等引用，不在普通配置 JSON、日志或审计事件中保存明文。
+- 凭据至少记录名称、Provider、状态、版本、末四位、创建/轮换人员和轮换时间。
+- 读取接口永不返回原始密钥，只返回是否已配置、末四位和更新时间。
+- 管理端只提供写入、替换、吊销和连接测试操作，写入后的值不可回显。
+- 主机组只能选择 Watcher 模型和运行参数，不复制或覆盖系统级密钥。
+- 凭据变更写入审计时只记录元数据，不能记录明文或可逆摘要。
+- 凭据缺失、吊销或解密失败时必须 Fail-closed，按 Policy 转人工或拒绝。
+
+生产环境优先使用 Vault、云厂商 Secret Manager 或 KMS。单机部署可使用信封加密：
+数据库保存密文，主密钥通过 Docker Secret、systemd credential 或等价的启动注入
+机制提供。`.env` 只允许承载数据库 DSN、主密钥定位等安装引导信息，不作为 Watcher
+业务凭据的目标管理界面。
+
+审计 HMAC 根密钥不由 Dashboard 或 Credential Store 管理。生产环境通过
+`AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向只读 Secret 挂载；开发环境才允许在
+`backend/data/secrets/` 自动生成本地密钥。运行数据目录不进入版本控制。
+
+当前 `AGENTJUDGE_WATCHER_API_KEY` 仅作为迁移期启动输入：系统中尚无 Watcher 凭据时，
+启动过程会将其一次性导入 Credential Store；已有凭据时忽略该变量。新部署应通过管理端
+写入凭据，后续版本删除该兼容输入。
+
+## 8. Skill 体检与报告模型
+
+Skill 文件内容和部署关系分开建模：
+
+```text
+SkillScan
+  identity = skill_name + package_hash
+  包含扫描结果、合约、风险和生成时间
+
+SkillDeployment
+  identity = host_id + skill_name + package_hash
+  表示某个 Skill 版本部署在哪台主机
+```
+
+相同哈希的 Skill 只扫描一次，多台主机复用同一份扫描报告。主机视角仍可以查询该
+主机部署的全部 Skill。
+
+扫描触发条件包括：
+
+- Pointer 首次同步 Skill。
+- Pointer 每 2 秒检查一次 Skill 目录元数据，发现新增或 Skill 包变化时增量同步。
+- Skill 删除时将对应主机部署标记为 `removed`，保留历史扫描报告。
+- 安全人员手动重新扫描。
+- 扫描引擎版本升级后发起批量重扫。
+
+轮询只比较路径、文件大小和修改时间；只有清单签名变化时才读取和传输完整文件。
+这个方案不依赖 Docker bind mount 上并不稳定的递归文件系统事件。报告需要标明
+扫描时间、扫描器版本和部署状态，避免把离线主机上的旧结果误认为最新状态。
+
+## 9. 前端信息架构
+
+Frontend 使用左侧目录栏承载功能导航，顶部导航栏只展示当前位置、通知入口和当前用户。
+连接状态放在目录栏底部；待审批数量、实时事件量和高危事件量属于监督工作区，不在
+顶部导航重复展示。
+
+目录栏按四个业务域组织为可折叠的一级分区，具体页面作为二级入口：监管（实时事务审批、
+规则自学习）、报告（Skill 报告）、审计（会话审计）和设置（主机、主机组、系统）。
+目录栏整体折叠后只保留四个业务域图标，点击直接进入该业务域的默认页面。
+
+系统分为四个一级功能域。
+
+### 9.0 视觉与布局规范
+
+- 基础色调为蓝白：主操作色 `#246BFD`，页面背景 `#F7F9FC`，内容表面为白色，
+  分隔线使用冷灰蓝 `#DCE6F2`。
+- 桌面端目录栏展开宽度约 `232px`，支持折叠；顶部导航高度约 `52px`。
+- 目录栏品牌区只展示 `AgentJudge`；品牌图标与浏览器标签页 favicon 复用同一资源。
+- 七个一级页面统一展示中文标题和一句精简说明；标题必须与目录项一致，不展示英文眉题。
+- 界面以表格、列表、筛选条和轻量分隔线为主，避免仪表盘卡片拼贴、装饰渐变和
+  无业务语义的阴影。
+- 实时事务审批页展示三个工作指标：待审批、实时事件和高危事件。筛选区支持时间、
+  主机组、主机、风险、策略来源和关键词。
+- 待审批区和实时事件流都表示多个 Agent 的并发汇聚结果，使用可排序表格展示，
+  不使用单线时间轴。选中事件后在右侧详情栏展示规则、Watcher 结论、配置版本和
+  审批操作。
+- 时间轴只用于审计域中的单会话回放，不能复用于跨 Agent 的实时事件流。
+- 窄屏下目录栏默认折叠，详情栏按需作为抽屉打开；密集表格允许横向滚动，不能通过
+  压缩字体或竖排文字破坏可读性。
+
+### 9.1 报告
+
+#### Skill 报告总览
+
+以清单形式展示：
+
+- Skill 名称和版本哈希。
+- 风险等级。
+- 关键发现数量。
+- 部署主机数和受影响分组。
+- 最近扫描时间和扫描状态。
+
+支持按风险、分组、主机、扫描状态和更新时间筛选。
+
+#### Skill 报告详情
+
+展示：
+
+- 风险总览和风险分项。
+- 静态扫描发现。
+- 声明能力与实际能力差异。
+- `can / must / cannot` 合约。
+- 数据读取、文件写入和外部通信能力。
+- 部署该版本的主机清单。
+- 历史版本和重新扫描入口。
+
+### 9.2 监督
+
+#### 实时事务审批
+
+页面分成两个稳定区域：
+
+```text
+待审批区：固定在顶部，按严重度和等待时间排序
+实时事件流：位于下方，严格按事件时间排序，不因新事件重新排列
+```
+
+审批卡片至少展示：
+
+- 风险等级、人工审批剩余时间和超时后的保护动作。
+- 主机、分组、会话和时间。
+- 工具名称和格式化后的参数。
+- 裁决来源。
+- 确定性证据。
+- Watcher 理由和置信度（如果存在）。
+- 参数脱敏状态。
+- 允许和拒绝操作。
+
+不能假设每个审批事件都有 Watcher 理由。前端统一消费
+`source + reason + evidence`。
+
+多人同时审批时采用“第一个有效提交者获胜”：
+
+- Backend 以数据库事务或等价原子操作完成状态迁移。
+- 后续提交收到“已由某用户处理”的明确结果。
+- 所有尝试和最终操作者都写入审计。
+
+#### 规则自学习
+
+该页面实际承担规则治理功能，分别展示：
+
+- 候选规则。
+- 影子规则及命中、误报统计。
+- 已激活的全局和分组规则。
+- 已拒绝和已退役规则。
+
+管理员可以查看证据、选择作用域、审批、拒绝和退役规则。
+
+### 9.3 审计
+
+监督处理“现在应该怎么办”，审计回答“过去发生了什么、为什么这样裁决、由谁处理”。
+
+审计页面分为三层：
+
+1. **会话列表**：按时间、主机组、主机、风险、最终动作和操作者筛选。
+2. **会话时间线**：展示 LLM 输入输出、工具请求、各安全步骤、人工审批、工具结果和数据流边。
+3. **事件详情**：展示原始事件、完整裁决链、规则版本、Watcher 模型、配置快照和完整性结果。
+
+审计还应提供：
+
+- HMAC 完整性验证。
+- 风险和拦截统计。
+- 规则命中与误报分析。
+- 按配置脱敏的导出。
+- 对异常断链、缺失事件和时间漂移的提示。
+
+### 9.4 设置
+
+#### 主机设置
+
+- 主机注册、启用、停用和删除。
+- 连接状态和最后在线时间。
+- 主机组创建和管理。
+- 主机归组和批量迁移。
+- 主机组 Watcher、Policy、DLP 和规则策略配置。
+- 查看任意主机当前的有效配置，但不直接编辑单机 Watcher 参数。
+
+#### 系统设置
+
+- LLM Provider 和密钥。
+- 管理员账户和认证。
+- 审计、保留期限和脱敏策略。
+- Fail-closed 和无人审批策略。
+- 通知、系统限流和运行状态。
+
+### 9.5 建议路由
+
+```text
+/reports/skills
+/reports/skills/:scanId
+/supervision/approvals
+/supervision/rules
+/audit/sessions
+/audit/sessions/:sessionId
+/settings/hosts
+/settings/groups
+/settings/system
+```
+
+## 10. 管理员认证与退出
+
+系统不存在公开注册入口，首次部署由 `make admin-init` 交互式创建唯一管理员。
+密码只保存 scrypt 哈希，浏览器会话使用 HttpOnly、SameSite=Strict Cookie，服务端只保存
+令牌摘要并支持撤销与到期。管理员可以维护用户名、头像和密码，修改密码会撤销其他会话。
+所有管理 API 和 Viewer WebSocket 均要求有效会话，操作者由服务端会话确定。
+
+普通网络波动或关闭页面属于非意图断连：当最后一个 Viewer 消失后保留默认 20 秒宽限，
+重连可取消保护任务。点击“退出系统”属于意图断连：立即撤销当前会话并关闭其 Viewer；
+若此时不存在其他已认证 Viewer，则立即拒绝待人工审批事件并记录
+`operator_logout`，不等待断网宽限。
+
+当前阶段不引入多用户、角色或组织架构。账户模型保持简单，重点保证登录、退出、
+会话撤销和人工裁决身份可靠；将来只有在实际部署需要职责分离时再扩展认证模型。
+
+## 11. 审计事件与状态一致性
+
+审计记录采用追加写入，不因前端展示或当前配置变化而修改历史事实。
+
+每次工具调用至少关联：
+
+- `session_id`
+- `tool_call_id`
+- `host_id`
+- `group_id`
+- `config_version`
+- `rule_versions`
+- 各监督步骤的输入摘要、输出和耗时
+- 最终动作及来源
+- 人工操作者
+- 时间戳和完整性信息
+
+同一会话的工具调用追加由 PostgreSQL 事务和会话级 advisory lock 串行化；工具调用行、
+会话序号和 HMAC tip 锚点必须在同一事务提交。`hmac_version=2` 除基础裁决字段外，还覆盖
+`tool_call_id`、会话来源、耗时、主机组、配置版本和规则版本。旧记录继续按 v1 验证。
+裁决回传结果作为追加式 delivery 事实保存，并在实时页刷新和会话回放后继续展示。
+
+模型输入输出和工具参数可能包含隐私或密钥。数据库保存、实时广播、日志输出和导出是
+四个不同的数据通道，必须分别应用脱敏和权限策略。
+
+## 12. 异常处理与非功能要求
+
+### 12.1 超时和断连
+
+- Watcher 超时：按组策略转人工或拒绝，不得静默允许。
+- Pointer 断连：取消或拒绝无法可靠回传的待处理调用。
+- Frontend 全部断连：在宽限期后拒绝仍待人工审批的调用。
+- 管理员主动退出：撤销其 HTTP/Viewer 会话；若已无其他 Viewer，立即拒绝待人工审批，
+  不与网络波动共用宽限期。
+- Backend 重启：不能把已发送但未确认的裁决重复执行，消息和裁决必须具备幂等 ID。
+- PostgreSQL 不可用：停止产生无法审计的新裁决，进入 Fail-closed。
+
+### 12.2 性能
+
+- 确定性步骤应在毫秒级完成。
+- Watcher 必须有明确超时和并发上限。
+- 实时事件广播不能阻塞核心裁决流程。
+- 大规模历史查询与实时写入应隔离，避免审计页面拖慢监督。
+
+### 12.3 可观测性
+
+系统应记录：
+
+- 各监督步骤耗时。
+- Watcher 成功率、超时率和调用量。
+- Pointer 和 Viewer 在线数量。
+- 待审批队列长度和等待时间。
+- 规则命中、影子命中、误报和回滚数据。
+- 审计写入失败和完整性异常。
+
+## 13. 核心状态机
+
+工具调用：
+
+```text
+received → evaluating → pending_operator → decision_sent → pointer_ack → closed
+                    └──────────────────────────────────────────────→ failed
+```
+
+最终允许或拒绝保存在 `outcome`，不再混入流程状态。未收到 Pointer ACK 的调用停留在
+`decision_sent` 并在重连时使用同一 `decision_id` 重放；`closed` 和 `failed` 不能被迟到消息重开。
+
+规则：
+
+```text
+candidate → shadow → active → retired
+candidate/shadow → rejected
+```
+
+Skill 扫描：
+
+```text
+queued → scanning → completed | failed | stale
+```
+
+任何状态迁移都必须是单向、幂等且可审计的。终态不能被普通重试改写。
+
+## 14. 分阶段实施状态
+
+### 14.1 第一阶段（已完成，2026-07-24）
+
+- [x] 将编排逻辑从 `engine` 抽离到 `supervision`，并删除旧模块兼容入口。
+- [x] 将 Pointer、Backend、Frontend 消息统一为带 `protocolVersion` 的 v1 协议。
+- [x] 有效配置收口为“全局 + 主机组”两层，删除常规单机配置写接口和运行时代码。
+- [x] 建立中央规则库、全局/分组作用域以及候选、影子、生效、拒绝、退役生命周期。
+- [x] 重构实时审批页面，分离固定待审批区和实时事件流。
+- [x] 将历史会话和裁决时间线迁入审计功能域。
+- [x] 将 `SkillScan` 内容扫描结果与 `SkillDeployment` 主机部署关系分离。
+- [x] 恢复后端全量测试、前端生产构建和端到端启动验证。
+- [x] 删除重构后不再引用的旧后端入口、旧前端页面和展示组件。
+
+第一阶段至此关闭。开发阶段仍允许对数据库结构、Pointer 协议或 API 作不兼容调整，
+但必须同步修改所有调用方、清理被替代实现并完成测试；正式发布前再建立稳定兼容边界。
+
+### 14.2 稳定性加固（已完成，2026-07-28）
+
+- [x] 测试数据库与开发数据库物理隔离；测试入口拒绝任何非 `_test` 数据库。
+- [x] 本地 PostgreSQL 仅绑定 `127.0.0.1`，保留本机开发所需的 trust 认证边界。
+- [x] Pointer 与 Backend 使用分阶段时限：20 秒自动研判窗口、10 秒 Watcher 上限、60 秒人工审批窗口。
+- [x] Backend 到 Pointer 的裁决增加 `decisionId`、ACK、有限重试和终态幂等。
+- [x] 浏览器不再提交主机路由和自报操作者；服务端绑定原始主机和可信通道身份。
+- [x] 待审批到期由 Backend 主动回传拒绝，Pointer 自身超时继续作为最终安全地板。
+- [x] 审计追加改为事务化会话序列，增加唯一约束和 v2 HMAC 元数据覆盖。
+- [x] 系统配置一次保存只产生一个原子版本和一条变更记录。
+- [x] Pointer 交付确认状态可实时展示并从历史记录恢复。
+- [x] 后端全量测试、Pointer 幂等测试、前端类型检查、lint 和生产构建通过。
+
+### 14.3 第二阶段剩余工作
+
+1. [进行中] Credential Store、加密存储、密钥轮换、吊销/重新启用和一次性环境变量迁移
+   已实现；Watcher 支持按需获取 Provider 模型列表。Provider 多凭据和外部 Vault/KMS
+   适配仍待实现。
+2. [已完成] 单管理员登录、可撤销会话、用户名/头像/密码维护和主动退出已实现；
+   服务端会话负责确定真实操作者，浏览器不能自报审批身份。
+3. [进行中] 已清理回滚后不再使用的多用户/RBAC 表和主机组责任字段；继续清理
+   `agents.config` 等更早的遗留结构。版本化迁移框架在形成正式发布和升级路径前建立，
+   当前开发数据库允许直接重建。
+4. 完善规则回放、误报反馈、例外审批、版本回滚和晋升指标。
+5. 分别实现数据库、实时广播、应用日志和导出通道的脱敏策略。
+6. [已完成] 待审批、状态变更、截止时间、裁决和 delivery 已持久化；Pointer 重连上报
+   pending/terminal 快照，Backend 恢复有效人工审批、幂等重放未确认裁决并关闭孤儿事件。
+   `/api/events` 已合并未终结审批投影，页面刷新不再只依赖进程内 WebSocket 缓冲。
+
+### 14.4 后续范围
+
+- 跨企业或多租户。
+- 高可用 Backend。
+- 更复杂的规则 DSL。
+- 外部 SIEM、告警平台和工单系统集成。
+- 基于长期反馈的自动晋升建议，但仍保留人工审批。
+
+## 15. 功能建设路线（已采纳）
+
+后续开发围绕“可靠拦截 → 正确研判 → 明确审批 → 确认执行 → 可复现审计”展开，
+功能闭环优先于组织、角色和合规字段扩张。
+
+1. **审批持久化与自动对账**：将审批状态、上下文、截止时间、裁决和 Pointer 回执写入
+   PostgreSQL；Backend 或连接重启后与 Pointer 对账，恢复仍有效的待审批事件并关闭失效事件。
+2. **统一事件权威状态**（已完成，2026-07-30）：实时页和审计页读取同一事件事实，WebSocket
+   只负责变更通知与低延迟推送；审批生命周期广播与 `/api/events` 投影携带单调递增的
+   事件 `version`，前端按版本丢弃旧消息，低版本消息不能覆盖新状态。
+3. **Skill 版本与运行时行为对照**（已完成，2026-07-30）：实时识别新增、修改和删除；Skill
+   报告详情提供历史版本清单与两版本差异对比（风险分项、发现、合约、声明对照）；静态
+   声明能力与真实工具行为对照以风险重定级候选形式提醒，不自动收紧。
+4. **规则自学习质量**：强化来源证据、相似事件聚类、模式解释、过宽与冲突检查、影子
+   命中反馈和可量化晋升建议，但不自动激活规则。
+   （进行中：来源证据展示、候选合并/support_count、过宽与冲突检查、影子误报反馈、
+   晋升建议与晋升前历史回放已在前后端闭环；规则模式解释仍待补充，2026-07-31）
+5. **单事件策略试运行**：对指定主机、工具和参数只运行完整裁决链而不执行，展示每一层
+   使用的有效配置、规则、Skill 合约、Watcher 和最终策略。
+6. **Watcher 可诊断性**：展示实际模型、耗时预算、脱敏后的发送字段、结构化响应错误和
+   降级原因，并支持简单的备用模型顺序。
+7. **系统自检**：集中检查 PostgreSQL、Watcher、Pointer、协议版本、时间偏移、审批积压、
+   未确认裁决和审计完整性。
+8. **实用适配器**：在核心状态可靠后增加邮件、飞书通知与一次性签名审批入口，以及
+   JSON/HTML 审计导出；这些能力复用核心事实，不反向扩大领域模型。
+
+实施顺序为 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8。当前主机组继续作为策略差异边界，
+不承担组织架构职责；多用户、SSO、CMDB 等仅在实际部署明确需要且能改善功能时引入。

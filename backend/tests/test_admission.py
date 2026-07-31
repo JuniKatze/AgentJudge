@@ -1,6 +1,6 @@
 import pytest
-from agentjudge.rules.store import RulesStore
-from agentjudge.store.pg import get_pool
+from engine.repository import RulesStore
+from store.pg import get_pool
 
 
 async def _clear():
@@ -26,6 +26,7 @@ async def test_admission_conflicts_flags_overbroad_pattern(store):
 async def test_approve_blocks_overbroad_rule(store):
     await store.enqueue_candidate(r"rm\s+-rf", "exec", "delete", 0.95, "static")
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     res = await store.approve(cid)
     assert res is not None and res.get("blocked") is True
     assert res["conflicts"]
@@ -37,6 +38,7 @@ async def test_approve_blocks_overbroad_rule(store):
 async def test_approve_allows_precise_rule(store):
     await store.enqueue_candidate(r"wget\b[^|]*\|\s*python", "exec", "download to python", 0.95, "static")
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     res = await store.approve(cid)
     assert res is not None and not res.get("blocked")
     assert res["pattern"] == r"wget\b[^|]*\|\s*python"

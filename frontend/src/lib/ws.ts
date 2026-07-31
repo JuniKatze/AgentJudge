@@ -30,9 +30,14 @@ export function useWebSocket(onMessage: (msg: WsMessage) => void) {
         }
       }
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (!stopped) {
           setConnected(false)
+          if (event.code === 4001) {
+            window.dispatchEvent(new Event('agentjudge:unauthorized'))
+            return
+          }
+          if (event.code === 4000) return
           timer = setTimeout(connect, 3000)
         }
       }

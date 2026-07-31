@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from agentjudge.engine.rules import RulesEngine, args_to_text
+from engine.evaluator import RulesEngine, args_to_text
 
-BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
 def make() -> RulesEngine:
@@ -57,17 +57,17 @@ def test_invalid_regex_is_skipped(tmp_path):
     assert hit is not None and hit.rule_id == "ok"
 
 
-def test_active_rules_are_loaded_and_tagged(tmp_path):
-    active = tmp_path / "active.json"
-    active.write_text('[{"id":"a1","pattern":"super_secret_marker","reason":"z"}]', encoding="utf-8")
-    e = RulesEngine(BUILTIN, active)
-    hit = e.check("exec", {"command": "echo super_secret_marker"})
-    assert hit is not None and hit.source == "active" and hit.rule_id == "a1"
+def test_scoped_rules_are_evaluated_and_tagged():
+    e = RulesEngine(BUILTIN)
+    scoped = [{"id": "a1", "pattern": "super_secret_marker", "reason": "z"}]
+    hit = e.check("exec", {"command": "echo super_secret_marker"}, extra_rules=scoped)
+    assert hit is not None and hit.source == "group" and hit.rule_id == "a1"
 
 
-def test_missing_active_file_is_ignored(tmp_path):
-    e = RulesEngine(BUILTIN, tmp_path / "does_not_exist.json")
-    assert e.count >= 10  # builtin still loaded, no crash
+def test_invalid_scoped_regex_is_ignored():
+    e = RulesEngine(BUILTIN)
+    hit = e.check("exec", {"command": "anything"}, extra_rules=[{"id": "bad", "pattern": "(["}])
+    assert hit is None
 
 
 def test_args_to_text_flattens_params():

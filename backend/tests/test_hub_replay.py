@@ -1,16 +1,15 @@
 import asyncio
 
-from agentjudge.transport.hub import ViewerHub
+from transport.hub import ViewerHub
 
 
 class _FakeWS:
     """Minimal viewer socket double — records what was sent to it."""
-    closed = False
 
     def __init__(self):
         self.sent: list[str] = []
 
-    async def send_str(self, text: str) -> None:
+    async def send_text(self, text: str) -> None:
         self.sent.append(text)
 
 
@@ -45,6 +44,19 @@ def test_late_viewer_can_replay_history():
     assert len(hub.snapshot()) == 2
 
 
+def test_starlette_viewer_without_closed_attribute_receives_broadcast():
+    hub = ViewerHub()
+    viewer = _FakeWS()
+
+    async def go():
+        hub.add(viewer)
+        await hub.broadcast({"type": "approval_request", "toolCallId": "tc-live"})
+
+    asyncio.run(go())
+    assert len(viewer.sent) == 1
+    assert '"toolCallId": "tc-live"' in viewer.sent[0]
+
+
 def test_buffer_is_bounded():
     hub = ViewerHub(history=3)
 
@@ -56,3 +68,4 @@ def test_buffer_is_bounded():
     snap = hub.snapshot()
     assert len(snap) == 3
     assert [e["toolCallId"] for e in snap] == ["tc-7", "tc-8", "tc-9"]   # newest kept
+

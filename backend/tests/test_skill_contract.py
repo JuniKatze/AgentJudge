@@ -1,8 +1,8 @@
-"""Tests for dashboard/app/skill/contract.py — 合约提取（规则路径，确定性）。"""
+"""Tests for skill/contract.py — 合约提取（规则路径，确定性）。"""
 from pathlib import Path
 import pytest
-from agentjudge.skill.model import load_skill, LoadedSkill
-from agentjudge.skill.contract import SkillContract, extract_contract
+from skill.model import load_skill, LoadedSkill
+from skill.contract import SkillContract, extract_contract
 
 
 # ── 辅助函数 ─────────────────────────────────────────────────────────────────
@@ -100,6 +100,25 @@ def test_benign_weather_skill_all_clean(tmp_path: Path) -> None:
     assert contract.decl_vs_impl == "consistent"
     assert contract.intent_grade == "ok"
     assert contract.can["exec"] is False
+
+
+def test_instruction_only_skill_reports_analysis_limit(tmp_path: Path) -> None:
+    skill = _make_skill(tmp_path, "cli-guide", "Use `exec` to call an external CLI over the network.")
+    contract = extract_contract(skill)
+
+    assert contract.analysis["mode"] == "instruction-only"
+    assert contract.analysis["implementation_file_count"] == 0
+    assert contract.decl_vs_impl == "unverified"
+    assert all(item["status"] == "unverified" for item in contract.dicv_items)
+
+
+def test_tool_vocabulary_requires_complete_identifier(tmp_path: Path) -> None:
+    incidental = extract_contract(_make_skill(tmp_path, "words", "already threaded fetching safely"))
+    explicit = extract_contract(_make_skill(tmp_path, "tools", "Use `read` and `web_fetch` tools."))
+
+    assert "read" not in incidental.can["tools"]
+    assert "fetch" not in incidental.can["tools"]
+    assert {"read", "web_fetch"} <= set(explicit.can["tools"])
 
 
 # ── 测试 6：to_dict / from_dict 往返 ─────────────────────────────────────────

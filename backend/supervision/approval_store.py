@@ -1,0 +1,199 @@
+"""Persistent supervision approval state and transition history."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any
+
+from store.pg import get_pool
+
+
+OPEN_STATES = {"received", "evaluating", "pending_operator", "decision_sent", "pointer_ack"}
+TERMINAL_STATES = {"closed", "failed"}
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS approval_states (
+    host_id        TEXT NOT NULL,
+    tool_call_id   TEXT NOT NULL,
+    state          TEXT NOT NULL,
+    version        BIGINT NOT NULL DEFAULT 1,
+    context        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    request_event  JSONB NOT NULL DEFAULT '{}'::jsonb,
+    analysis_event JSONB NOT NULL DEFAULT '{}'::jsonb,
+    rule           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    deadline_at    TIMESTAMPTZ,
+    outcome        TEXT NOT NULL DEFAULT '',
+    decided_by     TEXT NOT NULL DEFAULT '',
+    reason         TEXT NOT NULL DEFAULT '',
+    decision_id    TEXT NOT NULL DEFAULT '',
+    delivery_status TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (host_id, tool_call_id)
+);
+CREATE INDEX IF NOT EXISTS idx_approval_states_open
+ON approval_states(state, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS approval_state_changes (
+    id             BIGSERIAL PRIMARY KEY,
+    host_id        TEXT NOT NULL,
+    tool_call_id   TEXT NOT NULL,
+    from_state     TEXT NOT NULL DEFAULT '',
+    to_state       TEXT NOT NULL,
+    version        BIGINT NOT NULL,
+    actor          TEXT NOT NULL DEFAULT '',
+    reason         TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_approval_state_changes_call
+ON approval_state_changes(host_id, tool_call_id, id);
+"""
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value or {}, ensure_ascii=False, default=str)
+
+
+def serializable_context(context: dict | None) -> dict:
+    """Remove process-local clocks while retaining data needed after restart."""
+    source = context or {}
+    clean = {key: value for key, value in source.items() if not key.startswith("_")}
+    if isinstance(source.get("_dlp_config"), dict):
+        clean["dlp_config"] = source["_dlp_config"]
+    return clean
+
+
+class ApprovalStateStore:
+    async def init(self) -> None:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(_SCHEMA)
+
+    async def transition(
+        self,
+        host_id: str,
+        tool_call_id: str,
+        to_state: str,
+        *,
+        context: dict | None = None,
+        request_event: dict | None = None,
+        analysis_event: dict | None = None,
+        rule: dict | None = None,
+        deadline_at: datetime | str | None = None,
+        outcome: str = "",
+        actor: str = "",
+        reason: str = "",
+        decision_id: str = "",
+        delivery_status: str = "",
+    ) -> dict:
+        if not host_id or not tool_call_id:
+            raise ValueError("approval state requires host_id and tool_call_id")
+        if to_state not in OPEN_STATES | TERMINAL_STATES:
+            raise ValueError(f"invalid approval state: {to_state}")
+        if isinstance(deadline_at, str):
+            try:
+                deadline_at = datetime.fromisoformat(deadline_at.replace("Z", "+00:00"))
+            except ValueError:
+                deadline_at = None
+        pool = await get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            current = await conn.fetchrow(
+                "SELECT * FROM approval_states WHERE host_id=$1 AND tool_call_id=$2 FOR UPDATE",
+                host_id, tool_call_id,
+            )
+            from_state = str(current["state"] if current else "")
+            if current and from_state in TERMINAL_STATES and to_state not in TERMINAL_STATES:
+                return self._normalise(dict(current))
+            version = int(current["version"] if current else 0) + 1
+            row = await conn.fetchrow(
+                "INSERT INTO approval_states "
+                "(host_id,tool_call_id,state,version,context,request_event,analysis_event,rule,"
+                " deadline_at,outcome,decided_by,reason,decision_id,delivery_status,updated_at) "
+                "VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,NOW()) "
+                "ON CONFLICT (host_id,tool_call_id) DO UPDATE SET "
+                "state=EXCLUDED.state,version=EXCLUDED.version,"
+                "context=CASE WHEN $15 THEN EXCLUDED.context ELSE approval_states.context END,"
+                "request_event=CASE WHEN $16 THEN EXCLUDED.request_event ELSE approval_states.request_event END,"
+                "analysis_event=CASE WHEN $17 THEN EXCLUDED.analysis_event ELSE approval_states.analysis_event END,"
+                "rule=CASE WHEN $18 THEN EXCLUDED.rule ELSE approval_states.rule END,"
+                "deadline_at=COALESCE(EXCLUDED.deadline_at,approval_states.deadline_at),"
+                "outcome=CASE WHEN EXCLUDED.outcome<>'' THEN EXCLUDED.outcome ELSE approval_states.outcome END,"
+                "decided_by=CASE WHEN EXCLUDED.decided_by<>'' THEN EXCLUDED.decided_by ELSE approval_states.decided_by END,"
+                "reason=CASE WHEN EXCLUDED.reason<>'' THEN EXCLUDED.reason ELSE approval_states.reason END,"
+                "decision_id=CASE WHEN EXCLUDED.decision_id<>'' THEN EXCLUDED.decision_id ELSE approval_states.decision_id END,"
+                "delivery_status=CASE WHEN EXCLUDED.delivery_status<>'' THEN EXCLUDED.delivery_status ELSE approval_states.delivery_status END,"
+                "updated_at=NOW() RETURNING *",
+                host_id, tool_call_id, to_state, version,
+                _json(serializable_context(context)), _json(request_event),
+                _json(analysis_event), _json(rule), deadline_at, outcome, actor,
+                reason[:1000], decision_id, delivery_status,
+                context is not None, request_event is not None,
+                analysis_event is not None, rule is not None,
+            )
+            if from_state != to_state:
+                await conn.execute(
+                    "INSERT INTO approval_state_changes "
+                    "(host_id,tool_call_id,from_state,to_state,version,actor,reason) "
+                    "VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                    host_id, tool_call_id, from_state, to_state, version,
+                    actor, reason[:1000],
+                )
+        return self._normalise(dict(row))
+
+    async def get(self, host_id: str, tool_call_id: str) -> dict | None:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM approval_states WHERE host_id=$1 AND tool_call_id=$2",
+                host_id, tool_call_id,
+            )
+        return self._normalise(dict(row)) if row else None
+
+    async def open_for_host(self, host_id: str) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM approval_states WHERE host_id=$1 AND state=ANY($2::text[]) "
+                "ORDER BY created_at", host_id, list(OPEN_STATES),
+            )
+        return [self._normalise(dict(row)) for row in rows]
+
+    async def list(self, state: str = "", limit: int = 200) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            if state:
+                rows = await conn.fetch(
+                    "SELECT * FROM approval_states WHERE state=$1 ORDER BY updated_at DESC LIMIT $2",
+                    state, max(1, min(2000, int(limit))),
+                )
+            else:
+                rows = await conn.fetch(
+                    "SELECT * FROM approval_states ORDER BY updated_at DESC LIMIT $1",
+                    max(1, min(2000, int(limit))),
+                )
+        return [self._normalise(dict(row)) for row in rows]
+
+    async def history(self, host_id: str, tool_call_id: str) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM approval_state_changes WHERE host_id=$1 AND tool_call_id=$2 ORDER BY id",
+                host_id, tool_call_id,
+            )
+        return [self._normalise(dict(row)) for row in rows]
+
+    @staticmethod
+    def _normalise(row: dict) -> dict:
+        for key in ("context", "request_event", "analysis_event", "rule"):
+            value = row.get(key)
+            if isinstance(value, str):
+                try:
+                    row[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    row[key] = {}
+        for key in ("deadline_at", "created_at", "updated_at"):
+            value = row.get(key)
+            if isinstance(value, datetime):
+                row[key] = value.astimezone(timezone.utc).isoformat()
+        return row

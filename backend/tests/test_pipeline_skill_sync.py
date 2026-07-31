@@ -1,8 +1,8 @@
 import pytest
 
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.skill.store import SkillStore
-from agentjudge.store.pg import get_pool
+from supervision.pipeline import ApprovalPipeline
+from skill.store import SkillStore
+from store.pg import get_pool
 
 
 async def _clear_skills():
@@ -16,6 +16,7 @@ async def _clear_skills():
 
 
 class _Hub:
+    count = 0
     def __init__(self): self.events = []
     async def broadcast(self, payload): self.events.append(payload)
 
@@ -71,6 +72,32 @@ async def test_skill_sync_with_no_store_is_noop():
     assert not any(e.get("type") == "skill_synced" for e in hub.events)
 
 
+async def test_skill_removal_deactivates_host_deployment_but_keeps_report(store):
+    p, hub, _ = _pipeline(store)
+    await p.handle_message(
+        "host-1", "agent",
+        '{"type":"skill_sync","skill":"temporary",'
+        '"files":{"SKILL.md":"---\\nname: temporary\\ndescription: test\\n---\\nTest."}}',
+    )
+    before = await store.list()
+    report = next(item for item in before if item["name"] == "temporary")
+    assert report["deployment_count"] == 1
+
+    await p.handle_message(
+        "host-1", "agent",
+        '{"type":"skill_removed","skill":"temporary"}',
+    )
+
+    deployments = await store.deployments("temporary")
+    assert deployments[0]["status"] == "removed"
+    after = await store.list()
+    report = next(item for item in after if item["name"] == "temporary")
+    assert report["deployment_count"] == 0
+    assert await store.get("temporary") is not None
+    removed = [event for event in hub.events if event.get("type") == "skill_removed"]
+    assert removed and removed[-1]["skill"] == "temporary"
+
+
 # ── 言端 LLM 精修「真接线」回归(此前 _refine_with_llm 是死代码:无生产调用方传 llm)──────
 
 class _LLMWatcher:
@@ -118,6 +145,12 @@ async def test_skill_sync_llm_refine_is_wired_in_production(store):
     assert any(m["trigger"] == "deploy" and m["before"] == "backup" for m in must), \
         "LLM 精修的 must 必须进入入库契约(证明走了生产路径,不是测试桩)"
     assert rec["contract"]["decl_source"] == "llm+regex"
+
+    # Pointer 重连会重发相同内容：只刷新部署关系，不重复调用 LLM 或生成扫描版本。
+    await p.handle_message("h", "n", _DEPLOYER_MSG)
+    assert watcher.calls == 1
+    scans = await store.list()
+    assert len([item for item in scans if item["name"] == "deployer"]) == 1
 
 
 async def test_skill_sync_unconfigured_watcher_stays_pure_regex(store):

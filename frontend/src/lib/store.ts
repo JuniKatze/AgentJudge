@@ -1,4 +1,4 @@
-import type { WsMessage, DataflowEdgeMsg } from './types'
+import type { WsMessage, DataflowEdgeMsg, EventRuleMeta } from './types'
 
 export interface LlmAnalysis {
   decision: string
@@ -24,6 +24,11 @@ export interface ToolEvent {
   toolCallId: string
   hostId: string
   hostName?: string
+  groupId?: string
+  groupName?: string
+  principal?: string
+  principalUid?: number
+  principalGid?: number
   toolName: string
   toolKind?: string
   params?: unknown
@@ -31,15 +36,30 @@ export interface ToolEvent {
   agentId?: string
   sessionId?: string
   sessionReliable?: boolean
+  sessionSource?: string
   intent?: string | null
   timestamp: string
   status: 'pending' | 'analyzed' | 'resolved'
+  /** 事件级版本号(approval_states.version):旧消息不得覆盖新状态 */
+  version?: number
   analysis?: LlmAnalysis
   decision?: string
   decisionReason?: string
   auto?: boolean
   decidedBy?: string
   adjusted?: boolean
+  rule?: EventRuleMeta
+  ruleHit?: string
+  configVersion?: string
+  ruleVersions?: string[]
+  operatorWindowExtended?: boolean
+  operatorTimeoutSeconds?: number
+  operatorDeadlineAt?: string
+  durationMs?: number
+  deliveryAcknowledged?: boolean
+  deliveryApplied?: boolean
+  deliveryReason?: string
+  receivedAt?: number
   violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
   createdAt: number
 }
@@ -49,11 +69,15 @@ export interface ApiEvent {
   runId: string
   hostId: string
   hostName?: string
+  groupId?: string
+  groupName?: string
+  principal?: string
   sessionId?: string
   provider: string
   model: string
   systemPrompt?: string
   prompt?: string
+  intent?: string
   historyMessageCount?: number
   tools?: string[]
   timestamp: string
@@ -65,6 +89,7 @@ export interface ApiEvent {
   reqBytes?: number
   resBytes?: number
   hiddenAlert?: string
+  receivedAt?: number
   createdAt: number
 }
 
@@ -83,13 +108,28 @@ export const initialState: EventState = { items: [], toolCount: 0, apiCount: 0, 
 const MAX = 200
 let seq = 0
 
+/**
+ * 版本防护:消息带 version 且低于条目当前 version 时视为过期的乱序/回放消息。
+ * 任一侧缺 version(旧式消息或 /api/events 之前的投影)时放行,保持旧行为。
+ */
+function isStale(msgType: string, toolCallId: string, itemVersion?: number, msgVersion?: number): boolean {
+  if (msgVersion === undefined || itemVersion === undefined || msgVersion >= itemVersion) return false
+  console.debug(`[store] drop stale ${msgType} for ${toolCallId}: v${msgVersion} < v${itemVersion}`)
+  return true
+}
+
 export function reduce(state: EventState, msg: WsMessage): EventState {
   switch (msg.type) {
     case 'host_status':
-      return { ...state, statuses: { ...state.statuses, [msg.host_id]: msg.status } }
+      return { ...state, statuses: { ...state.statuses, [msg.hostId]: msg.status } }
 
     case 'snapshot':
-      return msg.events.reduce((s, e) => reduce(s, e), state)
+      // A reconnect snapshot is authoritative. Rebuilding from a clean event
+      // state removes approvals that expired while this browser was offline.
+      return msg.events.reduce(
+        (s, e) => reduce(s, e),
+        { ...initialState, statuses: state.statuses },
+      )
 
     case 'dataflow_edge': {
       const key = `${msg.sessionId}|${msg.source_event.tool_call_id}|${msg.sink_event.tool_call_id}|${msg.rule}`
@@ -116,50 +156,70 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
         toolCallId: msg.toolCallId,
         hostId: msg.hostId,
         hostName: msg.hostName,
+        groupId: msg.groupId,
+        groupName: msg.groupName,
+        principal: msg.principal,
+        principalUid: msg.principalUid,
+        principalGid: msg.principalGid,
         toolName: msg.toolName,
         params: msg.params,
         runId: msg.runId,
         sessionId: msg.sessionId,
+        sessionReliable: msg.sessionReliable,
+        sessionSource: msg.sessionSource,
         intent: msg.intent,
-        timestamp: new Date().toISOString(),
+        configVersion: msg.configVersion,
+        ruleVersions: msg.ruleVersions,
+        timestamp: msg.timestamp || new Date().toISOString(),
         status: 'pending',
+        version: msg.version,
+        receivedAt: Date.now(),
         createdAt: ++seq,
       }
       return { ...state, items: [item, ...state.items].slice(0, MAX), toolCount: state.toolCount + 1 }
     }
 
-    case 'approval_analysis':
+    case 'approval_analysis': {
+      const a = msg.llm_analysis
       return {
         ...state,
-        items: state.items.map((it) =>
-          it.kind === 'tool' && it.toolCallId === msg.toolCallId
-            ? { ...it, status: 'analyzed', analysis: { decision: msg.decision, severity: msg.severity, confidence: msg.confidence, reasoning: msg.reasoning } }
-            : it,
-        ),
+        items: state.items.map((it) => {
+          if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
+          if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
+          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
+        }),
       }
+    }
 
     case 'approval_resolved':
       return {
         ...state,
-        items: state.items.map((it) =>
-          it.kind === 'tool' && it.toolCallId === msg.toolCallId
-            ? { ...it, status: 'resolved', decision: msg.finalAction, decisionReason: msg.finalReason, decidedBy: msg.decidedBy }
-            : it,
-        ),
+        items: state.items.map((it) => {
+          if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
+          if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
+          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, rule: msg.rule || it.rule, analysis: msg.watcherDecision ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision } : it.analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
+        }),
       }
 
     case 'llm_input': {
-      if (state.items.some((it) => it.kind === 'api' && it.runId === msg.runId)) {
+      if (state.items.some((it) => it.kind === 'api' && it.runId === msg.runId && it.hostId === msg.hostId)) {
         return state
       }
       const item: ApiEvent = {
         kind: 'api',
         runId: msg.runId,
         hostId: msg.hostId,
+        hostName: msg.hostName,
+        groupId: msg.groupId,
+        groupName: msg.groupName,
+        principal: msg.principal,
+        sessionId: msg.sessionId,
         provider: msg.provider,
         model: msg.model,
         prompt: msg.prompt,
-        timestamp: new Date().toISOString(),
+        intent: msg.intent,
+        timestamp: msg.timestamp || new Date().toISOString(),
+        receivedAt: Date.now(),
         createdAt: ++seq,
       }
       return { ...state, items: [item, ...state.items].slice(0, MAX), apiCount: state.apiCount + 1 }
@@ -169,11 +229,32 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
       return {
         ...state,
         items: state.items.map((it) =>
-          it.kind === 'api' && it.runId === msg.runId
+          it.kind === 'api' && it.runId === msg.runId && (!msg.hostId || it.hostId === msg.hostId)
             ? { ...it, outcome: msg.outcome, durationMs: msg.durationMs }
             : it,
         ),
       }
+
+    case 'llm_output':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'api' && it.runId === msg.runId && (!msg.hostId || it.hostId === msg.hostId)
+            ? { ...it, usage: msg.usage ? { input: msg.usage.input_tokens, output: msg.usage.output_tokens, total: msg.usage.input_tokens + msg.usage.output_tokens } : undefined }
+            : it,
+        ),
+      }
+
+    case 'coexist_warning':
+      // Non-blocking exfil-chain warning — no state mutation needed (alerts come via API)
+      return state
+
+    case 'approval_conflict':
+    case 'rule_shadow_match':
+    case 'skill_synced':
+    case 'skill_removed':
+      // Notification-only messages; query-backed pages refresh independently.
+      return state
 
     default:
       return state

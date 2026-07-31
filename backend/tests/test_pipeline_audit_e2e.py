@@ -10,18 +10,19 @@
 import json
 from pathlib import Path
 
-import agentjudge.engine as _eng
-from agentjudge.audit.store import AuditStore
-from agentjudge.engine.dlp import DataFlowGuard
-from agentjudge.engine.honeytokens import HoneytokenRegistry
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.engine.rules import RulesEngine
-from agentjudge.engine.session_resolver import SessionResolver
+import engine as _eng
+from audit.store import AuditStore
+from supervision.dataflow import DataFlowGuard
+from engine.honeytokens import HoneytokenRegistry
+from supervision.pipeline import ApprovalPipeline
+from engine.evaluator import RulesEngine
+from supervision.session import SessionResolver
 
 _BUILTIN = Path(_eng.__file__).resolve().parent / "builtin_rules.json"
 
 
 class _Hub:
+    count = 0
     async def broadcast(self, *_a, **_k): pass
 
 
@@ -51,9 +52,8 @@ async def _send(pipe, host, msg: dict):
 async def test_pipeline_to_audit_to_trace_end_to_end():
     store = AuditStore()
     await store.init()
-    active = Path("/tmp/agentjudge_test_active.json")
     pipe = ApprovalPipeline(
-        _Hub(), _AllowWatcher(), _Cluster(), RulesEngine(_BUILTIN, active), _AllowPolicy(),
+        _Hub(), _AllowWatcher(), _Cluster(), RulesEngine(_BUILTIN), _AllowPolicy(),
         audit=store, dlp=DataFlowGuard({"enabled": True, "trustedHosts": []}),
         honeytokens=HoneytokenRegistry(), session_resolver=SessionResolver(),
     )

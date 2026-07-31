@@ -1,4 +1,4 @@
-# dashboard/tests/test_pipeline_contract.py
+# backend/tests/test_pipeline_contract.py
 """TDD tests for ContractGuard integration in ApprovalPipeline.
 
 Tests:
@@ -10,9 +10,9 @@ Tests:
 import asyncio
 import json
 
-from agentjudge.engine.contract_guard import ContractGuard
-from agentjudge.engine.honeytokens import HoneytokenRegistry
-from agentjudge.engine.pipeline import ApprovalPipeline
+from skill.guard import ContractGuard
+from engine.honeytokens import HoneytokenRegistry
+from supervision.pipeline import ApprovalPipeline
 
 
 # ── 桩件定义（与 test_pipeline_percall.py / test_pipeline_scanner.py 对齐）──────
@@ -55,7 +55,7 @@ class _Rules:
 
 class _Policy:
     def arbitrate(self, verdict, cfg=None):
-        from agentjudge.engine.policy import Decision
+        from supervision.decision import Decision
         return Decision(action="allow", reason="ok", source="watcher")
 
 

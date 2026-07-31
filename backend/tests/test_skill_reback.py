@@ -7,7 +7,7 @@
 区分尝试/被拦/成功(候选带 execution_status=blocked_by_dataflow);永不降级。
 """
 
-from agentjudge.skill.reback import classify_evidence, compute_revisions, apply_revision
+from skill.reback import classify_evidence, compute_revisions, apply_revision
 
 
 def _edge(rule, source_skill="deploy", sink_skill="deploy", reliable=True, eid=1):
@@ -72,7 +72,7 @@ def test_low_confidence_marks_only_no_candidate():
 # ── 端到端:审计边 → 反哺候选 → 采纳 → skill_store 重定级 → 候选自消解 ──────────
 
 async def test_reback_end_to_end_with_real_stores(skill_store, audit_store):
-    from agentjudge.skill.contract import SkillContract
+    from skill.contract import SkillContract
 
     contract = SkillContract.from_dict({
         "skill": "deploy", "package_hash": "h", "can": {"tools": [], "net": [], "exec": False},

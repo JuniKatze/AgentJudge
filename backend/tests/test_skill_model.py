@@ -1,6 +1,6 @@
-"""Tests for dashboard/app/skill/model.py — skill directory loader."""
+"""Tests for skill/model.py — skill directory loader."""
 from pathlib import Path
-from agentjudge.skill.model import LoadedSkill, load_skill, loaded_skill_from_files, package_hash, classify_roles
+from skill.model import LoadedSkill, load_skill, loaded_skill_from_files, package_hash, classify_roles
 
 
 def _skill_with_files(*relpaths: str) -> LoadedSkill:

@@ -1,7 +1,7 @@
-# dashboard/tests/test_dlp_percall.py
+# backend/tests/test_dlp_percall.py
 import json
 
-from agentjudge.engine.dlp import DataFlowGuard
+from supervision.dataflow import DataFlowGuard
 
 
 def _seed_private_read(g: DataFlowGuard, session="s"):

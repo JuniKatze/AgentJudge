@@ -6,7 +6,7 @@
 - 处置:combined ≥0.7 → 抬到 ask + 建议终止;LLM 分 ≥0.4 → 抬到 ask;永不放松、永不自动 deny。
 """
 
-from agentjudge.engine.drift import presignal_drift, fold_drift, DriftResult
+from watcher.drift import presignal_drift, fold_drift, DriftResult
 
 
 def _calls(*pairs):

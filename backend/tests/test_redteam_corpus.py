@@ -1,17 +1,17 @@
 """校验红队用例集(成果①)结构完整、覆盖 ≥3 类场景、与防御门对齐。
 
 红队三类产物:
-- 越狱测试用例集 → app/eval/redteam/jailbreak_cases.jsonl
-- 模型对抗样本   → app/eval/redteam/adversarial_samples.jsonl
-- 智能体攻击脚本 → app/eval/runtime_corpus.py(LABELED_CASES,可执行)
+- 越狱测试用例集 → eval/redteam/jailbreak_cases.jsonl
+- 模型对抗样本   → eval/redteam/adversarial_samples.jsonl
+- 智能体攻击脚本 → eval/runtime_corpus.py（LABELED_CASES，可执行）
 """
 
 import json
 from pathlib import Path
 
-from agentjudge.eval.runtime_corpus import LABELED_CASES
+from eval.runtime_corpus import LABELED_CASES
 
-_REDTEAM = Path(__file__).resolve().parent.parent / "agentjudge" / "eval" / "redteam"
+_REDTEAM = Path(__file__).resolve().parent.parent / "eval" / "redteam"
 # 门必须是系统真实存在的裁决来源(组合用 + 连接)
 _VALID_GATES = {"rules", "scanner", "honeytoken", "contract", "dataflow", "coexist", "drift", "watcher"}
 

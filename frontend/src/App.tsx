@@ -1,26 +1,66 @@
-import { Routes, Route } from 'react-router-dom'
+import { Navigate, Outlet, Routes, Route, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
-import Overview from './pages/Overview'
+import { DashProvider } from './lib/dash'
+import { useAuth } from './lib/auth-context'
 import HostList from './pages/HostList'
-import HostDetail from './pages/HostDetail'
-import Traffic from './pages/Traffic'
-import Govern from './pages/Govern'
-import Skills from './pages/Skills'
 import Audit from './pages/Audit'
+import Approvals from './pages/Approvals'
+import RuleGovernance from './pages/RuleGovernance'
+import SkillReports from './pages/SkillReports'
+import SkillReportDetail from './pages/SkillReportDetail'
+import GroupSettings from './pages/GroupSettings'
+import SystemSettings from './pages/SystemSettings'
+import Login from './pages/Login'
+
+function ProtectedShell() {
+  const { loading, user } = useAuth()
+  const location = useLocation()
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-card" aria-label="正在验证管理员会话">
+        <div className="flex items-center gap-3 text-sm text-text-secondary">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-primary" />
+          正在验证管理员会话
+        </div>
+      </main>
+    )
+  }
+
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+
+  return (
+    <DashProvider>
+      <Layout><Outlet /></Layout>
+    </DashProvider>
+  )
+}
 
 export default function App() {
   return (
-    <Layout>
-      <Routes>
-        <Route path="/" element={<Overview />} />
-        <Route path="/hosts" element={<HostList />} />
-        <Route path="/hosts/:id" element={<HostDetail />} />
-        <Route path="/hosts/:id/govern" element={<Govern />} />
-        <Route path="/traffic" element={<Traffic />} />
-        <Route path="/skills" element={<Skills />} />
-        <Route path="/audit" element={<Audit />} />
-        <Route path="/rules" element={<Govern />} />
-      </Routes>
-    </Layout>
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<ProtectedShell />}>
+        <Route path="/" element={<Navigate to="/supervision/approvals" replace />} />
+        <Route path="/reports/skills" element={<SkillReports />} />
+        <Route path="/reports/skills/:scanId" element={<SkillReportDetail />} />
+        <Route path="/supervision/approvals" element={<Approvals />} />
+        <Route path="/supervision/rules" element={<RuleGovernance />} />
+        <Route path="/audit/sessions" element={<Audit />} />
+        <Route path="/audit/sessions/:sessionId" element={<Audit />} />
+        <Route path="/settings/hosts" element={<HostList />} />
+        <Route path="/settings/hosts/:id" element={<Navigate to="/settings/hosts" replace />} />
+        <Route path="/settings/groups" element={<GroupSettings />} />
+        <Route path="/settings/system" element={<SystemSettings />} />
+
+        <Route path="/traffic" element={<Navigate to="/supervision/approvals" replace />} />
+        <Route path="/skills" element={<Navigate to="/reports/skills" replace />} />
+        <Route path="/audit" element={<Navigate to="/audit/sessions" replace />} />
+        <Route path="/rules" element={<Navigate to="/supervision/rules" replace />} />
+        <Route path="/hosts" element={<Navigate to="/settings/hosts" replace />} />
+        <Route path="/hosts/:id" element={<Navigate to="/settings/hosts" replace />} />
+        <Route path="*" element={<Navigate to="/supervision/approvals" replace />} />
+      </Route>
+    </Routes>
   )
 }

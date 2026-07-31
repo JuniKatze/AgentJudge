@@ -22,9 +22,27 @@ build/
 # Node
 node_modules/
 
-# Runtime data — secrets + DBs
-data/*
-!data/.env.example
+# Runtime data — secrets + local state
+/data/
+/backend/data/
 
 # Frontend build
-frontend/dist/
+/frontend/dist/
+
+# Generated documentation
+/docs/rendered/
+
+# Local agent chat history (keep on disk, never commit)
+/.aider-desk/
+
+# Local agent caches
+/.aider.tags.cache.v4/
+/.aider.input.history
+/.codewhale/
+/.claude/
+/.agents/
+/.codex/
+
+# Local visual-design references and QA screenshots
+/.design-references/
+.aider*

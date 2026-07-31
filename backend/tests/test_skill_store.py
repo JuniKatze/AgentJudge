@@ -4,7 +4,7 @@
 """
 import pytest
 
-from agentjudge.skill.contract import SkillContract
+from skill.contract import SkillContract
 
 
 # ── 构造测试用 contract ────────────────────────────────────────────────────────
@@ -93,6 +93,7 @@ async def test_list_includes_upserted_skill(skill_store):
     assert "risk" in item
     assert "status" in item
     assert "hash" in item
+    assert item["scanner_version"] == "2"
 
 
 # ── 测试 5: get_by_hash ────────────────────────────────────────────────────────

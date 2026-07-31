@@ -1,0 +1,1405 @@
+"""AgentJudge entrypoint — FastAPI.
+
+Thin wiring layer: constructs the components from the backend package,
+connects them, registers routes, and runs the uvicorn server.
+
+Run from the backend directory:  uv run python -m server
+"""
+
+import asyncio as _asyncio
+import base64
+import os
+import platform as _platform
+import sys as _sys
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+# WMI startup guard — Python 3.12's platform.system()/win32_ver() query WMI to get
+# the Windows version, and aiohttp calls platform.system() at IMPORT time. If the
+# WMI service is wedged (it can be), that import hangs and the dashboard never
+# starts. Short-circuit the WMI path so startup is always robust.
+if _sys.platform == "win32":
+    _platform.system = lambda: "Windows"
+    _platform.win32_ver = lambda *a, **k: ("", "", "", "")
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    load_dotenv = None
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from log import get_logger, setup_logging
+from engine.learning import promotion_advice
+from engine.replay import REPLAY_SAMPLE_LIMIT, REPLAY_TIME_BUDGET_S, replay_pattern
+
+_log = get_logger(__name__)
+
+PORT = 3001
+HERE = Path(__file__).resolve().parent                        # backend/
+ROOT = HERE.parent                                          # repo root
+WEB_DIR = ROOT / "frontend"
+DIST_DIR = WEB_DIR / "dist"
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# App state — singleton holder for all components
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class AppState:
+    """Holds all runtime components. Populated in lifespan startup."""
+    pass
+
+
+_state = AppState()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Auth
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_SESSION_COOKIE = "agentjudge_session"
+_LOGIN_WINDOW_SECONDS = 5 * 60
+_LOGIN_MAX_FAILURES = 5
+_login_failures: dict[str, list[float]] = {}
+
+
+def _remote_addr(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _login_is_blocked(remote: str) -> bool:
+    now = time.monotonic()
+    recent = [t for t in _login_failures.get(remote, []) if now - t < _LOGIN_WINDOW_SECONDS]
+    _login_failures[remote] = recent
+    return len(recent) >= _LOGIN_MAX_FAILURES
+
+
+def _record_login_failure(remote: str) -> None:
+    _login_failures.setdefault(remote, []).append(time.monotonic())
+
+
+async def _request_session(request: Request, touch: bool = True) -> dict | None:
+    token = request.cookies.get(_SESSION_COOKIE, "")
+    if not token or not hasattr(_state, "auth_store"):
+        return None
+    return await _state.auth_store.session(token, touch=touch)
+
+
+def _set_session_cookie(response: Response, request: Request, token: str) -> None:
+    # Uvicorn applies proxy headers only from trusted proxy addresses.  Use the
+    # resulting request scheme instead of trusting a client-supplied header.
+    secure = request.url.scheme == "https"
+    response.set_cookie(
+        _SESSION_COOKIE, token, max_age=12 * 60 * 60,
+        httponly=True, secure=secure, samesite="strict", path="/",
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(_SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Lifespan
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # ── Startup ──
+    if load_dotenv is not None:
+        load_dotenv(ROOT / ".env")
+
+    from audit.store import AuditStore
+    from skill.store import SkillStore
+
+    from skill.guard import ContractGuard
+    from watcher.history import SessionHistory
+    from engine.honeytokens import HoneytokenRegistry
+    from supervision.pipeline import ApprovalPipeline
+    from supervision.approval_store import ApprovalStateStore
+    from supervision.policy import Policy
+    from engine.evaluator import RulesEngine
+    from supervision.session import SessionResolver
+    from watcher.watcher import Watcher
+    from engine.repository import RulesStore
+
+    from transport.cluster import ClusterManager
+    from transport.hub import ViewerHub
+
+    from setting.credentials import CredentialStore
+    from setting.auth import AuthStore
+    from setting.service import ConfigStore, HostRegistry
+
+    builtin_rules_path = HERE / "engine" / "builtin_rules.json"
+
+    config_store = ConfigStore()
+    credential_store = CredentialStore()
+    auth_store = AuthStore()
+    audit = AuditStore()
+    skill_store = SkillStore()
+    rules_store = RulesStore()
+    registry = HostRegistry()
+    history = SessionHistory()
+    watcher = Watcher(history)
+    rules = RulesEngine(builtin_rules_path)
+    policy = Policy()
+    hub = ViewerHub()
+    cluster = ClusterManager(hub)
+    contract_guard = ContractGuard()
+    honeytokens = HoneytokenRegistry()
+    session_resolver = SessionResolver()
+    approval_store = ApprovalStateStore()
+    pipeline = ApprovalPipeline(hub, watcher, cluster, rules, policy, audit, rules_store,
+                                skill_store=skill_store, contract_guard=contract_guard,
+                                history=history, honeytokens=honeytokens,
+                                session_resolver=session_resolver,
+                                approval_store=approval_store)
+    cluster.set_message_handler(pipeline.handle_message)
+
+    # Init
+    await config_store.init()
+    await credential_store.init()
+    await auth_store.init()
+    bootstrapped_admin = await auth_store.bootstrap_from_environment()
+    if bootstrapped_admin:
+        source = "AGENTJUDGE_ADMIN_PASSWORD" if os.environ.get("AGENTJUDGE_ADMIN_PASSWORD") else "legacy dashboard token"
+        await auth_store.record_event("admin_initialized", username=bootstrapped_admin, detail=source)
+        _log.warning("initialized administrator %s from %s; change the password after login",
+                     bootstrapped_admin, source)
+    elif not await auth_store.is_initialized():
+        _log.warning("administrator is not initialized; run `make admin-init` before login")
+    credential_name = "watcher_api_key"
+    legacy_watcher_key = (
+        os.environ.get("AGENTJUDGE_WATCHER_API_KEY")
+        or os.environ.get("DEEPSEEK_API_KEY", "")
+    ).strip()
+    credential_meta = await credential_store.metadata(credential_name)
+    if legacy_watcher_key and not credential_meta["configured"]:
+        await credential_store.set(credential_name, legacy_watcher_key, actor="env-migration")
+        _log.info("migrated Watcher credential from startup environment")
+    try:
+        watcher_key = await credential_store.get(credential_name)
+    except RuntimeError as exc:
+        watcher_key = ""
+        _log.error(f"Watcher credential unavailable; fail-closed mode enabled: {exc}")
+    config_store.set_watcher_api_key(watcher_key)
+    await audit.init()
+    await approval_store.init()
+    await skill_store.init()
+    await rules_store.init()
+    await registry.init()
+    watcher.set_concurrency(config_store.watcher()["concurrency"])
+    watcher.set_timeout(config_store.watcher().get("timeout", 15))
+    watcher.configure(config_store.watcher())
+    policy.configure(config_store.policy())
+    pipeline.configure_dlp(config_store.dlp())
+    pipeline.set_drain_grace(config_store.ops().get("noViewerGraceSeconds", 20))
+
+    def _resolver(host_id):
+        group_id = (registry.get(host_id) or {}).get("group_id", "")
+        group = registry.get_group(group_id) if group_id else None
+        group_cfg = registry.group_config(group_id) if group_id else None
+        eff = config_store.effective_for(group_cfg)
+        return {
+            "watcher": eff["watcher"], "policy": eff["policy"], "dlp": eff["dlp"],
+            "group_id": group_id,
+            "group_name": (group or {}).get("name", ""),
+            "config_version": (
+                f"{config_store.version}:{(group or {}).get('version', 1)}"
+            ),
+            "rules_disabled": set(),
+            "rules_added": rules_store.effective_rules(group_id),
+            "shadow_rules": rules_store.shadow_rules(group_id),
+        }
+    pipeline.set_host_resolver(_resolver)
+
+    enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
+    for host in enabled_hosts:
+        cluster.start(host)
+
+    wcfg = config_store.watcher()
+    watcher_state = f"on · {wcfg.get('model', '')}" if wcfg.get("apiKey") else "NOT configured (all calls → operator)"
+    _log.info(f"ready · hosts: {len(enabled_hosts)} dialing / {len(registry.all())} registered "
+              f"· watcher: {watcher_state} · dlp: {'on' if config_store.dlp().get('enabled', True) else 'off'}")
+
+    # Expose to app state
+    _state.config_store = config_store
+    _state.credential_store = credential_store
+    _state.auth_store = auth_store
+    _state.watcher = watcher
+    _state.policy = policy
+    _state.audit = audit
+    _state.skill_store = skill_store
+    _state.rules_engine = rules
+    _state.rules_store = rules_store
+    _state.registry = registry
+    _state.hub = hub
+    _state.cluster = cluster
+    _state.pipeline = pipeline
+    _state.approval_store = approval_store
+    _state.viewer_sessions = {}
+
+    # Read SPA shell once
+    _state.html = (DIST_DIR / "index.html").read_bytes()
+
+    yield
+
+    # ── Shutdown ──
+    await cluster.shutdown()
+    await audit.close()
+    await skill_store.close()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# App
+# ═══════════════════════════════════════════════════════════════════════════════
+
+app = FastAPI(title="AgentJudge", version="1.0.0", lifespan=lifespan)
+
+from starlette.middleware.base import BaseHTTPMiddleware
+
+
+class SPANavigationMiddleware(BaseHTTPMiddleware):
+    """Serve SPA HTML for browser navigation to client-side routes that share
+    a path prefix with API endpoints (/hosts, /groups, /config).
+    API calls from fetch() send Accept: application/json and pass through."""
+    async def dispatch(self, request, call_next):
+        accept = request.headers.get("accept", "")
+        path = request.url.path
+        if "text/html" in accept and path in ("/hosts", "/hosts/", "/groups", "/groups/",
+                                                "/config", "/config/", "/traffic", "/skills",
+                                                "/audit", "/rules"):
+            return HTMLResponse(content=_state.html)
+        return await call_next(request)
+
+
+app.add_middleware(SPANavigationMiddleware)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Administrator session API (the only intentionally public API is status/login)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+async def _disconnect_session_viewers(
+    session_id: str, *, intentional: bool = False, reason: str = "",
+) -> None:
+    viewers = list(getattr(_state, "viewer_sessions", {}).pop(session_id, set()))
+    for websocket in viewers:
+        _state.hub.discard(websocket)
+        try:
+            await websocket.close(code=4000 if intentional else 4001)
+        except Exception:
+            pass
+    if intentional and _state.hub.count == 0 and _state.pipeline.has_pending:
+        await _state.pipeline.drain_on_no_viewers(
+            reason=reason or "管理员主动退出 — 无人审核，fail-closed 自动拒绝",
+            decided_by="operator_logout",
+        )
+
+
+@app.get("/api/auth/status", tags=["Auth"])
+async def auth_status(request: Request):
+    initialized = await _state.auth_store.is_initialized()
+    session = await _request_session(request)
+    return JSONResponse({
+        "initialized": initialized,
+        "authenticated": bool(session),
+        "user": ({k: v for k, v in session.items() if k not in ("tokenHash",)} if session else None),
+    })
+
+
+@app.post("/api/auth/login", tags=["Auth"])
+async def auth_login(request: Request):
+    remote = _remote_addr(request)
+    if _login_is_blocked(remote):
+        raise HTTPException(status_code=429, detail="登录尝试过多，请稍后再试")
+    if not await _state.auth_store.is_initialized():
+        raise HTTPException(status_code=503, detail="管理员尚未初始化，请在服务器执行 make admin-init")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    username = str(body.get("username") or "").strip()
+    user = await _state.auth_store.authenticate(username, str(body.get("password") or ""))
+    if not user:
+        _record_login_failure(remote)
+        await _state.auth_store.record_event(
+            "login_failed", username=username, remote_addr=remote,
+        )
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+    _login_failures.pop(remote, None)
+    token, session_meta = await _state.auth_store.create_session()
+    await _state.auth_store.record_event(
+        "login_succeeded", username=user["username"], remote_addr=remote,
+        detail=session_meta["sessionId"],
+    )
+    response = JSONResponse({"user": user, **session_meta})
+    _set_session_cookie(response, request, token)
+    return response
+
+
+@app.post("/api/auth/logout", tags=["Auth"])
+async def auth_logout(request: Request):
+    token = request.cookies.get(_SESSION_COOKIE, "")
+    session = await _state.auth_store.session(token, touch=False) if token else None
+    session_id = await _state.auth_store.revoke(token) if token else ""
+    if session_id:
+        await _state.auth_store.record_event(
+            "logout", username=(session or {}).get("username", ""),
+            remote_addr=_remote_addr(request), detail=session_id,
+        )
+        await _disconnect_session_viewers(session_id, intentional=True)
+    response = JSONResponse({"ok": True})
+    _clear_session_cookie(response)
+    return response
+
+
+def _decode_avatar(data_url: str) -> tuple[bytes, str]:
+    if not data_url:
+        raise ValueError("头像内容为空")
+    try:
+        header, encoded = data_url.split(",", 1)
+        mime = header.removeprefix("data:").split(";", 1)[0].lower()
+        if ";base64" not in header:
+            raise ValueError
+        data = base64.b64decode(encoded, validate=True)
+    except Exception as exc:
+        raise ValueError("头像数据格式无效") from exc
+    if mime not in ("image/png", "image/jpeg", "image/webp"):
+        raise ValueError("头像仅支持 PNG、JPEG 或 WebP")
+    if not data or len(data) > 512 * 1024:
+        raise ValueError("头像不能超过 512KB")
+    return data, mime
+
+
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Auth-injected route group
+# ═══════════════════════════════════════════════════════════════════════════════
+
+from fastapi import APIRouter, Depends
+
+async def require_auth(request: Request):
+    session = await _request_session(request)
+    if not session:
+        raise HTTPException(status_code=401, detail="unauthorized")
+    request.state.admin = session
+    request.state.session_token = request.cookies.get(_SESSION_COOKIE, "")
+
+
+router = APIRouter(dependencies=[Depends(require_auth)])
+
+
+@router.get("/api/auth/me", tags=["Auth"])
+async def auth_me(request: Request):
+    session = request.state.admin
+    return JSONResponse({k: v for k, v in session.items() if k != "tokenHash"})
+
+
+@router.put("/api/auth/profile", tags=["Auth"])
+async def auth_update_profile(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求格式无效")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求格式无效")
+    avatar_data = None
+    avatar_mime = ""
+    if body.get("avatarDataUrl"):
+        try:
+            avatar_data, avatar_mime = _decode_avatar(str(body["avatarDataUrl"]))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        user = await _state.auth_store.update_profile(
+            str(body.get("username") or ""), avatar_data, avatar_mime,
+            remove_avatar=bool(body.get("removeAvatar")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _state.auth_store.record_event(
+        "profile_updated", username=user["username"], remote_addr=_remote_addr(request),
+    )
+    return JSONResponse(user)
+
+
+@router.put("/api/auth/password", tags=["Auth"])
+async def auth_change_password(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="请求格式无效")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求格式无效")
+    new_password = str(body.get("newPassword") or "")
+    if new_password != str(body.get("confirmPassword") or ""):
+        raise HTTPException(status_code=400, detail="两次输入的新密码不一致")
+    try:
+        changed = await _state.auth_store.change_password(
+            request.state.session_token,
+            str(body.get("currentPassword") or ""), new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not changed:
+        raise HTTPException(status_code=400, detail="当前密码错误")
+    current_session_id = request.state.admin["sessionId"]
+    for session_id in list(getattr(_state, "viewer_sessions", {})):
+        if session_id != current_session_id:
+            await _disconnect_session_viewers(session_id)
+    await _state.auth_store.record_event(
+        "password_changed", username=request.state.admin["username"],
+        remote_addr=_remote_addr(request),
+    )
+    return JSONResponse({"ok": True})
+
+
+@router.get("/api/auth/avatar", tags=["Auth"])
+async def auth_avatar(request: Request):
+    avatar = await _state.auth_store.avatar()
+    if avatar is None:
+        raise HTTPException(status_code=404, detail="avatar not set")
+    data, mime, version = avatar
+    return Response(
+        content=data, media_type=mime,
+        headers={"Cache-Control": "private, max-age=3600", "ETag": f'"{version}"'},
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Hosts
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _mask_host(h: dict) -> dict:
+    return {k: v for k, v in h.items() if k != "token"}
+
+
+@router.get("/hosts", tags=["Hosts"])
+async def get_hosts():
+    result = [
+        {**_mask_host(h), "status": _state.cluster.host_status.get(h["id"], "disconnected")}
+        for h in _state.registry.all()
+    ]
+    return JSONResponse(result)
+
+
+@router.post("/hosts", tags=["Hosts"], status_code=201)
+async def post_hosts(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    name = (body.get("name") or "").strip()
+    address = (body.get("address") or "").strip()
+    token = (body.get("token") or "").strip()
+    group_id = (body.get("group_id") or "").strip()
+    if not name:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="name is required")
+    if not address:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="address is required")
+    if ":" not in address:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="address must be host:port")
+    if _state.registry.name_exists(name):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail=f"A host named '{name}' already exists")
+    host = await _state.registry.add(name, address, token, group_id)
+    _log.info(f"registered host: {name} ({address}) id={host['id'][:8]}")
+    return JSONResponse(_mask_host(host))
+
+
+@router.post("/hosts/{host_id}/connect", tags=["Hosts"])
+async def connect_host(host_id: str):
+    host = _state.registry.get(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    _state.cluster.start(host)
+    _log.info(f"connect requested: {host['name']} id={host_id[:8]}")
+    return JSONResponse({**_mask_host(host), "status": "connecting"})
+
+
+@router.post("/hosts/{host_id}/disconnect", tags=["Hosts"])
+async def disconnect_host(host_id: str):
+    host = _state.registry.get(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    _state.cluster.stop(host_id)
+    await _state.cluster.broadcast_host_status(host_id)
+    _log.info(f"disconnect requested: {host['name']} id={host_id[:8]}")
+    return JSONResponse({**_mask_host(host), "status": "disconnected"})
+
+
+@router.delete("/hosts/{host_id}", tags=["Hosts"], status_code=204)
+async def delete_host(host_id: str):
+    target = _state.registry.get(host_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Host not found")
+    await _state.registry.delete(host_id)
+    _state.cluster.stop(host_id)
+    _log.info(f"removed host: {target['name']} id={host_id[:8]}")
+
+
+@router.get("/hosts/{host_id}/config", tags=["Hosts"])
+async def get_host_effective_config(host_id: str):
+    host = _state.registry.get(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    group = _state.registry.get_group(host.get("group_id") or "")
+    group_cfg = (group or {}).get("config") or {}
+    eff = _state.config_store.effective_for(group_cfg)
+    effective_watcher = dict(eff.get("watcher", {}))
+    key = str(effective_watcher.get("apiKey", ""))
+    effective_watcher["apiKey"] = f"********{key[-4:]}" if key else ""
+    eff["watcher"] = effective_watcher
+    return JSONResponse({
+        "host": _mask_host(host),
+        "group": group,
+        "effective": eff,
+        "defaults": _state.config_store.raw,
+        "config_version": f"{_state.config_store.version}:{(group or {}).get('version', 1)}",
+    })
+
+
+@router.get("/hosts/{host_id}/rules", tags=["Hosts"])
+async def get_host_rules(host_id: str):
+    host = _state.registry.get(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail="Host not found")
+    group_id = host.get("group_id") or ""
+    active = _state.rules_store.effective_rules(group_id)
+    return JSONResponse({
+        "group_id": group_id,
+        "effective": active,
+        "builtin_count": _state.rules_engine.count,
+        "active_count": len(active),
+    })
+
+
+@router.put("/hosts/{host_id}", tags=["Hosts"])
+async def update_host(host_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    try:
+        host = await _state.registry.update(host_id, body if isinstance(body, dict) else {})
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=str(exc))
+    if host is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Host not found")
+    return JSONResponse(_mask_host(host))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Agent Groups
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/groups", tags=["Groups"])
+async def list_groups():
+    return JSONResponse(_state.registry.groups())
+
+
+@router.post("/groups", tags=["Groups"], status_code=201)
+async def create_group(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    name = (body.get("name") or "").strip()
+    if not name:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="name is required")
+    try:
+        group = await _state.registry.add_group(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(group)
+
+
+@router.get("/groups/{group_id}", tags=["Groups"])
+async def get_group(group_id: str):
+    group = _state.registry.get_group(group_id)
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+    return JSONResponse(group)
+
+
+@router.put("/groups/{group_id}", tags=["Groups"])
+async def update_group(group_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    try:
+        group = await _state.registry.update_group(group_id, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+    return JSONResponse(group)
+
+
+@router.delete("/groups/{group_id}", tags=["Groups"], status_code=204)
+async def delete_group(group_id: str):
+    try:
+        group = await _state.registry.remove_group(group_id)
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail=str(exc))
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+
+
+@router.put("/groups/{group_id}/config", tags=["Groups"], status_code=204)
+async def put_group_config(group_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    group = await _state.registry.update_group(group_id, {"config": body})
+    if group is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Group not found")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Config
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/config", tags=["Config"])
+async def get_config():
+    cfg = await _state.config_store.masked()
+    credential = await _state.credential_store.metadata("watcher_api_key")
+    return JSONResponse({
+        "watcher": cfg.get("watcher", {}),
+        "policy": cfg.get("policy", {}),
+        "dlp": cfg.get("dlp", {}),
+        "ops": cfg.get("ops", {}),
+        "watcherCredential": credential,
+        "version": _state.config_store.version,
+    })
+
+
+@router.put("/config", tags=["Config"], status_code=204)
+async def put_config(request: Request):
+    from setting.credentials import is_masked
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    actor = request.state.admin["username"]
+    if "watcher" in body:
+        watcher_body = body["watcher"] if isinstance(body["watcher"], dict) else {}
+        incoming_key = str(watcher_body.get("apiKey", "")).strip()
+        if incoming_key and not is_masked(incoming_key):
+            await _state.credential_store.set("watcher_api_key", incoming_key, actor=actor)
+            _state.config_store.set_watcher_api_key(incoming_key)
+    await _state.config_store.update_bundle(body, actor=actor)
+    _state.watcher.configure(_state.config_store.watcher())
+    _state.watcher.set_concurrency(_state.config_store.watcher()["concurrency"])
+    _state.watcher.set_timeout(_state.config_store.watcher().get("timeout", 15))
+    _state.policy.configure(_state.config_store.policy())
+    _state.pipeline.configure_dlp(_state.config_store.dlp())
+    _state.pipeline.set_drain_grace(_state.config_store.ops().get("noViewerGraceSeconds", 20))
+    _log.info("config updated and watcher re-initialized")
+
+
+@router.post("/config/test", tags=["Config"])
+async def test_connection(request: Request):
+    from watcher.watcher import AnthropicClient, OpenAIClient
+    from setting.credentials import is_masked
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    w = body.get("watcher", {})
+    key_value = str(w.get("apiKey", "")).strip()
+    if not key_value or is_masked(key_value):
+        try:
+            key_value = await _state.credential_store.get("watcher_api_key")
+        except RuntimeError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    api_key = key_value
+    base_url = str(w.get("baseUrl", "")).strip()
+    fmt = w.get("apiFormat", "openai")
+    model = str(w.get("model", "deepseek-chat")).strip()
+    if not api_key:
+        return JSONResponse({"ok": False, "error": "API key is required"}, status_code=400)
+    try:
+        if fmt == "anthropic":
+            if AnthropicClient is None:
+                return JSONResponse({"ok": False, "error": "anthropic package not installed"}, status_code=500)
+            client = AnthropicClient(
+                api_key=api_key, base_url=base_url or None,
+                timeout=10.0, max_retries=0,
+            )
+            await _asyncio.to_thread(
+                lambda: client.messages.create(
+                    model=model, max_tokens=1,
+                    messages=[{"role": "user", "content": "ping"}],
+                )
+            )
+        else:
+            if OpenAIClient is None:
+                return JSONResponse({"ok": False, "error": "openai package not installed"}, status_code=500)
+            client = OpenAIClient(
+                api_key=api_key, base_url=base_url,
+                timeout=10.0, max_retries=0,
+            )
+            await _asyncio.to_thread(
+                lambda: client.chat.completions.create(
+                    model=model, max_tokens=1,
+                    messages=[{"role": "user", "content": "ping"}],
+                )
+            )
+        return JSONResponse({"ok": True})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=400)
+
+
+@router.delete("/config/watcher-credential", tags=["Config"])
+async def revoke_watcher_credential(request: Request):
+    actor = request.state.admin["username"]
+    metadata = await _state.credential_store.revoke("watcher_api_key", actor=actor)
+    _state.config_store.set_watcher_api_key("")
+    _state.watcher.configure(_state.config_store.watcher())
+    _log.info("Watcher credential revoked by %s", actor)
+    return JSONResponse(metadata)
+
+
+@router.post("/config/models", tags=["Config"])
+async def list_models(request: Request):
+    from watcher.watcher import AnthropicClient, OpenAIClient
+    from setting.credentials import is_masked
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    w = body.get("watcher", {})
+    key_value = str(w.get("apiKey", "")).strip()
+    if not key_value or is_masked(key_value):
+        try:
+            key_value = await _state.credential_store.get("watcher_api_key")
+        except RuntimeError as exc:
+            return JSONResponse({"ok": False, "error": str(exc), "models": []}, status_code=400)
+    api_key = key_value
+    base_url = str(w.get("baseUrl", "")).strip()
+    fmt = w.get("apiFormat", "openai")
+    if not api_key:
+        return JSONResponse({"ok": False, "error": "API key is required", "models": []}, status_code=400)
+    try:
+        if fmt == "anthropic":
+            return JSONResponse({"ok": True, "models": [
+                {"id": "claude-sonnet-4-20250514", "name": "Claude Sonnet 4"},
+                {"id": "claude-opus-4-20250514", "name": "Claude Opus 4"},
+                {"id": "claude-haiku-3.5", "name": "Claude Haiku 3.5"},
+            ]})
+        else:
+            if OpenAIClient is None:
+                return JSONResponse({"ok": False, "error": "openai package not installed", "models": []}, status_code=500)
+            client = OpenAIClient(
+                api_key=api_key, base_url=base_url,
+                timeout=10.0, max_retries=0,
+            )
+            resp = await _asyncio.to_thread(lambda: client.models.list())
+            models = [{"id": m.id, "name": getattr(m, "name", m.id)} for m in resp.data]
+            models.sort(key=lambda x: x["id"])
+            return JSONResponse({"ok": True, "models": models})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300], "models": []}, status_code=400)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Audit + Stats
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.get("/api/approvals", tags=["Approvals"])
+async def approval_states(state: str = "", limit: int = 200):
+    rows = await _state.approval_store.list(state=state, limit=limit)
+    return JSONResponse({"approvals": rows})
+
+
+@router.get("/api/approvals/{host_id}/{tool_call_id}/history", tags=["Approvals"])
+async def approval_state_history(host_id: str, tool_call_id: str):
+    rows = await _state.approval_store.history(host_id, tool_call_id)
+    return JSONResponse({"history": rows})
+
+
+@router.get("/api/audit/sessions", tags=["Audit"])
+async def audit_sessions(limit: int = 100, host_id: str = None):
+    rows = await _state.audit.sessions(limit, host_id)
+    return JSONResponse({"sessions": rows})
+
+
+@router.get("/api/events", tags=["Audit"])
+async def runtime_events(range_key: str = "1h"):
+    """Persisted approval events used to rebuild the live stream after reload."""
+    windows = {
+        "1h": timedelta(hours=1),
+        "24h": timedelta(hours=24),
+        "7d": timedelta(days=7),
+    }
+    window = windows.get(range_key)
+    if window is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="range_key must be one of: 1h, 24h, 7d")
+    since = datetime.now(timezone.utc) - window
+    tool_events, model_events, approval_rows = await _asyncio.gather(
+        _state.audit.recent_tool_events(since, limit=2000),
+        _state.audit.recent_model_events(since, limit=2000),
+        _state.approval_store.list(limit=2000),
+    )
+    approval_events = []
+    for row in approval_rows:
+        if row.get("state") not in (
+            "received", "evaluating", "pending_operator", "decision_sent", "pointer_ack"
+        ):
+            continue
+        request_event = dict(row.get("request_event") or {})
+        event_ts = str(request_event.get("timestamp") or row.get("created_at") or "")
+        try:
+            if datetime.fromisoformat(event_ts.replace("Z", "+00:00")) < since:
+                continue
+        except ValueError:
+            pass
+        analysis_event = row.get("analysis_event") or {}
+        analysis = analysis_event.get("llm_analysis") or None
+        status = (
+            "analyzed" if row.get("state") == "pending_operator" else
+            "resolved" if row.get("state") in ("decision_sent", "pointer_ack") else
+            "pending"
+        )
+        request_event.update({
+            "kind": "tool", "type": "approval_projection",
+            "toolCallId": row["tool_call_id"], "hostId": row["host_id"],
+            "timestamp": event_ts, "status": status,
+            "version": row.get("version"),
+            "analysis": analysis,
+            "rule": row.get("rule") or request_event.get("rule"),
+            "operatorWindowExtended": status == "analyzed",
+            "operatorDeadlineAt": row.get("deadline_at"),
+            "decision": row.get("outcome") or None,
+            "decisionReason": row.get("reason") or None,
+            "decidedBy": row.get("decided_by") or None,
+            "deliveryAcknowledged": row.get("state") == "pointer_ack",
+            "deliveryApplied": row.get("delivery_status") == "applied",
+            "deliveryReason": row.get("reason") or "",
+            "createdAt": int(datetime.fromisoformat(
+                str(row.get("created_at")).replace("Z", "+00:00")
+            ).timestamp() * 1000),
+        })
+        approval_events.append(request_event)
+    rows = sorted(
+        [*tool_events, *model_events, *approval_events],
+        key=lambda event: (event.get("timestamp") or "", event.get("createdAt") or 0),
+        reverse=True,
+    )[:2000]
+    return JSONResponse({"events": rows, "range": range_key, "since": since.isoformat()})
+
+
+@router.get("/api/audit/sessions/{session_id}/trace", tags=["Audit"])
+async def audit_session_trace(session_id: str):
+    trace = await _state.audit.trace(session_id)
+    return JSONResponse(trace if trace else {})
+
+
+@router.get("/api/audit/sessions/{session_id}", tags=["Audit"])
+async def audit_session(session_id: str):
+    detail = await _state.audit.session_detail(session_id)
+    if detail is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Session not found")
+    return JSONResponse(detail)
+
+
+@router.get("/api/audit/eval", tags=["Audit"])
+async def audit_eval(host_id: str = None):
+    latest = await _state.audit.latest_eval()
+    online = await _state.audit.eval_online(host_id)
+    return JSONResponse({"labeled": latest, "online": online})
+
+
+@router.get("/api/stats", tags=["Audit"])
+async def stats(host_id: str = None):
+    s = await _state.audit.stats(host_id)
+    return JSONResponse(s)
+
+
+@router.get("/api/alerts", tags=["Audit"])
+async def alerts(host_id: str = None):
+    rows = await _state.audit.alerts(host_id=host_id)
+    return JSONResponse({"alerts": rows})
+
+
+@router.get("/api/audit/rule-hits", tags=["Audit"])
+async def rule_hits(host_id: str = None):
+    rows = await _state.audit.rule_hits(host_id)
+    return JSONResponse({"hits": rows})
+
+
+@router.get("/api/audit/timeseries", tags=["Audit"])
+async def timeseries(host_id: str = None):
+    rows = await _state.audit.timeseries(host_id=host_id)
+    return JSONResponse({"buckets": rows})
+
+
+@router.get("/api/audit/verify", tags=["Audit"])
+async def audit_verify():
+    result = await _state.audit.verify_integrity()
+    return JSONResponse(result)
+
+
+@router.get("/api/audit/blocks", tags=["Audit"])
+async def audit_blocks(limit: int = 50, host_id: str = None):
+    rows = await _state.audit.recent_blocks(limit, host_id)
+    return JSONResponse({"blocks": rows})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Rules
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+@router.get("/api/rules", tags=["Rules"])
+async def get_rules(group_id: str = ""):
+    rules = await _state.rules_store.list_rules(group_id)
+    rules["builtin"] = _state.rules_engine.builtin_rules
+    return JSONResponse(rules)
+
+
+@router.post("/api/rules/candidates/{candidate_id}/shadow", tags=["Rules"])
+async def shadow_candidate(candidate_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    result = await _state.rules_store.start_shadow(
+        candidate_id, body.get("scope_id", ""), body.get("reviewed_by", "admin")
+    )
+    if result is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Candidate is missing or not in candidate state")
+    return JSONResponse(result)
+
+
+_REPLAY_WINDOW = timedelta(days=7)
+
+
+async def _replay_for_rule(pattern: str, tool_selector: str) -> dict:
+    """Best-effort historical replay for a rule about to be promoted.
+
+    Bounded by REPLAY_SAMPLE_LIMIT / REPLAY_TIME_BUDGET_S; any failure is
+    reported in the payload instead of raised so promotion is never blocked.
+    """
+    try:
+        audit = getattr(_state, "audit", None)
+        if audit is None:
+            return {"status": "unavailable", "note": "审计存储未就绪",
+                    "sampled": 0, "matched": 0, "ratio": 0.0, "by_tool": {}}
+        since = datetime.now(timezone.utc) - _REPLAY_WINDOW
+        events = await _asyncio.wait_for(
+            audit.recent_tool_events(since, limit=2000), timeout=REPLAY_TIME_BUDGET_S * 2
+        )
+        return await _asyncio.wait_for(
+            _asyncio.to_thread(replay_pattern, pattern, tool_selector, events),
+            timeout=REPLAY_TIME_BUDGET_S * 2,
+        )
+    except _asyncio.TimeoutError:
+        return {"status": "timeout", "note": "回放取样超时",
+                "sampled": 0, "matched": 0, "ratio": 0.0, "by_tool": {}}
+    except Exception as exc:  # replay is advisory — never block promotion
+        _log.warning("rule replay failed: %s", exc)
+        return {"status": "error", "note": f"回放失败：{exc}",
+                "sampled": 0, "matched": 0, "ratio": 0.0, "by_tool": {}}
+
+
+@router.post("/api/rules/pending/{candidate_id}/approve", tags=["Rules"])
+async def approve_candidate(candidate_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    scope = body.get("scope", "group") if isinstance(body, dict) else "group"
+    scope_id = body.get("scope_id", "") if isinstance(body, dict) else ""
+    mandatory = bool(body.get("mandatory", False)) if isinstance(body, dict) else False
+    reviewed_by = body.get("reviewed_by", "admin") if isinstance(body, dict) else "admin"
+    result = await _state.rules_store.approve(
+        candidate_id, scope, scope_id, reviewed_by, mandatory
+    )
+    if result is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    if isinstance(result, dict) and result.get("blocked"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail=result)
+    # Pre-promotion replay over historical audit samples + refreshed advice.
+    replay = await _replay_for_rule(result.get("pattern", ""), result.get("tool_selector", "*"))
+    result["replay"] = replay
+    result["advice"] = promotion_advice(
+        result.get("confidence"),
+        result.get("shadow_hits"),
+        result.get("false_positives"),
+        replay=replay,
+    )
+    return JSONResponse(result)
+
+
+@router.post("/api/rules/candidates/{candidate_id}/activate", tags=["Rules"])
+async def activate_candidate(candidate_id: str, request: Request):
+    return await approve_candidate(candidate_id, request)
+
+
+@router.post("/api/rules/pending/{candidate_id}/reject", tags=["Rules"], status_code=204)
+async def reject_candidate(candidate_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok = await _state.rules_store.reject(candidate_id, body.get("reviewed_by", "admin"))
+    if not ok:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+
+@router.post("/api/rules/{rule_id}/false-positive", tags=["Rules"])
+async def mark_false_positive(rule_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    result = await _state.rules_store.record_false_positive(
+        rule_id,
+        source=body.get("source", "operator"),
+        note=body.get("note", ""),
+        tool_call_id=body.get("tool_call_id", ""),
+    )
+    if result is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Shadow rule not found")
+    return JSONResponse(result)
+
+
+@router.post("/api/rules/{rule_id}/retire", tags=["Rules"], status_code=204)
+async def retire_rule(rule_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok = await _state.rules_store.retire(rule_id, body.get("reviewed_by", "admin"))
+    if not ok:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Active rule not found")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Skills
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.post("/api/skills/scan", tags=["Skills"])
+async def skill_scan(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    root_str = (body.get("root") or "").strip()
+    if not root_str:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="root is required")
+    root = Path(root_str)
+    if not root.is_dir():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="root must be an existing directory")
+    from skill.model import load_skill
+    from skill.scanner import SkillScanner
+    from skill.contract import extract_contract
+    skill = await _asyncio.to_thread(load_skill, root)
+    findings_objs = await _asyncio.to_thread(SkillScanner().scan, skill)
+    watcher = _state.watcher
+    llm = watcher.complete if (watcher is not None and watcher.is_configured) else None
+    contract = await _asyncio.to_thread(extract_contract, skill, findings_objs, llm)
+    findings = [
+        {"rule_id": f.rule_id, "category": f.category, "severity": f.severity,
+         "message": f.message, "evidence": f.evidence, "where": f.where,
+         "line": f.line, "confidence": f.confidence}
+        for f in findings_objs
+    ]
+    risk = contract.risk
+    await _state.skill_store.upsert(contract, findings, risk)
+    scan = await _state.skill_store.get_by_hash(contract.package_hash)
+    return JSONResponse(scan or {
+        "contract": contract.to_dict(), "findings": findings, "risk": risk
+    })
+
+
+@router.get("/api/skills", tags=["Skills"])
+async def skill_list():
+    items = await _state.skill_store.list()
+    return JSONResponse({"skills": items})
+
+
+@router.get("/api/skills/scans/{scan_id}", tags=["Skills"])
+async def skill_scan_detail(scan_id: str):
+    scan = await _state.skill_store.get_scan(scan_id)
+    if scan is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Skill scan not found")
+    return JSONResponse(scan)
+
+
+@router.get("/api/skills/scans/{scan_id}/diff/{other_id}", tags=["Skills"])
+async def skill_scan_diff(scan_id: str, other_id: str):
+    from skill.diff import diff_scans
+    base = await _state.skill_store.get_scan(scan_id)
+    if base is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail=f"Skill scan {scan_id} not found")
+    target = await _state.skill_store.get_scan(other_id)
+    if target is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail=f"Skill scan {other_id} not found")
+    if base["name"] != target["name"]:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Cannot diff scans of different skills")
+    return JSONResponse(diff_scans(base, target))
+
+
+@router.get("/api/skills/deployments", tags=["Skills"])
+async def skill_deployments(skill_name: str = "", package_hash: str = ""):
+    rows = await _state.skill_store.deployments(skill_name, package_hash)
+    return JSONResponse({"deployments": rows})
+
+
+@router.get("/api/skills/revisions", tags=["Skills"])
+async def skill_revisions(host_id: str = None):
+    from skill.reback import compute_revisions
+    edge_rows = await _state.audit.dataflow_edges_rows(host_id)
+    skill_summaries = await _state.skill_store.list()
+    skill_recs: list[dict] = []
+    for s in skill_summaries:
+        rec = await _state.skill_store.get(s["name"])
+        if rec:
+            skill_recs.append(rec)
+    revisions = compute_revisions(edge_rows, skill_recs)
+    return JSONResponse({"revisions": revisions})
+
+
+@router.post("/api/skills/revisions/{skill}/approve", tags=["Skills"])
+async def approve_skill_revision(skill: str):
+    from urllib.parse import unquote
+    from skill.reback import apply_revision, compute_revisions
+    skill_name = unquote(skill)
+    edge_rows = await _state.audit.dataflow_edges_rows()
+    skill_summaries = await _state.skill_store.list()
+    skill_recs: list[dict] = []
+    for s in skill_summaries:
+        rec = await _state.skill_store.get(s["name"])
+        if rec:
+            skill_recs.append(rec)
+    revisions = compute_revisions(edge_rows, skill_recs)
+    target = next((r for r in revisions if r["skill"] == skill_name and r["candidate"]), None)
+    if target is None or target["candidate"] is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="No revision candidate for this skill")
+    to_band = target["candidate"]["to"]
+    ok = await apply_revision(_state.skill_store, skill_name, to_band)
+    if not ok:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return JSONResponse({"ok": True, "skill": skill_name, "risk": to_band})
+
+
+@router.post("/api/skills/revisions/{skill}/reject", tags=["Skills"], status_code=204)
+async def reject_skill_revision(skill: str):
+    from urllib.parse import unquote
+    skill_name = unquote(skill)
+    rec = await _state.skill_store.get(skill_name)
+    if rec is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Skill not found")
+
+
+@router.get("/api/skills/{name}/versions", tags=["Skills"])
+async def skill_versions(name: str):
+    from urllib.parse import unquote
+    versions = await _state.skill_store.scans_by_name(unquote(name))
+    return JSONResponse({"versions": versions})
+
+
+@router.get("/api/skills/{name}", tags=["Skills"])
+async def skill_get(name: str):
+    from urllib.parse import unquote
+    rec = await _state.skill_store.get(unquote(name))
+    if rec is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Skill not found")
+    return JSONResponse(rec)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# WebSocket (viewer)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.websocket("/ws")
+async def viewer_ws(websocket: WebSocket):
+    import json as _json_mod
+    from aiohttp import WSMsgType
+
+    # Browser WebSockets use the same revocable HttpOnly session as HTTP APIs.
+    token = websocket.cookies.get(_SESSION_COOKIE, "")
+    session = await _state.auth_store.session(token)
+    if not session:
+        await websocket.close(code=4001)
+        return
+    session_id = session["sessionId"]
+
+    # Origin check
+    origin = websocket.headers.get("origin", "")
+    host = websocket.headers.get("host", "")
+    from urllib.parse import urlparse
+    oh = urlparse(origin).hostname if origin else ""
+    request_host = urlparse(f"//{host}").hostname or ""
+    if oh and oh not in ("localhost", "127.0.0.1", "::1", request_host):
+        await websocket.close(code=4003)
+        return
+
+    await websocket.accept()
+    hub = _state.hub
+    cluster = _state.cluster
+    pipeline = _state.pipeline
+    registry = _state.registry
+
+    hub.add(websocket)
+    _state.viewer_sessions.setdefault(session_id, set()).add(websocket)
+    pipeline.note_viewer_connected()
+    _log.info(f"viewer connected ({hub.count})")
+
+    for h in registry.all():
+        import json
+        await websocket.send_text(json.dumps({
+            "type": "host_status",
+            "hostId": h["id"],
+            "status": cluster.host_status.get(h["id"], "disconnected"),
+        }))
+
+    snap = hub.snapshot()
+    # Empty snapshots are meaningful: they clear stale client-side approvals
+    # after a backend restart or while the browser was disconnected.
+    import json
+    await websocket.send_text(json.dumps({"type": "snapshot", "events": snap}))
+
+    try:
+        while True:
+            expires_at = datetime.fromisoformat(session["expiresAt"])
+            remaining = max(0.0, (expires_at - datetime.now(timezone.utc)).total_seconds())
+            data = await _asyncio.wait_for(websocket.receive_text(), timeout=remaining)
+            try:
+                msg = json.loads(data)
+            except Exception:
+                continue
+            mtype = msg.get("type")
+            if mtype == "approval_decision" and msg.get("toolCallId"):
+                tool_call_id = msg["toolCallId"]
+                decision = str(msg.get("decision") or "")
+                if decision not in ("allow", "deny", "refuse"):
+                    _log.warning("invalid approval decision ignored: %r", decision)
+                    continue
+                # Identity comes from the authenticated server-side session,
+                # never from a browser-provided display string.
+                live_session = await _state.auth_store.session(token)
+                if not live_session:
+                    await websocket.close(code=4001)
+                    break
+                operator = live_session["username"]
+                _log.info(f"approval_decision: {decision} {tool_call_id[:8]} by {operator}")
+                await pipeline.resolve_operator_decision(
+                    tool_call_id, decision, operator
+                )
+    except _asyncio.TimeoutError:
+        try:
+            await websocket.close(code=4001)
+        except Exception:
+            pass
+    except WebSocketDisconnect:
+        pass
+
+    hub.discard(websocket)
+    session_viewers = _state.viewer_sessions.get(session_id)
+    if session_viewers is not None:
+        session_viewers.discard(websocket)
+        if not session_viewers:
+            _state.viewer_sessions.pop(session_id, None)
+    _log.info(f"viewer disconnected ({hub.count})")
+    if hub.count == 0 and pipeline.has_pending:
+        pipeline.schedule_drain_on_no_viewers()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Include the protected router
+# ═══════════════════════════════════════════════════════════════════════════════
+
+app.include_router(router)
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Static files + SPA fallback (MUST be after router)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return HTMLResponse(content=_state.html)
+
+assets_dir = DIST_DIR / "assets"
+if assets_dir.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+
+@app.exception_handler(404)
+async def spa_fallback(request: Request, exc):
+    """Serve SPA shell for unmatched client-side routes.
+    Browser navigation (Accept: text/html) always gets the SPA shell so that
+    client-side routes like /hosts, /traffic don't collide with API endpoints."""
+    accept = request.headers.get("accept", "")
+    if "text/html" in accept:
+        return HTMLResponse(content=_state.html)
+    return JSONResponse(status_code=404, content={"detail": "Not Found"})
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Main
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def main() -> None:
+    setup_logging()
+    import uvicorn
+    uvicorn.run(app, host="localhost", port=PORT, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

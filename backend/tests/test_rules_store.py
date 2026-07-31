@@ -1,9 +1,8 @@
-import json
 from pathlib import Path
 
 import pytest
-from agentjudge.rules.store import RulesStore
-from agentjudge.store.pg import get_pool
+from engine.repository import RulesStore
+from store.pg import get_pool
 
 
 async def _clear():
@@ -21,7 +20,7 @@ async def store():
     return s
 
 
-BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
 # ── Eligibility gating (design §6.2) ──
@@ -31,9 +30,9 @@ async def test_enqueue_static_confident_valid(store):
     pending = (await store.list_rules())["pending"]
     assert len(pending) == 1
     assert pending[0]["pattern"] == "/etc/shadow"
-    assert pending[0]["status"] == "pending"
+    assert pending[0]["status"] == "candidate"
     assert pending[0]["rule_type"] == "static"
-    assert isinstance(pending[0]["id"], int)  # PG serial id
+    assert str(pending[0]["id"]).isdigit()  # PG identity exposed as a stable JSON id
 
 
 async def test_contextual_is_rejected(store):
@@ -49,6 +48,31 @@ async def test_invalid_regex_is_rejected(store):
     assert await store.enqueue_candidate("([", "exec", "r", 0.95, "static") is False
 
 
+async def test_pending_rows_carry_quantified_advice(store):
+    """M4 契约：候选/影子行必须带可量化的晋升建议（advisory only）。"""
+    assert await store.enqueue_candidate("rm -rf /build/cache", "exec", "cache cleanup", 0.95, "static")
+    pending = (await store.list_rules())["pending"]
+    assert len(pending) == 1
+    advice = pending[0]["advice"]
+    assert advice["recommendation"] in ("promote", "observe", "reject")
+    assert 0 <= advice["score"] <= 100
+    assert isinstance(advice["reasons"], list) and advice["reasons"]
+
+
+async def test_shadow_false_positive_penalises_advice(store):
+    """M4 契约：操作员误报反馈后 false_positives 递增且晋升分数下降。"""
+    assert await store.enqueue_candidate("rm -rf /build/cache", "exec", "cache cleanup", 0.95, "static")
+    cid = (await store.list_rules())["candidate"][0]["id"]
+    await store.start_shadow(cid, "g1", "admin")
+    before = (await store.list_rules())["shadow"][0]
+    assert before["false_positives"] == 0
+    await store.record_false_positive(cid, source="operator", note="误杀")
+    after = (await store.list_rules())["shadow"][0]
+    assert after["false_positives"] == 1
+    assert after["advice"]["score"] < before["advice"]["score"]
+    assert any("误报" in reason for reason in after["advice"]["reasons"])
+
+
 async def test_empty_pattern_rejected(store):
     assert await store.enqueue_candidate("  ", "exec", "r", 0.95, "static") is False
 
@@ -59,6 +83,7 @@ async def test_dedup_against_active(store):
     # Enqueue & approve to make it active, then try re-enqueueing
     assert await store.enqueue_candidate("rm -rf dedup", "exec", "r", 0.95, "static") is True
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     await store.approve(cid)
     assert await store.enqueue_candidate("rm -rf dedup", "exec", "r", 0.95, "static") is False
 
@@ -73,10 +98,11 @@ async def test_dedup_against_pending(store):
 async def test_approve_promotes_to_active_and_clears_pending(store):
     await store.enqueue_candidate("/etc/shadow", "exec", "shadow access", 0.95, "static")
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     rule = await store.approve(cid)
     assert rule is not None
     assert rule["pattern"] == "/etc/shadow"
-    assert isinstance(rule["id"], int)
+    assert str(rule["id"]).isdigit()
     bundle = await store.list_rules()
     assert len(bundle["active"]) == 1
     assert bundle["pending"] == []  # removed from queue
@@ -86,20 +112,24 @@ async def test_approve_unknown_id_returns_none(store):
     assert await store.approve(99999) is None
 
 
-async def test_approved_rule_loads_in_engine(store, tmp_path):
-    from agentjudge.engine.rules import RulesEngine
+async def test_candidate_cannot_skip_shadow_stage(store):
+    await store.enqueue_candidate(r"wipefs\b", "bash", "wipe disk", 0.95, "static")
+    candidate = (await store.list_rules())["candidate"][0]
+    assert await store.approve(candidate["id"]) is None
+    assert len((await store.list_rules())["candidate"]) == 1
+
+
+async def test_approved_rule_loads_in_engine(store):
+    from engine.evaluator import RulesEngine
     await store.enqueue_candidate(r"super_secret_token_A", "exec", "shadow", 0.95, "static")
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     rule = await store.approve(cid)
     assert rule is not None
 
-    active_file = tmp_path / "active.json"
-    active_file.write_text(json.dumps([{
-        "id": str(rule["id"]), "pattern": rule["pattern"], "reason": rule.get("reason", ""),
-    }]), encoding="utf-8")
-    eng = RulesEngine(BUILTIN, active_file)
-    hit = eng.check("exec", {"command": "echo super_secret_token_A"})
-    assert hit is not None and hit.source == "active"
+    eng = RulesEngine(BUILTIN)
+    hit = eng.check("exec", {"command": "echo super_secret_token_A"}, extra_rules=[rule])
+    assert hit is not None and hit.source == "global"
 
 
 async def test_reject_removes_candidate(store):
@@ -116,3 +146,35 @@ async def test_reject_unknown_returns_false(store):
 async def test_list_rules_reads_all_tiers(store):
     b = await store.list_rules()
     assert b["active"] == [] and b["pending"] == []
+
+
+async def test_candidate_shadow_active_retired_lifecycle(store):
+    await store.enqueue_candidate(
+        r"mkfs\.", "bash", "format disk", 0.95, "static", group_id="production"
+    )
+    candidate = (await store.list_rules("production"))["candidate"][0]
+    shadow = await store.start_shadow(candidate["id"], "production", "reviewer-a")
+    assert shadow and shadow["status"] == "shadow"
+    await store.record_shadow_hit(candidate["id"])
+    active = await store.approve(
+        candidate["id"], scope="group", scope_id="production", reviewer="security-admin"
+    )
+    assert active and active["scope_type"] == "group"
+    assert store.effective_rules("production")
+    assert not store.effective_rules("staging")
+    assert await store.retire(active["id"], reviewer="security-admin")
+    bundle = await store.list_rules("production")
+    assert bundle["active"] == []
+    assert len(bundle["retired"]) == 1
+
+
+async def test_shadow_without_explicit_scope_uses_candidate_origin_group(store):
+    await store.enqueue_candidate(
+        r"dangerous-origin-command", "exec", "origin scoped", 0.95, "static",
+        group_id="production",
+    )
+    candidate = (await store.list_rules("production"))["candidate"][0]
+    shadow = await store.start_shadow(candidate["id"])
+    assert shadow and shadow["suggested_scope_id"] == "production"
+    assert len(store.shadow_rules("production")) == 1
+    assert store.shadow_rules("staging") == []

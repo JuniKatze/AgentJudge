@@ -7,7 +7,7 @@
 
 import pytest
 
-from agentjudge.audit.store import AuditStore
+from audit.store import AuditStore
 
 
 def _rec(decided_by, session_source, gate_ms, action="deny"):

@@ -10,7 +10,13 @@ export default definePluginEntry({
   description: "Intercepts tool calls for approval and observes LLM API calls for monitoring via a dashboard",
 
   register(api) {
-    const approvalTimeoutMs = api.pluginConfig?.approvalTimeoutMs || 120_000;
+    const configuredTimeout = Number(api.pluginConfig?.approvalTimeoutMs ?? 20_000);
+    // 20 seconds is the protocol-wide terminal deadline.  Older deployments
+    // sometimes carried 120000 here; cap it so Pointer and Backend cannot
+    // disagree about whether a call is still approvable.
+    const approvalTimeoutMs = Number.isFinite(configuredTimeout)
+      ? Math.max(1_000, Math.min(20_000, configuredTimeout))
+      : 20_000;
 
     // Register the /pointer HTTP route (guarded to run only once across contexts).
     registerDashboardConn(api);

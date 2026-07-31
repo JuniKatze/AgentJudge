@@ -9,8 +9,21 @@
     "properties": {
       "approvalTimeoutMs": {
         "type": "number",
-        "description": "Timeout in ms before auto-allowing a pending tool call (default 120s)",
-        "default": 120000
+        "description": "Initial automatic-analysis timeout in ms (default 20s); AgentJudge may replace it with a confirmed operator window",
+        "minimum": 1000,
+        "maximum": 20000,
+        "default": 20000
+      },
+      "skillsDir": {
+        "type": "string",
+        "description": "Optional highest-priority Skill root to synchronize to AgentJudge"
+      },
+      "skillSyncIntervalMs": {
+        "type": "number",
+        "description": "Interval for discovering Skill additions, edits and removals (default 2s)",
+        "minimum": 1000,
+        "maximum": 60000,
+        "default": 2000
       }
     }
   },

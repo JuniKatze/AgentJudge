@@ -1,7 +1,7 @@
 import json
 
-from agentjudge.engine.dlp import DataFlowGuard
-from agentjudge.engine.pipeline import ApprovalPipeline
+from supervision.dataflow import DataFlowGuard
+from supervision.pipeline import ApprovalPipeline
 
 
 def _args(d: dict) -> str:

@@ -1,13 +1,13 @@
-# dashboard/tests/test_coexist.py
-"""TDD tests for dangerous_pairs() in app.engine.coexist（运行时第二层）.
+# backend/tests/test_coexist.py
+"""TDD tests for dangerous_pairs() in skill.coexist（运行时第二层）.
 
 Tests (RED-first):
 1. A reads_private + B external_comms → one exfil_chain pair.
 2. Two benign contracts (no dangerous combo) → empty list.
 3. Three contracts, only one pair is dangerous → exactly one pair.
 """
-from agentjudge.skill.contract import SkillContract
-from agentjudge.engine.coexist import dangerous_pairs
+from skill.contract import SkillContract
+from skill.coexist import dangerous_pairs
 
 
 def _make_contract(name: str, reads_private: bool, external_comms: bool) -> SkillContract:

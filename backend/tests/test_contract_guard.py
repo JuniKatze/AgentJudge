@@ -1,8 +1,8 @@
-"""Tests for dashboard/app/engine/contract_guard.py — 越权门 + 规范监控（TDD，Part 2）。"""
+"""Tests for skill/guard.py — 越权门 + 规范监控（TDD，Part 2）。"""
 
 import pytest
-from agentjudge.skill.contract import SkillContract
-from agentjudge.engine.contract_guard import ContractGuard, GuardHit
+from skill.contract import SkillContract
+from skill.guard import ContractGuard, GuardHit
 
 
 # ── 辅助工厂：快速构建最小 SkillContract ────────────────────────────────────────

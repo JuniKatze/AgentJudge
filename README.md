@@ -1,173 +1,172 @@
-# AgentJudge — OpenClaw 集群实时监督审计系统
+# AgentJudge
 
-AgentJudge 是一个面向 [OpenClaw](https://github.com/mollerse/openclaw) Agent 集群的实时安全监督与审计平台。它在每台 Agent 上安装轻量指针插件，通过中心化后端对每一次工具调用执行 **7 道安全决策门**，并提供一个实时运维仪表盘，帮助安全团队在多 Agent 场景下实现可观测、可拦截、可追溯的运行时治理。
+AgentJudge 是面向企业 OpenClaw Agent 集群的实时监督、规则治理、Skill
+体检与审计系统。Pointer 在 Agent 侧拦截工具调用；中心后端以确定性规则、
+Skill 合约、数据流分析和 LLM Watcher 作出裁决；管理端提供实时审批、规则治理、
+审计回放与分组配置。
 
-## 架构概览
+详细架构、状态机和边界约束见 [DESIGN.md](./DESIGN.md)。
 
-```
-┌──────────────────────────────────────────────────┐
-│                  AgentJudge                       │
-│                                                   │
-│  ┌──────────┐    ┌──────────────────┐             │
-│  │ Pointer   │◀──▶│    Backend        │            │
-│  │ (Node.js  │ WS │  (Python/FastAPI) │            │
-│  │  插件)     │    │                   │            │
-│  └──────────┘    │  7-Gate Pipeline   │            │
-│                  │  ┌───────────────┐ │            │
-│                  │  │ SessionResolver│ │            │
-│                  │  │ Honeytoken    │ │            │
-│                  │  │ HiddenASCII   │ │            │
-│                  │  │ Rules Engine  │ │            │
-│                  │  │ ContractGuard │ │            │
-│                  │  │ DataFlowGuard │ │            │
-│                  │  │ LLM Watcher   │ │            │
-│                  │  │ PolicyArbitrate│ │            │
-│                  │  └───────────────┘ │            │
-│                  └────────┬─────────┘             │
-│                           │                       │
-│  ┌──────────┐    ┌────────▼─────────┐             │
-│  │ Frontend │◀──▶│   PostgreSQL     │            │
-│  │ (React/  │ WS │   (配置/审计/    │            │
-│  │  Vite)    │    │    Skill/规则)    │            │
-│  └──────────┘    └──────────────────┘             │
-└──────────────────────────────────────────────────┘
+## 架构
+
+```text
+OpenClaw Agent
+  └─ Pointer
+       ⇅ WebSocket /pointer
+Backend
+  ├─ transport       连接和消息收发
+  ├─ supervision     实时监督编排中心
+  ├─ engine          确定性规则求值与规则治理
+  ├─ watcher         LLM 语义研判
+  ├─ skill           静态扫描与运行时合约
+  ├─ audit           防篡改审计
+  ├─ setting         全局、主机组与主机设置
+  └─ store           PostgreSQL 基础设施
+       ⇅ HTTP API + WebSocket /ws
+Frontend
+  ├─ 报告
+  ├─ 监管
+  ├─ 审计
+  └─ 设置
 ```
 
-系统由三个核心组件构成：
+`supervision` 只负责编排，不实现规则、LLM、扫描算法或网络连接。常规运行参数只在
+全局和主机组两级维护；每台主机必须且只能属于一个组。规则集中存储，可按全局或
+主机组生效，并遵循 `candidate → shadow → active → retired` 生命周期。
 
-| 组件 | 技术栈 | 职责 |
-|------|--------|------|
-| **Pointer 插件** | Node.js | 部署在每台 OpenClaw Agent 上，拦截工具调用、上报 LLM 遥测、同步 Skill 文件 |
-| **后端** | Python 3.10+ / FastAPI | 中心监督服务，运行 7 道安全决策管线，所有存储以 PostgreSQL 为后端 |
-| **前端仪表盘** | React 19 / Vite / Tailwind | 7 个功能页面的实时运维面板，WebSocket 实时推送 |
+安全底线：
 
-### 七道安全决策门
-
-| # | 门 | 类型 | 功能 |
-|---|-----|------|------|
-| 1 | Session Resolver | 会话 | runId → sessionId 映射 |
-| 2 | Honeytoken Check | 确定性 | 零误报蜜罐检测 |
-| 3 | Hidden ASCII Scan | 确定性 | Unicode 隐写扫描 |
-| 4 | Rules Engine | 确定性 | 正则规则匹配 |
-| 5 | Contract Guard | 确定性 | Skill 运行时契约校验 |
-| 6 | DataFlow Guard | 确定性 | 跨步骤数据外泄追踪 |
-| 7 | LLM Watcher | AI 研判 | LLM 辅助安全分析 |
-
-**安全底线**：确定性规则的结果不能被 LLM 覆盖（地板原则）；任何异常默认拒绝（Fail-closed）；审计日志通过 HMAC 链保证不可篡改。
+- 确定性结论不能被 Watcher 放宽。
+- Pointer 断连、审批超时、关键异常和无法记录的放行请求均 Fail-closed。
+- Watcher 只能建议候选规则，不能直接激活规则。
+- 审计记录关联主机组、配置版本、规则版本和操作者。
+- 审批分为 20 秒自动研判阶段和经 ACK 确认的 60 秒人工阶段；终态裁决可幂等重放。
+- 授权结果与 Pointer 应用状态分开记录，未确认交付不会伪装成已执行或已拒绝。
 
 ## 快速开始
 
-### 前置条件
+前置条件：
 
-- **Docker**（用于运行 PostgreSQL）
-- **Python 3.10+**
-- **Node.js 18+**
-
-### 1. 启动 PostgreSQL
+- Docker
+- Python 3.10+ 与 [uv](https://docs.astral.sh/uv/)
+- Node.js 20.19+（Vite 8）
 
 ```bash
-docker run -d --name agentjudge-pg \
-  -e POSTGRES_USER=agentjudge \
-  -e POSTGRES_PASSWORD=agentjudge \
-  -e POSTGRES_DB=agentjudge \
-  -p 5432:5432 \
-  postgres:16-alpine
-```
+# 1. 启动本地 PostgreSQL
+make pg-up
 
-### 2. 配置环境变量
+# 2. 配置部署引导参数和数据库连接
+cp example/.env.example .env
 
-```bash
-cp data/.env.example data/.env
-# 编辑 data/.env，填入 Watcher LLM API Key 等密钥
-```
+# 3. 安装依赖
+make install
 
-### 3. 启动后端
+# 4. 首次部署时创建唯一管理员（交互式，不把密码写入 .env）
+make admin-init
 
-```bash
+# 5. 构建前端
+make build
+
+# 6. 启动后端（同时托管 frontend/dist）
 cd backend
-uv run python -m agentjudge.server
+uv run python -m server
 ```
 
-后端默认监听 `http://localhost:18789`，WebSocket 端点位于 `ws://localhost:18789/pointer`。
+服务默认监听 `http://localhost:3001`。前端 Viewer 使用 `/ws`，后端主动连接已注册
+主机的 `ws://<gateway>/pointer`。
 
-### 4. 启动前端
+前端热更新开发：
 
 ```bash
+# 终端一：后端和 API（3001）
+cd backend
+uv run python -m server
+
+# 终端二：Vite 开发页面（5173）
 cd frontend
-npm install
 npm run dev
 ```
 
-前端开发服务器默认监听 `http://localhost:5173`。
+Vite 默认监听 `http://localhost:5173`，并把 API 与 WebSocket 代理到 3001 端口。开发时只需
+打开 5173；3001 继续承担 API，并可能显示上一次构建的前端。非前端开发场景无需启动
+Vite，只运行后端并打开 3001 即可。
 
 ## 项目结构
 
-```
+```text
 AgentJudge/
-├── backend/                  # Python 后端
-│   ├── agentjudge/
-│   │   ├── audit/            # 审计日志 (PostgreSQL 存储)
-│   │   ├── common/           # 公共工具 (Hidden ASCII 扫描等)
-│   │   ├── engine/           # 7 道决策管线引擎
-│   │   ├── eval/             # 安全评估语料库
-│   │   ├── rules/            # 规则管理 (PostgreSQL 存储)
-│   │   ├── skill/            # Skill 合约与扫描
-│   │   ├── store/            # 配置与 Agent 注册 (PostgreSQL 存储)
-│   │   ├── transport/        # WebSocket 传输层
-│   │   ├── log.py            # 统一日志
-│   │   └── server.py         # FastAPI 入口
-│   ├── tests/                # 363 个后端测试用例
-│   └── pyproject.toml
-├── frontend/              # React 前端仪表盘
-│   └── src/pages/            # 7 个功能页面
-├── pointer/                  # OpenClaw Agent 指针插件 (Node.js)
-├── data/                     # 敏感配置 (.env, HMAC key)
-├── docs/                     # 设计文档与架构图
-├── Makefile                  # 开发命令入口
-└── DESIGN.md                 # 系统设计文档
+├── backend/
+│   ├── supervision/       # 编排、统一裁决、会话和待审批
+│   ├── engine/            # 确定性规则与中央规则库
+│   ├── watcher/           # LLM 研判
+│   ├── skill/             # SkillScan、SkillDeployment 与合约
+│   ├── audit/             # 追加式审计和完整性查询
+│   ├── setting/           # 全局/主机组配置和主机注册
+│   ├── transport/         # Pointer 与 Viewer 传输
+│   ├── store/             # PostgreSQL 连接池
+│   ├── data/              # 本地运行数据（自动生成，不入库）
+│   ├── server.py          # FastAPI 组合入口
+│   └── tests/
+├── frontend/              # React 管理端
+├── pointer/               # OpenClaw Pointer 插件
+├── example/.env.example
+├── DESIGN.md
+└── Makefile
 ```
 
-## 后端存储
+旧的 `engine.pipeline`、`rules.store`、`store.store_pg` 等迁移入口已经删除；代码和
+测试都直接使用上图中的目标模块。
 
-所有存储均使用 PostgreSQL，通过 `agentjudge.store.pg` 统一管理连接池。
+## 管理端路由
 
-| 模块 | 路径 | 说明 |
-|------|------|------|
-| 审计日志 | `audit/queries_pg.py` | 审计查询 SQL 模板，参数化查询 |
-| 审计写入 | `audit/store.py` | 审计记录写入，HMAC 按 session 分组链 |
-| Skill 存储 | `skill/store.py` | Skill 信息与合约持久化 |
-| 规则存储 | `rules/store.py` | 自学习规则与候选规则管理 |
-| 配置/注册 | `store/store_pg.py` | 全局配置、Agent 分组、Agent 注册 |
+| 领域 | 路由 | 用途 |
+|---|---|---|
+| 报告 | `/reports/skills` | 按内容哈希查看 Skill 扫描与部署影响 |
+| 监管 | `/supervision/approvals` | 固定待审批区与实时事件流 |
+| 监管 | `/supervision/rules` | 候选、影子、生效、拒绝和退役 |
+| 审计 | `/audit/sessions` | 会话列表、裁决链与完整性 |
+| 设置 | `/settings/hosts` | 主机注册、启停和归组 |
+| 设置 | `/settings/groups` | 主机组及组级运行参数 |
+| 设置 | `/settings/system` | 全局 Provider、密钥与 Fail-closed 参数 |
+| 登录 | `/login` | 唯一管理员登录；未认证访问会自动跳转至此 |
 
-## 前端仪表盘
+系统设置中的模型框在展开时才向 Watcher Provider 获取模型列表；获取失败时仍可手工输入
+模型 ID。API Key 由系统页保存或直接替换；停用 Watcher 使用同一区域的启用开关。
 
-基于 React 19 + Vite + Tailwind CSS + Recharts，通过 WebSocket 与后端实时通信。
+旧的 `/traffic`、`/skills`、`/audit`、`/rules` 和 `/hosts` 会跳转到新路由。
 
-| 页面 | 路由 | 功能 |
-|------|------|------|
-| **Overview** | `/` | 全局监控概览，Watcher 配置 |
-| **HostList** | `/hosts` | Agent 主机列表与管理 |
-| **HostDetail** | `/hosts/:id` | 单台 Agent 详情与实时状态 |
-| **Traffic** | `/traffic` | 实时审批流与工具调用流量 |
-| **Skills** | `/skills` | Skill 合约管理与扫描 |
-| **Audit** | `/audit` | 审计日志查询与回放 |
-| **Govern** | `/hosts/:id/govern` / `/rules` | 策略治理与规则管理 |
-
-## 开发
+## 验证
 
 ```bash
-# 运行后端测试（363 个用例）
+# 完整验证；会自动创建并只使用 agentjudge_test
 make test
 
-# 启动前端开发服务器
-cd frontend && npm run dev
+# 分别运行
+cd backend && AGENTJUDGE_DB_DSN='postgresql://agentjudge@127.0.0.1:5432/agentjudge_test' uv run pytest -q
+cd frontend && npm run build
+cd pointer && npm test
 
-# 类型检查
-cd frontend && npx tsc --noEmit
-
-# 安装全部依赖
-make install
+# Pointer JavaScript 语法检查
+node --check pointer/approval.js
+node --check pointer/dashboard-conn.js
+node --check pointer/observers.js
 ```
+
+## 配置约定
+
+- 仓库根目录 `.env` 只承载部署引导参数和连接串，不入库。
+- `make pg-up` 创建的开发数据库只发布到 `127.0.0.1:5432`；本地 trust 认证不能用于跨主机部署。
+- 测试套件会清空业务表，因此强制要求数据库名以 `_test` 结尾；不要绕过此保护。
+- 非敏感全局配置和主机组配置存储在 PostgreSQL，并带版本号和变更记录。
+- 管理端始终要求登录。首次部署使用 `make admin-init` 交互式创建唯一管理员；密码使用
+  scrypt 哈希，浏览器只保存 HttpOnly、SameSite=Strict 的可撤销会话 Cookie。
+- 兼容旧部署时，`AGENTJUDGE_DASHBOARD_TOKEN` 只会在尚无管理员的首次启动中迁移为
+  初始密码，之后不再参与认证；登录后应在“系统 → 管理员账户”修改密码。
+- 企业部署仍应在反向代理层启用 TLS。普通网络断开保留配置的无人值守宽限；点击
+  “退出系统”会撤销当前会话，并在已无其他在线管理员时立即 Fail-closed 处理待审批。
+- 生产环境通过 `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向只读 Secret/Vault 挂载；
+  本地开发密钥自动保存在 `backend/data/secrets/audit.hmac.key`，权限为 `0600`。
+- `backend/data/` 是运行目录，不属于源码；改变进程工作目录不会再改变密钥位置。
 
 ## License
 

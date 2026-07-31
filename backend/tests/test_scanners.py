@@ -1,4 +1,4 @@
-from agentjudge.common.hidden_ascii import HiddenAsciiScanner
+from engine.hidden_ascii import HiddenAsciiScanner
 
 _TAG_BASE = 0xE0000
 

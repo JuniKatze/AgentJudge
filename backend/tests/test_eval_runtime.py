@@ -17,15 +17,16 @@
 import json
 from pathlib import Path
 
-from agentjudge.engine.dlp import DataFlowGuard
-from agentjudge.engine.honeytokens import HoneytokenRegistry
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.engine.rules import RulesEngine
+from supervision.dataflow import DataFlowGuard
+from engine.honeytokens import HoneytokenRegistry
+from supervision.pipeline import ApprovalPipeline
+from engine.evaluator import RulesEngine
 
-_BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+_BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
 class _Hub:
+    count = 0
     def __init__(self): self.events = []
     async def broadcast(self, data): self.events.append(dict(data))
 
@@ -56,7 +57,7 @@ class Harness:
     def __init__(self, tmp_path):
         self.hub = _Hub()
         self.cluster = _Cluster()
-        rules = RulesEngine(_BUILTIN, tmp_path / "active.json")
+        rules = RulesEngine(_BUILTIN)
         self.p = ApprovalPipeline(
             self.hub, _AllowWatcher(), self.cluster, rules, _AllowPolicy(),
             dlp=DataFlowGuard({"enabled": True, "trustedHosts": []}),

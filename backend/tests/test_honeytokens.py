@@ -1,4 +1,4 @@
-# dashboard/tests/test_honeytokens.py
+# backend/tests/test_honeytokens.py
 """TDD tests for HoneytokenRegistry.
 
 Tests (RED-first):
@@ -6,7 +6,7 @@ Tests (RED-first):
 2. check returns None for benign text.
 3. custom tokens passed via the constructor are detected (extensible registry).
 """
-from agentjudge.engine.honeytokens import HoneytokenRegistry
+from engine.honeytokens import HoneytokenRegistry
 
 
 def test_check_returns_token_on_match():

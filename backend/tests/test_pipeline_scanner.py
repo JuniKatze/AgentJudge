@@ -1,6 +1,6 @@
 import json
 
-from agentjudge.engine.pipeline import ApprovalPipeline
+from supervision.pipeline import ApprovalPipeline
 
 _TAG_BASE = 0xE0000
 

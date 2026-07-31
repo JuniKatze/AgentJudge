@@ -11,7 +11,7 @@
 
 import json
 
-from agentjudge.engine.dlp import DataFlowGuard
+from supervision.dataflow import DataFlowGuard
 
 
 def _a(d: dict) -> str:
@@ -110,3 +110,12 @@ def test_ledger_entries_are_named():
     assert led and led[0].kind == "creds"
     assert "credentials" in led[0].detail
     assert led[0].tool_call_id == "c1"
+
+
+def test_disabled_group_does_not_contaminate_shared_ledger():
+    g = DataFlowGuard({"enabled": True, "trustedHosts": []})
+    g.observe(
+        "s", "read_file", _a({"path": "~/.aws/credentials"}),
+        tool_call_id="c1", cfg={"enabled": False, "trustedHosts": []},
+    )
+    assert g.ledger("s") == []

@@ -1,7 +1,7 @@
 """coexist 接线测试 —— 组合泄密预警会话级触发一次、广播正确。"""
 
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.skill.contract import SkillContract
+from supervision.pipeline import ApprovalPipeline
+from skill.contract import SkillContract
 
 
 class FakeHub:

@@ -11,7 +11,7 @@ approval_request 通常只带 runId、不带 sessionId;llm_input 同时带 runId
 4. 都拿不到 → runId 兜底(runid_fallback) → 不可靠
 """
 
-from agentjudge.engine.session_resolver import SessionResolver
+from supervision.session import SessionResolver
 
 
 def test_explicit_plugin_session_id_wins():

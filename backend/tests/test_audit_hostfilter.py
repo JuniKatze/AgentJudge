@@ -1,4 +1,4 @@
-from agentjudge.audit.store import AuditStore
+from audit.store import AuditStore
 
 
 async def _rec(s, host, action="allow"):

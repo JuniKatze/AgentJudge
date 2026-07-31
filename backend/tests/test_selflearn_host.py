@@ -1,7 +1,7 @@
 import pytest
-from agentjudge.rules.store import RulesStore
-from agentjudge.store.store_pg import HostRegistry
-from agentjudge.store.pg import get_pool
+from engine.repository import RulesStore
+from setting.service import HostRegistry
+from store.pg import get_pool
 
 
 async def _clear():
@@ -29,24 +29,30 @@ async def registry():
     return r
 
 
-async def test_candidate_carries_host_id(store):
-    assert await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
+async def test_candidate_carries_origin_group(store):
+    assert await store.enqueue_candidate(
+        r"mkfs\.", "bash", "format", 0.95, "static",
+        host_id="h1", group_id="production",
+    )
     cand = (await store.list_rules())["pending"][0]
     assert cand["host_id"] == "h1"
+    assert cand["origin_group_id"] == "production"
 
 
-async def test_approve_to_host_writes_added(store, registry):
-    h = await registry.add("A", "x:1", "")
-    await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id=h["id"])
+async def test_approve_to_group_enters_central_repository(store, registry):
+    group = await registry.add_group("production")
+    h = await registry.add("A", "x:1", "", group_id=group["id"])
+    await store.enqueue_candidate(
+        r"mkfs\.", "bash", "format", 0.95, "static",
+        host_id=h["id"], group_id=group["id"],
+    )
     cid = (await store.list_rules())["pending"][0]["id"]
-    out = await store.approve(cid, scope="host")
-    assert out["scope"] == "host"
-    await registry.set_host_config(h["id"], {
-        "rules": {"added": [{"id": str(out["id"]), "pattern": out["pattern"],
-                              "source": out["source"], "reason": out.get("reason", "")}]}
-    })
-    added = registry.host_config(h["id"]).get("rules", {}).get("added", [])
-    assert added and added[0]["pattern"] == r"mkfs\."
+    await store.start_shadow(cid, group["id"])
+    out = await store.approve(cid, scope="group", scope_id=group["id"])
+    assert out["scope_type"] == "group"
+    assert out["scope_id"] == group["id"]
+    assert store.effective_rules(group["id"])[0]["pattern"] == r"mkfs\."
+    assert store.effective_rules("another-group") == []
     pending = (await store.list_rules())["pending"]
     assert pending == []
 
@@ -54,6 +60,7 @@ async def test_approve_to_host_writes_added(store, registry):
 async def test_approve_global_still_writes_active(store):
     await store.enqueue_candidate(r"mkfs\.", "bash", "format", 0.95, "static", host_id="h1")
     cid = (await store.list_rules())["pending"][0]["id"]
+    await store.start_shadow(cid)
     out = await store.approve(cid, scope="global")
-    assert out["scope"] == "global"
+    assert out["scope_type"] == "global"
     assert (await store.list_rules())["active"][0]["pattern"] == r"mkfs\."

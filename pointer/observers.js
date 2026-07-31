@@ -1,10 +1,14 @@
-import { dashboards, sessionIntents, broadcast } from "./state.js";
+import { dashboards, sessionIntents, broadcast, runtimeIdentity } from "./state.js";
 
 // ── API call observation (fire-and-forget) ──
 export function registerObservers(api) {
   api.on("llm_input", async (event) => {
     // Track the user's last prompt as session intent
     if (event.sessionId && event.prompt) {
+      if (sessionIntents.size >= 2000) {
+        const oldest = sessionIntents.keys().next().value;
+        sessionIntents.delete(oldest);
+      }
       sessionIntents.set(event.sessionId, String(event.prompt).slice(0, 500));
     }
 
@@ -22,6 +26,7 @@ export function registerObservers(api) {
       historyMessageCount: Array.isArray(event.historyMessages) ? event.historyMessages.length : 0,
       tools: event.tools,
       imagesCount: event.imagesCount,
+      ...runtimeIdentity,
     });
   });
 
@@ -39,6 +44,7 @@ export function registerObservers(api) {
       harnessId: event.harnessId,
       assistantTexts: event.assistantTexts,
       usage: event.usage,
+      ...runtimeIdentity,
     });
   });
 
@@ -57,6 +63,7 @@ export function registerObservers(api) {
       timeToFirstByteMs: event.timeToFirstByteMs,
       requestPayloadBytes: event.requestPayloadBytes,
       responseStreamBytes: event.responseStreamBytes,
+      ...runtimeIdentity,
     });
   });
 }

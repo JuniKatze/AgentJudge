@@ -1,16 +1,16 @@
-"""Tests for dashboard/app/skill/dicv.py — 言行测谎（DICV：声明-实现一致性验证）。
+"""Tests for skill/dicv.py — 言行测谎（DICV：声明-实现一致性验证）。
 
 直接手搓 Declaration + CapabilityReport，单元测试 reconcile 的对账逻辑（不经 skill 文件）。
 """
 
-from agentjudge.skill.capability import (
+from skill.capability import (
     Evidence,
     Capability,
     TaintFlow,
     CapabilityReport,
 )
-from agentjudge.skill.declaration import Declaration
-from agentjudge.skill.dicv import (
+from skill.declaration import Declaration
+from skill.dicv import (
     DicvItem,
     DicvResult,
     DICV_DIMENSIONS,
@@ -162,6 +162,15 @@ def test_over_declared_network():
     assert net.risk_hint in ("low", "medium")
     assert res.injection_signal is False
     assert any("network" in r or "联网" in r or "网络" in r for r in res.recommendations)
+
+
+def test_documentation_only_declaration_is_unverified_not_divergent():
+    decl = _decl(decl_net=True, decl_exec=True)
+    res = reconcile(decl, _report([]), implementation_present=False)
+
+    assert res.verdict == "unverified"
+    assert {item.status for item in res.items} == {"unverified"}
+    assert res.recommendations == []
 
 
 # ── matched：双方都正向一致 ───────────────────────────────────────────────────

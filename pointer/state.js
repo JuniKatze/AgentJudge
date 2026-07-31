@@ -1,4 +1,5 @@
 import { WebSocketServer } from "ws";
+import { userInfo } from "node:os";
 
 // ── Module-scoped shared state ────────────────────────────────────────────
 // OpenClaw calls register() in separate contexts (HTTP server vs agent runtime),
@@ -15,16 +16,58 @@ export const state = {
 };
 
 export const dashboards = new Map(); // connId → ws.WebSocket
-export const pending = new Map();    // toolCallId → { resolve, reject, timer }
+export const pending = new Map();    // toolCallId → { resolve, timer, expire, extensionId, deadlineAt }
+export const terminalDecisions = new Map(); // toolCallId → applied terminal decision
 export const wss = new WebSocketServer({ noServer: true });
+
+export function rememberTerminal(toolCallId, value) {
+  terminalDecisions.delete(toolCallId);
+  terminalDecisions.set(toolCallId, value);
+  if (terminalDecisions.size > 4000) {
+    terminalDecisions.delete(terminalDecisions.keys().next().value);
+  }
+}
+
+export function approvalStateSnapshot() {
+  return {
+    type: "approval_state_snapshot",
+    pending: [...pending.entries()].map(([toolCallId, entry]) => ({
+      toolCallId,
+      deadlineAt: entry.deadlineAt || null,
+      timeoutMs: entry.timeoutMs || null,
+      extensionId: entry.extensionId || null,
+    })),
+    terminal: [...terminalDecisions.entries()].map(([toolCallId, value]) => ({
+      toolCallId,
+      decisionId: value.decisionId || "",
+      decision: value.decision || "deny",
+      reason: value.reason || "",
+      appliedAt: value.appliedAt || null,
+    })),
+  };
+}
 
 // Track the last user prompt per session for intent extraction.
 // Populated by the llm_input hook, consumed when building approval_request.
 export const sessionIntents = new Map(); // sessionId → intent string
 
+// Execution identity of the OpenClaw process.  USER/LOGNAME are commonly
+// absent in containers, while os.userInfo() still resolves the effective UID
+// through /etc/passwd (for the official image this is `node`, uid 1000).
+export const runtimeIdentity = (() => {
+  try {
+    const info = userInfo();
+    return { principal: info.username || `uid:${info.uid}`, principalUid: info.uid, principalGid: info.gid };
+  } catch {
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    const gid = typeof process.getgid === "function" ? process.getgid() : null;
+    return { principal: uid == null ? "unknown" : `uid:${uid}`, principalUid: uid, principalGid: gid };
+  }
+})();
+
 // ── Helper: broadcast a payload to all connected dashboards ──
 export function broadcast(payload) {
-  const str = JSON.stringify(payload);
+  const str = JSON.stringify({ protocolVersion: 1, ...payload });
   let sent = 0;
   for (const [, ws] of dashboards) {
     if (ws.readyState === ws.OPEN) {

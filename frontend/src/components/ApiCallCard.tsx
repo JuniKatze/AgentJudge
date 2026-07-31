@@ -2,69 +2,54 @@ import { useState, type ReactNode } from 'react'
 import type { ApiEvent } from '../lib/types'
 import { fmtBytes, fmtDur, fmtRelative, fmtTime, fmtTokens } from '../lib/format'
 import { Block } from './Block'
+import Icon from './Icon'
 
 function Badge({ children }: { children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 border border-border px-2.5 py-1 rounded-full font-mono text-[11px] text-text-secondary">
-      {children}
-    </span>
-  )
+  return <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2.5 py-1 font-mono text-[11px] tabular-nums text-text-secondary">{children}</span>
 }
 
 export function ApiCallCard({ ev }: { ev: ApiEvent }) {
   const [open, setOpen] = useState(true)
-  const bar = ev.outcome ? (ev.outcome === 'completed' ? 'bg-offline' : 'bg-danger') : 'bg-primary'
+  const bar = ev.outcome ? (ev.outcome === 'completed' ? 'bg-signal-green' : 'bg-signal-red') : 'bg-accent'
   const u = ev.usage
 
   return (
-    <div className="shadow-sm relative mb-3 overflow-hidden border border-border bg-card transition-colors hover:bg-bg">
-      <span className={`absolute inset-y-0 left-0 w-[2px] ${ev.hiddenAlert ? 'bg-danger' : bar}`} />
+    <div className="relative mb-3 overflow-hidden rounded-xl border border-border bg-surface-1 transition-all duration-200 hover:border-accent/20">
+      <div className={`absolute inset-x-0 top-0 h-[2px] ${ev.hiddenAlert ? 'bg-signal-red' : bar}`} />
       {ev.hiddenAlert && (
-        <div className="flex items-start gap-2 border-b border-danger/40 bg-danger/10 px-5 py-2 pl-5">
-          <span className="mt-[2px] text-[11px] font-bold uppercase tracking-wider text-danger">⚠ 隐写注入</span>
-          <span className="font-mono text-[11px] leading-5 text-text-secondary">
-            检测到不可见 Unicode 注入(已记录告警，内容已入 Agent 上下文、无法拦截)：<span className="text-text">{ev.hiddenAlert}</span>
-          </span>
+        <div className="flex items-start gap-2 border-b border-signal-red/30 bg-signal-red/5 px-5 py-2.5 pt-3">
+          <span className="mt-[2px] inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-signal-red"><Icon name="warning" size={13} />隐写注入</span>
+          <span className="font-mono text-[11px] leading-5 text-text-secondary">{ev.hiddenAlert.slice(0, 120)}</span>
         </div>
       )}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 pl-5 text-left"
-      >
-        <span className="font-mono text-[13px] text-text">{ev.provider} / {ev.model}</span>
-        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-text-secondary">
-          {ev.hostName && <span className="border border-border px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider text-text-secondary">{ev.hostName}</span>}
-          <span title={fmtTime(ev.timestamp)}>{fmtRelative(ev.timestamp)}</span>
-          <span>#{ev.runId.slice(0, 8)}</span>
-          {ev.outcome ? (
-            <span className={ev.outcome === 'completed' ? 'text-text-secondary' : 'text-danger'}>{ev.outcome === 'completed' ? 'completed' : ev.outcome}</span>
-          ) : (
-            <span className="text-warning">等待响应…</span>
-          )}
+      <button type="button" onClick={() => setOpen(!open)} className="w-full text-left px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-[13px] font-semibold text-text">{ev.model || `${ev.provider}`}</span>
+          {ev.sessionId && <span className="text-[10px] text-text-muted font-mono hidden sm:inline">{ev.sessionId.slice(0, 10)}</span>}
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          {ev.hostName && <span className="text-[11px] text-text-muted hidden sm:inline">{ev.hostName}</span>}
+          {u && <span className="text-[11px] text-text-secondary tabular-nums font-mono">{fmtTokens(u.input)}→{fmtTokens(u.output)}</span>}
+          {ev.durationMs != null && <span className="text-[11px] text-text-muted tabular-nums">{fmtDur(ev.durationMs)}</span>}
+          {ev.outcome && <span className={`text-[11px] font-semibold ${ev.outcome === 'completed' ? 'text-signal-green' : 'text-signal-red'}`}>{ev.outcome === 'completed' ? '完成' : '失败'}</span>}
+          <span className="text-[10px] text-text-muted tabular-nums">{fmtRelative(ev.timestamp) || fmtTime(ev.timestamp)}</span>
         </div>
       </button>
-
       {open && (
-        <div className="border-t border-border px-5 py-4">
-          {ev.systemPrompt && <Block label="System Prompt">{ev.systemPrompt}</Block>}
-          <Block label="User Prompt">{ev.prompt || '(empty)'}</Block>
-          {!!ev.historyMessageCount && <Block label="History">{`${ev.historyMessageCount} messages`}</Block>}
-          {ev.tools?.length ? <Block label="Tools">{JSON.stringify(ev.tools, null, 2)}</Block> : null}
-          {ev.response != null && <Block label="Response">{ev.response || '(empty response)'}</Block>}
-          {(u || ev.outcome) && (
-            <div className="mt-3.5 flex flex-wrap gap-2">
-              {u?.input != null && <Badge>IN {fmtTokens(u.input)}</Badge>}
-              {u?.output != null && <Badge>OUT {fmtTokens(u.output)}</Badge>}
-              {u?.cacheRead != null && <Badge>CACHE {fmtTokens(u.cacheRead)}</Badge>}
-              {u?.total != null && <Badge>TOTAL {fmtTokens(u.total)}</Badge>}
-              {ev.durationMs != null && <Badge>{fmtDur(ev.durationMs)}</Badge>}
-              {ev.ttftMs != null && <Badge>TTFT {fmtDur(ev.ttftMs)}</Badge>}
-              {ev.reqBytes != null && <Badge>REQ {fmtBytes(ev.reqBytes)}</Badge>}
-              {ev.resBytes != null && <Badge>RES {fmtBytes(ev.resBytes)}</Badge>}
-            </div>
-          )}
+        <div className="px-4 pb-4 border-t border-border pt-3 space-y-3">
+          {ev.systemPrompt && <Block label="System">{ev.systemPrompt.slice(0, 300)}</Block>}
+          {ev.prompt && <Block label="Prompt">{ev.prompt.slice(0, 400)}</Block>}
+          {ev.response && <Block label="Response">{ev.response.slice(0, 400)}</Block>}
+          <div className="flex flex-wrap gap-2">
+            {u && <Badge>{fmtTokens(u.input)} tokens in</Badge>}
+            {u && <Badge>{fmtTokens(u.output)} tokens out</Badge>}
+            {u?.cacheRead != null && u.cacheRead > 0 && <Badge>{fmtTokens(u.cacheRead)} cache hit</Badge>}
+            {u?.cacheWrite != null && u.cacheWrite > 0 && <Badge>+ {fmtTokens(u.cacheWrite)} cache written</Badge>}
+            {ev.reqBytes != null && <Badge>↑ {fmtBytes(ev.reqBytes)}</Badge>}
+            {ev.resBytes != null && <Badge>↓ {fmtBytes(ev.resBytes)}</Badge>}
+            {ev.ttftMs != null && <Badge>TTFT {fmtDur(ev.ttftMs)}</Badge>}
+            {ev.historyMessageCount != null && <Badge>{ev.historyMessageCount} messages</Badge>}
+          </div>
         </div>
       )}
     </div>

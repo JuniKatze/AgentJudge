@@ -1,7 +1,8 @@
+import asyncio
 import json
 
-from agentjudge.audit.store import AuditStore
-from agentjudge.store.pg import get_pool
+from audit.store import AuditStore
+from store.pg import get_pool
 
 
 async def _mk():
@@ -76,6 +77,42 @@ async def test_tip_anchor_forgery_detected():
         )
     v = await s.verify_integrity()
     assert v["ok"] is False
+
+
+async def test_v2_chain_detects_metadata_tamper():
+    s = await _mk()
+    await s.record({
+        "session_id": "sess", "host_id": "h", "tool_call_id": "call-1",
+        "ts": "2026-06-26T10:00:00Z", "tool_name": "bash", "args": "ls",
+        "final_action": "allow", "decided_by": "watcher",
+        "group_id": "prod", "config_version": "8:3",
+        "rule_versions": ["r1:2"],
+    })
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE tool_calls SET config_version='forged' WHERE id=1")
+    result = await s.verify_integrity()
+    assert result["ok"] is False and result["brokenAt"] == 1
+
+
+async def test_concurrent_session_appends_have_unique_contiguous_sequence():
+    s = await _mk()
+    await asyncio.gather(*(
+        s.record({
+            "session_id": "parallel", "host_id": "h",
+            "tool_call_id": f"parallel-{i}", "ts": f"t{i}",
+            "tool_name": "bash", "args": "ls", "final_action": "allow",
+            "decided_by": "watcher",
+        })
+        for i in range(20)
+    ))
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        seqs = await conn.fetch(
+            "SELECT session_seq FROM tool_calls WHERE session_id='parallel' ORDER BY session_seq"
+        )
+    assert [row["session_seq"] for row in seqs] == list(range(1, 21))
+    assert (await s.verify_integrity())["ok"] is True
 
 
 async def test_rule_hits_counts():

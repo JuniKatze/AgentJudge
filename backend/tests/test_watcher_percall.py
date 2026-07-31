@@ -1,6 +1,6 @@
 import asyncio
-from agentjudge.engine.history import SessionHistory
-from agentjudge.engine.watcher import Watcher
+from watcher.history import SessionHistory
+from watcher.watcher import Watcher
 
 
 def test_disabled_per_host_falls_back_without_llm():

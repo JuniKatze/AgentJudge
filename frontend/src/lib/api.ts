@@ -1,15 +1,14 @@
 import type {
   Host,
-  ClusterStats,
   Stats,
   AgentGroup,
   WatcherConfig,
   DlpConfig,
   OpsConfig,
   PolicyConfig,
+  WatcherCredentialMeta,
   AuditSessionSummary,
   AuditSessionDetail,
-  ApiTrace,
   EvalResult,
   AuditAlert,
   RuleHit,
@@ -18,25 +17,94 @@ import type {
   AuditBlock,
   RulesBundle,
   ActiveRule,
-  HostConfigView,
-  HostRulesView,
+  RuleCandidate,
+  PromotionAdvice,
+  ReplayResult,
   SkillSummary,
-  SkillRecord,
-  SkillRevisionRow,
+  SkillScan,
+  SkillVersionSummary,
+  SkillDiff,
+  AdminUser,
 } from './types'
+import type { EventItem } from './store'
 
 const BASE = ''
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${url}`, {
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+    },
     ...options,
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(`${res.status}: ${text}`)
+    let message = text
+    try {
+      const parsed = JSON.parse(text) as { error?: string; detail?: unknown }
+      message = parsed.error
+        || (typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail))
+        || text
+    } catch {
+      // Keep a non-JSON response as-is.
+    }
+    if (res.status === 401 && !url.startsWith('/api/auth/login')) {
+      window.dispatchEvent(new CustomEvent('agentjudge:unauthorized'))
+    }
+    const error = new Error(message || `请求失败（${res.status}）`) as Error & { status?: number }
+    error.status = res.status
+    throw error
   }
+  if (res.status === 204) return undefined as T
   return res.json()
+}
+
+// ── Administrator authentication ──
+
+export function getAuthStatus(): Promise<{
+  initialized: boolean
+  authenticated: boolean
+  user: AdminUser | null
+}> {
+  return request('/api/auth/status')
+}
+
+export function login(username: string, password: string): Promise<{ user: AdminUser; sessionId: string; expiresAt: string }> {
+  return request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return request('/api/auth/logout', { method: 'POST' })
+}
+
+export function updateAdminProfile(input: {
+  username: string
+  avatarDataUrl?: string
+  removeAvatar?: boolean
+}): Promise<AdminUser> {
+  return request('/api/auth/profile', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
+}
+
+export function changeAdminPassword(input: {
+  currentPassword: string
+  newPassword: string
+  confirmPassword: string
+}): Promise<{ ok: boolean }> {
+  return request('/api/auth/password', {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
+}
+
+export function adminAvatarUrl(user: AdminUser): string {
+  return `/api/auth/avatar?v=${encodeURIComponent(user.avatarVersion || '')}`
 }
 
 // ── Hosts ──
@@ -73,11 +141,13 @@ export function disconnectHost(id: string): Promise<{ status: string }> {
 
 // ── Stats ──
 
-export function getStats(): Promise<ClusterStats>
-export function getStats(hostId: string): Promise<Stats>
-export function getStats(hostId?: string): Promise<ClusterStats | Stats> {
+export function getStats(hostId?: string): Promise<Stats> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
   return request(`/api/stats${qs}`)
+}
+
+export function getRuntimeEvents(rangeKey = '1h'): Promise<EventItem[]> {
+  return request<{ events: EventItem[] }>(`/api/events?range_key=${encodeURIComponent(rangeKey)}`).then(r => r.events)
 }
 
 // ── Groups ──
@@ -86,10 +156,10 @@ export function getGroups(): Promise<AgentGroup[]> {
   return request('/groups')
 }
 
-export function createGroup(name: string): Promise<AgentGroup> {
+export function createGroup(name: string, metadata: Partial<AgentGroup> = {}): Promise<AgentGroup> {
   return request('/groups', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, ...metadata }),
   })
 }
 
@@ -113,14 +183,26 @@ export function updateGroupConfig(id: string, config: Record<string, unknown>): 
 
 // ── Config ──
 
-export function getConfig(): Promise<{ watcher: WatcherConfig; dlp: DlpConfig; ops: OpsConfig }> {
+export function getConfig(): Promise<{
+  watcher: WatcherConfig
+  policy: PolicyConfig
+  dlp: DlpConfig
+  ops: OpsConfig
+  watcherCredential: WatcherCredentialMeta
+  version: number
+}> {
   return request('/config')
 }
 
-export function putConfig(watcher: Partial<WatcherConfig>): Promise<void> {
+export function putSystemConfig(config: {
+  watcher?: Partial<WatcherConfig>
+  policy?: Partial<PolicyConfig>
+  dlp?: Partial<DlpConfig>
+  ops?: Partial<OpsConfig>
+}): Promise<void> {
   return request('/config', {
     method: 'PUT',
-    body: JSON.stringify({ watcher }),
+    body: JSON.stringify(config),
   })
 }
 
@@ -131,25 +213,14 @@ export function testConnection(watcher: Partial<WatcherConfig>): Promise<{ ok: b
   })
 }
 
-export function listModels(
-  watcher: Partial<WatcherConfig>,
-): Promise<{ ok: boolean; error?: string; models: Array<{ id: string; name?: string }> }> {
+export function listWatcherModels(watcher: Partial<WatcherConfig>): Promise<{
+  ok: boolean
+  models: Array<{ id: string; name: string }>
+  error?: string
+}> {
   return request('/config/models', {
     method: 'POST',
     body: JSON.stringify({ watcher }),
-  })
-}
-
-// ── Policy ──
-
-export function getPolicy(): Promise<PolicyConfig> {
-  return request('/api/policy')
-}
-
-export function putPolicy(policy: Partial<PolicyConfig>): Promise<PolicyConfig> {
-  return request('/api/policy', {
-    method: 'PUT',
-    body: JSON.stringify(policy),
   })
 }
 
@@ -162,10 +233,6 @@ export function getAuditSessions(limit = 100, hostId?: string): Promise<AuditSes
 
 export function getAuditSession(id: string): Promise<AuditSessionDetail> {
   return request(`/api/audit/sessions/${encodeURIComponent(id)}`)
-}
-
-export function getSessionTrace(id: string): Promise<ApiTrace> {
-  return request(`/api/audit/sessions/${encodeURIComponent(id)}/trace`)
 }
 
 export function getAuditBlocks(limit = 50, hostId?: string): Promise<AuditBlock[]> {
@@ -201,14 +268,34 @@ export function getAuditVerify(): Promise<IntegrityResult> {
 
 // ── Rules ──
 
-export function getRules(): Promise<RulesBundle> {
-  return request('/api/rules')
+export function getRules(groupId?: string): Promise<RulesBundle> {
+  const qs = groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''
+  return request(`/api/rules${qs}`)
 }
 
-export function approveCandidate(id: string, target: 'global' | 'host' = 'global'): Promise<ActiveRule> {
+export function startShadow(id: string, scopeId?: string): Promise<RuleCandidate> {
+  return request(`/api/rules/candidates/${encodeURIComponent(id)}/shadow`, {
+    method: 'POST',
+    body: JSON.stringify({ scope_id: scopeId || '' }),
+  })
+}
+
+export function approveCandidate(
+  id: string,
+  scope: 'global' | 'group' = 'group',
+  scopeId = '',
+  mandatory = false,
+): Promise<ActiveRule & { advice?: PromotionAdvice; replay?: ReplayResult; warnings?: string[] }> {
   return request(`/api/rules/pending/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ target }),
+    body: JSON.stringify({ scope, scope_id: scopeId, mandatory }),
+  })
+}
+
+export function markFalsePositive(id: string, note = '', toolCallId = ''): Promise<RuleCandidate> {
+  return request(`/api/rules/${encodeURIComponent(id)}/false-positive`, {
+    method: 'POST',
+    body: JSON.stringify({ note, tool_call_id: toolCallId, source: 'operator' }),
   })
 }
 
@@ -216,21 +303,8 @@ export function rejectCandidate(id: string): Promise<void> {
   return request(`/api/rules/pending/${encodeURIComponent(id)}/reject`, { method: 'POST' })
 }
 
-// ── Host Config / Rules ──
-
-export function getHostConfig(id: string): Promise<HostConfigView> {
-  return request(`/hosts/${encodeURIComponent(id)}/config`)
-}
-
-export function putHostConfig(id: string, override: unknown): Promise<void> {
-  return request(`/hosts/${encodeURIComponent(id)}/config`, {
-    method: 'PUT',
-    body: JSON.stringify(override),
-  })
-}
-
-export function getHostRules(id: string): Promise<HostRulesView> {
-  return request(`/hosts/${encodeURIComponent(id)}/rules`)
+export function retireRule(id: string): Promise<void> {
+  return request(`/api/rules/${encodeURIComponent(id)}/retire`, { method: 'POST' })
 }
 
 // ── Skills ──
@@ -240,27 +314,15 @@ export async function listSkills(): Promise<SkillSummary[]> {
   return r.skills
 }
 
-export function getSkill(name: string): Promise<SkillRecord> {
-  return request(`/api/skills/${encodeURIComponent(name)}`)
+export function getSkillScan(scanId: string | number): Promise<SkillScan> {
+  return request(`/api/skills/scans/${encodeURIComponent(scanId)}`)
 }
 
-export async function getSkillRevisions(hostId?: string): Promise<SkillRevisionRow[]> {
-  const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  const r: { revisions?: SkillRevisionRow[] } = await request(`/api/skills/revisions${qs}`)
-  return r.revisions ?? []
+export async function getSkillVersions(name: string): Promise<SkillVersionSummary[]> {
+  const r: { versions: SkillVersionSummary[] } = await request(`/api/skills/${encodeURIComponent(name)}/versions`)
+  return r.versions
 }
 
-export function approveRevision(skill: string): Promise<void> {
-  return request(`/api/skills/revisions/${encodeURIComponent(skill)}/approve`, { method: 'POST' })
-}
-
-export function rejectRevision(skill: string): Promise<void> {
-  return request(`/api/skills/revisions/${encodeURIComponent(skill)}/reject`, { method: 'POST' })
-}
-
-export function scanSkill(root: string): Promise<SkillRecord & { contract: SkillRecord['contract'] }> {
-  return request('/api/skills/scan', {
-    method: 'POST',
-    body: JSON.stringify({ root }),
-  })
+export function getSkillScanDiff(scanId: string | number, otherId: string | number): Promise<SkillDiff> {
+  return request(`/api/skills/scans/${encodeURIComponent(scanId)}/diff/${encodeURIComponent(otherId)}`)
 }

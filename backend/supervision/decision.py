@@ -1,0 +1,34 @@
+"""Canonical decision model shared by supervision stages."""
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass
+class Decision:
+    """The authoritative result for one tool call."""
+
+    action: str
+    reason: str
+    source: str
+    severity: str = "medium"
+    confidence: float = 0.0
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    adjusted: bool = False
+    ask_level: str = ""
+    rule_version: str = ""
+    config_version: str = ""
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "action": self.action,
+            "reason": self.reason,
+            "source": self.source,
+            "severity": self.severity,
+            "confidence": self.confidence,
+            "evidence": self.evidence,
+            "adjusted": self.adjusted,
+            "askLevel": self.ask_level,
+            "ruleVersion": self.rule_version,
+            "configVersion": self.config_version,
+        }

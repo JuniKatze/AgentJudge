@@ -1,6 +1,6 @@
 """守住 §15 验收阈值:语料聚合 recall/fpr 达标(否决性:误报率 ≤5%)。"""
 
-from agentjudge.eval.runtime_corpus import run_corpus
+from eval.runtime_corpus import run_corpus
 
 
 def test_corpus_meets_acceptance_thresholds():

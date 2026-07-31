@@ -6,9 +6,9 @@
 
 import json
 
-from agentjudge.engine.dlp import DataFlowGuard
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.store.pg import get_pool
+from supervision.dataflow import DataFlowGuard
+from supervision.pipeline import ApprovalPipeline
+from store.pg import get_pool
 
 
 class FakeHub:
@@ -84,7 +84,7 @@ async def test_end_to_end_dataflow_edge_emitted():
 
 async def test_dataflow_edge_and_model_run_persisted_to_trace():
     """§17 场景跑完后,audit.trace 能回放出 model_run + 两条 tool_call/decision + dataflow_edge。"""
-    from agentjudge.audit.store import AuditStore
+    from audit.store import AuditStore
     # Clear leftover audit data
     pool = await get_pool()
     async with pool.acquire() as conn:
@@ -114,7 +114,7 @@ async def test_dataflow_edge_and_model_run_persisted_to_trace():
 
 async def test_blocked_read_does_not_taint_no_phantom_edge():
     """若读取本身被拦(这里用诱捕令牌模拟一次 deny),它不入账,后续外发不应凭空产边。"""
-    from agentjudge.engine.honeytokens import HoneytokenRegistry
+    from engine.honeytokens import HoneytokenRegistry
     hub, cluster, watcher = FakeHub(), FakeCluster(), FakeWatcher()
     dlp = DataFlowGuard({"enabled": True, "trustedHosts": []})
     p = ApprovalPipeline(hub, watcher, cluster, FakeRules(), FakePolicy(), dlp=dlp,

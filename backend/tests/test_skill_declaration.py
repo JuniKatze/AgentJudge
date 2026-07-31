@@ -1,12 +1,12 @@
-"""Tests for dashboard/app/skill/declaration.py — 声明抽取（言；正则地板 + 可选 LLM 精修）。
+"""Tests for skill/declaration.py — 声明抽取（言；正则地板 + 可选 LLM 精修）。
 
 声明层只读 SKILL.md 散文（言），不看脚本代码（行）。正则地板始终跑，LLM 仅精修
 must/cannot/purpose 且失败必回退，绝不抛错。HiddenAscii 命中即置 injection_alert。
 """
 from pathlib import Path
 
-from agentjudge.skill.model import load_skill, LoadedSkill
-from agentjudge.skill.declaration import Declaration, extract_declaration
+from skill.model import load_skill, LoadedSkill
+from skill.declaration import Declaration, extract_declaration
 
 
 # ── 辅助函数（沿用 test_skill_contract.py 的 tmp_path skill 目录写法）─────────────

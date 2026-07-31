@@ -1,4 +1,4 @@
-from agentjudge.engine.policy import DEFAULT_POLICY, Policy
+from supervision.policy import DEFAULT_POLICY, Policy
 
 
 def verdict(decision, severity="low", confidence=0.9, reason="r", signals=None):
@@ -83,6 +83,12 @@ def test_fallback_on_watcher_disabled_signal():
 def test_fallback_on_parse_failure_signal():
     d = Policy().arbitrate(verdict("allow", "low", 0.9, signals=["watcher_parse_failure"]))
     assert d.action == "ask" and d.adjusted
+
+
+def test_fallback_on_watcher_timeout_signal():
+    p = Policy({"fallbackAction": "deny"})
+    d = p.arbitrate(verdict("ask", "medium", 0, signals=["watcher_timeout"]))
+    assert d.action == "deny" and d.source == "policy" and d.adjusted
 
 
 def test_fallback_action_is_configurable():

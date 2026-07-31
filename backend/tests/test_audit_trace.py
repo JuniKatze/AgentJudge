@@ -7,7 +7,8 @@
 - trace(session_id) 把 4 类事件(model_run/tool_call/decision/dataflow_edge)按时序装配
 """
 
-from agentjudge.audit.store import AuditStore
+from audit.store import AuditStore
+from datetime import datetime, timezone
 
 
 async def _store() -> AuditStore:
@@ -80,3 +81,17 @@ async def test_existing_audit_chain_unbroken_by_new_column():
                   "final_action": "allow", "decided_by": "watcher", "tool_call_id": f"c{i}"})
     res = await s.verify_integrity()
     assert res["ok"] is True and res["verified"] == 3
+
+
+async def test_recent_event_restores_pointer_delivery_state():
+    s = await _store()
+    await s.record({
+        "session_id": "s1", "host_id": "h1", "tool_call_id": "c1",
+        "ts": "2026-07-28T10:00:00+00:00", "tool_name": "bash", "args": "ls",
+        "final_action": "allow", "decided_by": "watcher",
+    })
+    await s.note_delivery("h1", "c1", "d1", "allow", "unconfirmed", "ack_timeout")
+    events = await s.recent_tool_events(datetime(2026, 7, 28, tzinfo=timezone.utc))
+    assert events[0]["deliveryAcknowledged"] is False
+    assert events[0]["deliveryApplied"] is False
+    assert events[0]["deliveryReason"] == "ack_timeout"

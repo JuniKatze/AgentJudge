@@ -7,9 +7,9 @@
 
 import json
 
-from agentjudge.engine.dlp import DataFlowGuard
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.store.pg import get_pool
+from supervision.dataflow import DataFlowGuard
+from supervision.pipeline import ApprovalPipeline
+from store.pg import get_pool
 
 
 class FakeHub:
@@ -73,7 +73,7 @@ async def test_cross_run_taint_within_one_session_denies_exfil():
 
 async def test_session_source_recorded_in_audit():
     """审计行带 session_source(供 KPI 算映射成功率 + 反哺判置信);run_map 命中 → 'run_map'。"""
-    from agentjudge.audit.store import AuditStore
+    from audit.store import AuditStore
     # Clear leftover audit data
     pool = await get_pool()
     async with pool.acquire() as conn:

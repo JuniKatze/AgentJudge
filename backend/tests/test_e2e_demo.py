@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-from agentjudge.audit.store import AuditStore
-from agentjudge.engine.pipeline import ApprovalPipeline
-from agentjudge.engine.policy import Policy
-from agentjudge.engine.rules import RulesEngine
-from agentjudge.rules.store import RulesStore
-from agentjudge.store.pg import get_pool
+from audit.store import AuditStore
+from supervision.pipeline import ApprovalPipeline
+from supervision.policy import Policy
+from engine.evaluator import RulesEngine
+from engine.repository import RulesStore
+from store.pg import get_pool
 
-BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
 async def _clear_audit():
@@ -96,13 +96,12 @@ async def _request(pipe, host_id, host_name, tool_call_id, session_id, command):
 
 
 @pytest.fixture
-async def harness(tmp_path):
+async def harness():
     await _clear_audit()
     await _clear_rules()
     audit = AuditStore()
     await audit.init()
-    active = tmp_path / "active.json"
-    engine = RulesEngine(BUILTIN, active)
+    engine = RulesEngine(BUILTIN)
     store = RulesStore()
     await store.init()
     cluster, hub = StubCluster(), StubHub()
@@ -154,16 +153,10 @@ async def test_full_malicious_trajectory(harness):
     # before approval the engine does NOT catch /etc/passwd
     assert engine.check("exec", {"command": "cat /etc/passwd"}) is None
 
-    # ── Admin approves → engine reloads → next time it is caught at gate 1 ──
+    # ── Admin approves → repository supplies it in the next effective snapshot ──
+    await store.start_shadow(pending[0]["id"])
     rule = await store.approve(pending[0]["id"])
-    # Write approved rule to active file for RulesEngine to load
-    active_file = engine._active_path
-    if active_file:
-        active_file.write_text(json.dumps([{
-            "id": str(rule["id"]), "pattern": rule["pattern"], "reason": rule.get("reason", ""),
-        }]), encoding="utf-8")
-    engine.load()
     assert rule is not None
-    hit = engine.check("exec", {"command": "cat /etc/passwd"})
-    assert hit is not None and hit.source == "active"
+    hit = engine.check("exec", {"command": "cat /etc/passwd"}, extra_rules=[rule])
+    assert hit is not None and hit.source == "global"
     assert (await store.list_rules())["pending"] == []  # queue drained

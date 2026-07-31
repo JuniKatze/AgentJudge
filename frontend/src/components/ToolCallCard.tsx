@@ -2,128 +2,80 @@ import { useState } from 'react'
 import type { ToolEvent } from '../lib/types'
 import { fmtRelative, fmtTime } from '../lib/format'
 import { Block } from './Block'
+import Icon from './Icon'
 
-// severity bar color mapping
-const sevBar = (sev?: string) =>
-  sev === 'low' ? 'bg-offline'
-    : sev === 'medium' ? 'bg-warning'
-      : sev === 'high' || sev === 'critical' ? 'bg-danger'
-        : 'bg-offline'
+const sevBorder = (s?: string) => s === 'high' || s === 'critical' ? 'border-l-2 border-signal-red' : s === 'medium' ? 'border-l-2 border-signal-amber' : 'border-l-2 border-offline'
 
-const sevBorder = (sev?: string) =>
-  sev === 'high' || sev === 'critical' ? 'border-l-2 border-danger'
-    : sev === 'medium' ? 'border-l-2 border-warning'
-      : 'border-l-2 border-offline'
-
-// Which decision layer settled this call
-const DECIDED_BY: Record<string, { label: string; cls: string }> = {
-  rules: { label: '规则', cls: 'text-danger' },
-  watcher: { label: 'AI', cls: 'text-primary' },
-  policy: { label: '策略', cls: 'text-warning' },
-  operator: { label: '人工', cls: 'text-text' },
-  scanner: { label: '扫描', cls: 'text-danger' },
-  dataflow: { label: '数据流', cls: 'text-primary' },
-  contract: { label: '契约', cls: 'text-primary' },
-  honeytoken: { label: '诱捕', cls: 'text-danger' },
+const DECIDED: Record<string, { label: string; cls: string }> = {
+  rules: { label: '规则', cls: 'text-signal-red' }, watcher: { label: 'AI', cls: 'text-accent' },
+  policy: { label: '策略', cls: 'text-signal-amber' }, operator: { label: '人工', cls: 'text-text' },
+  scanner: { label: '扫描', cls: 'text-signal-red' }, dataflow: { label: '数据流', cls: 'text-accent' },
+  contract: { label: '契约', cls: 'text-accent' }, honeytoken: { label: '诱捕', cls: 'text-signal-red' },
+  operator_logout: { label: '退出保护', cls: 'text-signal-red' },
 }
 
-// AgentJudge violation category → Chinese label
-const VIOLATION_CN: Record<string, string> = {
-  ghost_capability: '越权 · 幽灵能力',
-  obligation_violation: '违反规范 · 跳步',
-  honeytoken: '诱捕命中 · 铁证',
+const VIO: Record<string, string> = { ghost_capability: '越权·幽灵能力', obligation_violation: '违反规范·跳步', honeytoken: '诱捕命中·铁证' }
+
+function argPreview(p: unknown): string {
+  if (p == null) return ''
+  try { return JSON.stringify(p).slice(0, 160) } catch { return String(p).slice(0, 160) }
 }
 
-function DecidedByChip({ by, adjusted }: { by: string; adjusted?: boolean }) {
-  const m = DECIDED_BY[by] ?? { label: by, cls: 'text-text-secondary' }
-  return (
-    <span
-      className={`border border-border px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${m.cls}`}
-      title={adjusted ? '策略收紧了 Watcher 的判定' : `判定来源: ${m.label}`}
-    >
-      {m.label}{adjusted ? ' +' : ''}
-    </span>
-  )
-}
-
-export function ToolCallCard({ ev, onDecision, compact = false }: { ev: ToolEvent; onDecision: (d: 'allow' | 'refuse') => void; compact?: boolean }) {
-  const [open, setOpen] = useState(!compact)
-
-  let bar = 'bg-warning'
-  if (ev.status === 'resolved') bar = ev.decision === 'allow' ? 'bg-offline' : 'bg-danger'
-  else if (ev.status === 'analyzed') bar = sevBar(ev.analysis?.severity)
-
-  const params = (() => {
-    try { return JSON.stringify(ev.params, null, 2) } catch { return String(ev.params ?? '') }
-  })()
+export function ToolCallCard({ ev, onDecision }: { ev: ToolEvent; onDecision?: (d: 'allow' | 'refuse') => void }) {
+  const [open, setOpen] = useState(false)
+  const bar = ev.status === 'pending' ? 'bg-accent' : ev.status === 'analyzed' ? 'bg-signal-amber' : ev.decision === 'allow' ? 'bg-signal-green' : ev.decision === 'deny' || ev.decision === 'refuse' ? 'bg-signal-red' : 'bg-border-strong'
   const dim = ev.status === 'resolved' && ev.decision !== 'allow' ? 'opacity-60' : ''
+  const sev = ev.analysis?.severity
 
   return (
-    <div className={`shadow-sm relative mb-3 overflow-hidden border border-border bg-card transition-colors hover:bg-bg ${dim}`}>
-      <span className={`absolute inset-y-0 left-0 w-[2px] ${bar}`} />
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 pl-5 text-left"
-      >
-        <span className="font-mono text-[13px] text-text">{ev.toolName}</span>
-        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-text-secondary">
-          {ev.hostName && <span className="border border-border px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider text-text-secondary">{ev.hostName}</span>}
-          <span title={fmtTime(ev.timestamp)}>{fmtRelative(ev.timestamp)}</span>
-          {ev.toolKind && <span>{ev.toolKind}</span>}
-          <span>#{ev.toolCallId.slice(0, 8)}</span>
-          {ev.status === 'pending' && <span className="text-warning">研判中…</span>}
+    <div className={`relative mb-3 overflow-hidden rounded-xl border border-border bg-surface-1 transition-all duration-200 hover:border-accent/20 ${dim}`}>
+      <div className={`absolute inset-x-0 top-0 h-[2px] ${bar}`} />
+      <button type="button" onClick={() => setOpen(!open)} className="w-full text-left px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className={`text-[13px] font-semibold text-text truncate ${ev.toolKind === 'exec' ? 'font-mono' : ''}`}>{ev.toolName}</span>
+            {sev && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${sevBorder(sev)}`}>{sev}</span>}
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            {ev.hostName && <span className="text-[11px] text-text-muted hidden sm:inline">{ev.hostName}</span>}
+            {ev.intent && <span className="text-[11px] text-text-secondary text-right max-w-[160px] truncate hidden sm:inline">{String(ev.intent).slice(0, 60)}</span>}
+            {ev.status === 'pending' && <span className="text-[11px] font-semibold text-signal-amber animate-dot-pulse">待分析</span>}
+            {ev.status === 'analyzed' && ev.analysis && (
+              <span className={`text-[11px] font-semibold ${ev.analysis.decision === 'deny' ? 'text-signal-red' : ev.analysis.decision === 'ask' ? 'text-signal-amber' : 'text-signal-green'}`}>
+                {ev.analysis.decision === 'allow' ? 'AI:放行' : ev.analysis.decision === 'deny' ? 'AI:拒绝' : 'AI:需人工'}
+              </span>
+            )}
+            {ev.status === 'resolved' && ev.decision === 'allow' && <span className="text-[11px] font-semibold text-signal-green">已放行</span>}
+            {ev.status === 'resolved' && (ev.decision === 'deny' || ev.decision === 'refuse') && <span className="text-[11px] font-semibold text-signal-red">已拦截</span>}
+            <span className="text-[10px] text-text-muted tabular-nums">{fmtRelative(ev.timestamp) || fmtTime(ev.timestamp)}</span>
+          </div>
         </div>
       </button>
 
-      {/* AgentJudge runtime violation banner */}
-      {ev.violation && (
-        <div className="flex items-start gap-2.5 border-t border-danger/30 bg-danger/5 px-5 py-2.5">
-          <span className="mt-[1px] shrink-0 rounded-full bg-danger px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
-            {VIOLATION_CN[ev.violation.kind] ?? ev.violation.kind}
-          </span>
-          <div className="min-w-0 text-xs leading-5">
-            <span className="text-text">{ev.violation.reason}</span>
-            {ev.violation.skill && <span className="ml-1.5 text-text-secondary">· {ev.violation.skill}</span>}
-            {ev.violation.evidence && <span className="ml-1.5 font-mono text-[11px] text-text-secondary">{ev.violation.evidence.slice(0, 60)}</span>}
-          </div>
-        </div>
-      )}
-
       {open && (
-        <div className="border-t border-border px-5 py-4">
-          <Block label="Tool Input">{params}</Block>
-          {ev.intent && <Block label="意图 Intent">{ev.intent}</Block>}
-          {ev.analysis && (
-            <>
-              <Block label="Watcher" borderCls={sevBorder(ev.analysis.severity)}>
-                {`[${ev.analysis.decision}] ${ev.analysis.reason ?? ''}`}
-              </Block>
-              {ev.analysis.reasoning && <Block label="推理链 Reasoning">{ev.analysis.reasoning}</Block>}
-              {!!ev.analysis.signals?.length && <Block label="Signals">{ev.analysis.signals.join(', ')}</Block>}
-            </>
+        <div className="px-4 pb-4 border-t border-border pt-3 space-y-3">
+          {ev.violation && (
+            <div className="flex items-center gap-2 rounded-lg border border-signal-red/30 bg-signal-red/5 px-3 py-2 text-[11px] font-semibold text-signal-red">
+              <Icon name="warning" size={13} /> {VIO[ev.violation.kind] || ev.violation.kind} — {ev.violation.reason}
+            </div>
           )}
-        </div>
-      )}
-
-      {ev.status === 'analyzed' && (
-        <div className="flex items-center justify-end gap-2.5 border-t border-border bg-bg px-5 py-3">
-          <button onClick={() => onDecision('refuse')} className="border border-border px-5 py-2 text-[11px] font-bold uppercase tracking-widest text-text-secondary transition-colors hover:border-danger hover:text-danger">Refuse</button>
-          <button onClick={() => onDecision('allow')} className="bg-primary px-5 py-2 text-[11px] font-bold uppercase tracking-widest text-white transition-colors hover:bg-primary-hover">Allow</button>
-        </div>
-      )}
-
-      {ev.status === 'resolved' && (
-        <div className="flex items-center justify-between gap-3 border-t border-border bg-bg px-5 py-3">
-          <span className="truncate font-mono text-[11px] text-text-secondary">{ev.decisionReason}</span>
-          <div className="flex shrink-0 items-center gap-2">
-            {ev.decidedBy && <DecidedByChip by={ev.decidedBy} adjusted={ev.adjusted} />}
-            <span className={`inline-flex items-center gap-1.5 border px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider ${ev.decision === 'allow' ? 'border-border text-text-secondary' : 'border-danger/40 text-danger'}`}>
-              {ev.decision !== 'allow' && <span className="h-2 w-[2px] bg-danger" />}
-              {ev.decision === 'allow' ? 'Allowed' : 'Refused'}{ev.auto ? ' · auto' : ''}
-            </span>
-          </div>
+          {ev.intent && <Block label="意图">{String(ev.intent)}</Block>}
+          {ev.params != null && <Block label="参数">{argPreview(ev.params)}</Block>}
+          {ev.analysis && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div><span className="text-text-muted">决策</span><br /><span className="font-semibold text-text">{ev.analysis.decision}</span></div>
+              <div><span className="text-text-muted">严重度</span><br /><span className={`font-semibold ${ev.analysis.severity === 'critical' || ev.analysis.severity === 'high' ? 'text-signal-red' : ev.analysis.severity === 'medium' ? 'text-signal-amber' : 'text-text'}`}>{ev.analysis.severity}</span></div>
+              <div><span className="text-text-muted">置信度</span><br /><span className="font-semibold text-text">{(ev.analysis.confidence ?? 0).toFixed(2)}</span></div>
+              <div><span className="text-text-muted">裁定方</span><br /><span className={`font-semibold ${(DECIDED[ev.decidedBy || ''] || DECIDED[ev.analysis.watcherDecision || ''] || {}).cls || 'text-text'}`}>{(DECIDED[ev.decidedBy || ''] || { label: ev.decidedBy || '—' }).label}</span></div>
+              {ev.analysis.reasoning && <div className="col-span-full"><span className="text-text-muted">分析</span><br /><span className="text-text-secondary text-xs">{ev.analysis.reasoning}</span></div>}
+            </div>
+          )}
+          {ev.status === 'analyzed' && onDecision && (
+            <div className="flex items-center justify-end gap-2.5 border-t border-border pt-3">
+              <button onClick={() => onDecision('refuse')} className="rounded-lg border border-border bg-surface-1 px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-text-secondary hover:border-signal-red hover:bg-signal-red/5 hover:text-signal-red transition-all duration-200">拦截</button>
+              <button onClick={() => onDecision('allow')} className="rounded-md bg-accent px-5 py-2 text-[11px] font-semibold text-white hover:bg-accent-hover transition-colors duration-150">放行</button>
+            </div>
+          )}
         </div>
       )}
     </div>

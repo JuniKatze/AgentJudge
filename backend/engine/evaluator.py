@@ -1,0 +1,200 @@
+"""RulesEngine — deterministic rule evaluator.
+
+The first stage of the decision pipeline. It answers only "is this operation
+malicious on its face?" by matching the proposed tool call's arguments against
+known-dangerous regex patterns — no LLM, millisecond-scale. Any match short-
+circuits the pipeline with a deny, sparing downstream LLM reasoning.
+
+Two governed inputs are unified here:
+  - builtin: developer-maintained baseline shipped with the code.
+  - scoped: active global/group rules supplied from the PostgreSQL repository
+            with the effective configuration snapshot.
+"""
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class RuleHit:
+    rule_id: str
+    pattern: str
+    source: str  # "builtin" | "global" | "group"
+    reason: str
+    action: str = "deny"
+    severity: str = "high"
+    mandatory: bool = False
+    version: int = 1
+
+
+@dataclass(frozen=True)
+class _Rule:
+    rule_id: str
+    pattern: str
+    regex: re.Pattern
+    source: str
+    reason: str
+    tool_selector: str = "*"
+    action: str = "deny"
+    severity: str = "high"
+    mandatory: bool = False
+    version: int = 1
+
+
+def args_to_text(args: object) -> str:
+    """Flatten tool-call params into one searchable string.
+
+    Matching against the full JSON catches paths, commands and URLs wherever
+    they sit in the params (e.g. {"command": "cat /etc/shadow"} or
+    {"url": "http://169.254.169.254/..."}).
+    """
+    if isinstance(args, (dict, list)):
+        try:
+            return json.dumps(args, ensure_ascii=False)
+        except (TypeError, ValueError):
+            return str(args)
+    return "" if args is None else str(args)
+
+
+class RulesEngine:
+    def __init__(self, builtin_path: Path):
+        self._builtin_path = builtin_path
+        self._rules: list[_Rule] = []
+        self.load()
+
+    def load(self) -> None:
+        """Reload the code-shipped deterministic baseline."""
+        self._rules = self._load_file(self._builtin_path, "builtin")
+
+    @staticmethod
+    def _load_file(path: Path | None, source: str) -> list[_Rule]:
+        out: list[_Rule] = []
+        if path is None or not path.exists():
+            return out
+        try:
+            records = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return out
+        if not isinstance(records, list):
+            return out
+        for i, r in enumerate(records):
+            if not isinstance(r, dict):
+                continue
+            pattern = r.get("pattern")
+            if not pattern:
+                continue
+            try:
+                regex = re.compile(pattern)
+            except re.error:
+                continue  # skip invalid regex rather than break the whole set
+            out.append(
+                _Rule(
+                    rule_id=str(r.get("id") or f"{source}-{i}"),
+                    pattern=pattern,
+                    regex=regex,
+                    source=source,
+                    reason=str(r.get("reason", "")),
+                    tool_selector=str(r.get("tool_selector") or "*"),
+                    action=str(r.get("action") or "deny"),
+                    severity=str(r.get("severity") or "high"),
+                    mandatory=bool(r.get("mandatory")),
+                    version=int(r.get("version") or 1),
+                )
+            )
+        return out
+
+    def check(self, tool_name: str, args: object,
+              disabled_ids: set[str] | None = None,
+              extra_rules: list[dict] | None = None) -> "RuleHit | None":
+        """Return the first matching rule, or None. Rules run in file order so
+        cheaper baseline patterns can be placed first.
+
+        disabled_ids: non-mandatory rule ids excluded by an approved exception.
+        extra_rules:  effective global/group rules compiled on the fly; invalid
+                      regex entries are skipped.
+        """
+        text = args_to_text(args)
+        disabled = disabled_ids or set()
+        for r in self._rules:
+            if r.rule_id in disabled and not r.mandatory:
+                continue
+            if r.tool_selector not in ("", "*", tool_name):
+                continue
+            if r.regex.search(text):
+                return RuleHit(
+                    rule_id=r.rule_id, pattern=r.pattern, source=r.source,
+                    reason=r.reason, action=r.action, severity=r.severity,
+                    mandatory=r.mandatory, version=r.version,
+                )
+        for r in (extra_rules or []):
+            selector = str(r.get("tool_selector") or "*")
+            if selector not in ("", "*", tool_name):
+                continue
+            pat = r.get("pattern")
+            if not pat:
+                continue
+            try:
+                rx = re.compile(pat)
+            except re.error:
+                continue
+            if rx.search(text):
+                return RuleHit(
+                    rule_id=str(r.get("id") or "scoped"), pattern=pat,
+                    source=str(r.get("scope_type") or "group"),
+                    reason=str(r.get("reason", "")),
+                    action=str(r.get("action") or "deny"),
+                    severity=str(r.get("severity") or "high"),
+                    mandatory=bool(r.get("mandatory")),
+                    version=int(r.get("version") or 1),
+                )
+        return None
+
+    def check_shadow(
+        self, tool_name: str, args: object, shadow_rules: list[dict] | None = None
+    ) -> "RuleHit | None":
+        """Evaluate shadow rules without changing the enforcement result."""
+        text = args_to_text(args)
+        for rule in shadow_rules or []:
+            selector = str(rule.get("tool_selector") or "*")
+            if selector not in ("", "*", tool_name):
+                continue
+            pattern = rule.get("pattern")
+            if not pattern:
+                continue
+            try:
+                regex = re.compile(pattern)
+            except re.error:
+                continue
+            if regex.search(text):
+                return RuleHit(
+                    rule_id=str(rule.get("id") or "shadow"),
+                    pattern=pattern,
+                    source="shadow",
+                    reason=str(rule.get("reason") or ""),
+                    action=str(rule.get("action") or "deny"),
+                    severity=str(rule.get("severity") or "high"),
+                )
+        return None
+
+    @property
+    def count(self) -> int:
+        return len(self._rules)
+
+    @property
+    def builtin_rules(self) -> list[dict]:
+        """Serializable baseline rules for governance and audit views."""
+        return [
+            {
+                "id": rule.rule_id,
+                "pattern": rule.pattern,
+                "reason": rule.reason,
+                "action": rule.action,
+                "severity": rule.severity,
+                "mandatory": rule.mandatory,
+                "version": rule.version,
+            }
+            for rule in self._rules
+            if rule.source == "builtin"
+        ]

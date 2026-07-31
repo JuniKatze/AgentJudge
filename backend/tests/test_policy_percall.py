@@ -1,5 +1,5 @@
-# dashboard/tests/test_policy_percall.py
-from agentjudge.engine.policy import Policy
+# backend/tests/test_policy_percall.py
+from supervision.policy import Policy
 
 def test_percall_cfg_tightens_without_mutating_global():
     p = Policy({"maxAutoAllowSeverity": "critical"})        # global: very permissive

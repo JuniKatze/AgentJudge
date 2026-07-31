@@ -1,8 +1,8 @@
-"""Tests for dashboard/app/skill/capability.py — AST 能力实测 + 单文件污点（行·确定性）。"""
+"""Tests for skill/capability.py — AST 能力实测 + 单文件污点（行·确定性）。"""
 from pathlib import Path
 
-from agentjudge.skill.model import load_skill, LoadedSkill
-from agentjudge.skill.capability import (
+from skill.model import load_skill, LoadedSkill
+from skill.capability import (
     Evidence,
     Capability,
     TaintFlow,

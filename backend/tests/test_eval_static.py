@@ -16,10 +16,10 @@ run-before-release job — intentionally NOT in this fast CI tier.
 import json
 from pathlib import Path
 
-from agentjudge.engine.rules import RulesEngine
-from agentjudge.common.hidden_ascii import HiddenAsciiScanner
+from engine.evaluator import RulesEngine
+from engine.hidden_ascii import HiddenAsciiScanner
 
-BUILTIN = Path(__file__).resolve().parent.parent / "agentjudge" / "engine" / "builtin_rules.json"
+BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 CASES = Path(__file__).resolve().parent / "eval" / "cases.jsonl"
 _TAG_BASE = 0xE0000
 
