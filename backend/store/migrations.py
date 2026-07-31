@@ -22,6 +22,12 @@ MIGRATIONS: list[tuple[str, str]] = [
         "DROP TABLE IF EXISTS roles; DROP TABLE IF EXISTS role_grants;",
     ),
     (
+        "2026-07-31-drop-legacy-rbac-user-tables",
+        "DROP TABLE IF EXISTS users CASCADE; DROP TABLE IF EXISTS user_roles CASCADE; "
+        "DROP TABLE IF EXISTS user_sessions CASCADE; "
+        "DROP TABLE IF EXISTS user_group_scopes CASCADE;",
+    ),
+    (
         "2026-07-31-rule-exceptions",
         """
         CREATE TABLE IF NOT EXISTS rule_exceptions (
