@@ -101,6 +101,52 @@ CREATE TABLE IF NOT EXISTS rules_active (
     expires_at    TEXT
 );
 
+CREATE TABLE IF NOT EXISTS rule_exceptions (
+    id         BIGSERIAL PRIMARY KEY,
+    rule_id    INTEGER NOT NULL,
+    scope_type TEXT NOT NULL DEFAULT 'group',
+    scope_id   TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL DEFAULT '',
+    expires_at TEXT,
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT '',
+    revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rule_exceptions_rule
+    ON rule_exceptions(rule_id);
+
+CREATE TABLE IF NOT EXISTS rule_versions (
+    id            BIGSERIAL PRIMARY KEY,
+    rule_id       INTEGER NOT NULL,
+    version       INTEGER NOT NULL,
+    pattern       TEXT NOT NULL,
+    tool_selector TEXT NOT NULL DEFAULT '*',
+    action        TEXT NOT NULL DEFAULT 'deny',
+    severity      TEXT NOT NULL DEFAULT 'high',
+    reason        TEXT NOT NULL DEFAULT '',
+    mandatory     BOOLEAN NOT NULL DEFAULT FALSE,
+    scope_type    TEXT NOT NULL DEFAULT 'global',
+    scope_id      TEXT NOT NULL DEFAULT '',
+    saved_by      TEXT NOT NULL DEFAULT '',
+    saved_at      TEXT NOT NULL DEFAULT ''
+);
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS tool_selector TEXT NOT NULL DEFAULT '*';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'deny';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'high';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS mandatory BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'global';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS scope_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS saved_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS saved_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE rule_versions DROP COLUMN IF EXISTS event;
+ALTER TABLE rule_versions DROP COLUMN IF EXISTS snapshot;
+ALTER TABLE rule_versions DROP COLUMN IF EXISTS changed_by;
+ALTER TABLE rule_versions DROP COLUMN IF EXISTS created_at;
+CREATE INDEX IF NOT EXISTS idx_rule_versions_rule
+    ON rule_versions(rule_id, version);
+
 ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
 ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS tool_selector TEXT NOT NULL DEFAULT '*';
 ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'deny';
@@ -148,6 +194,7 @@ class RulesStore:
     def __init__(self):
         self._active: list[dict[str, Any]] = []
         self._shadow: list[dict[str, Any]] = []
+        self._exceptions: list[dict[str, Any]] = []
 
     async def init(self) -> None:
         pool = await get_pool()
@@ -162,8 +209,14 @@ class RulesStore:
         shadow = await conn.fetch(
             "SELECT * FROM rule_candidates WHERE status = 'shadow' ORDER BY id"
         )
+        exceptions = await conn.fetch(
+            "SELECT * FROM rule_exceptions WHERE revoked_at IS NULL "
+            "AND (expires_at IS NULL OR expires_at = '' OR expires_at > $1)",
+            _now(),
+        )
         self._active = [self._normalise_active(dict(row)) for row in active]
         self._shadow = [self._normalise_candidate(dict(row)) for row in shadow]
+        self._exceptions = [dict(row) for row in exceptions]
 
     @staticmethod
     def _normalise_active(row: dict) -> dict:
@@ -187,6 +240,8 @@ class RulesStore:
                 continue
             scope = rule.get("scope_type", "global")
             if scope == "global" or (scope == "group" and rule.get("scope_id") == group_id):
+                if self._excepted(rule, group_id):
+                    continue
                 result.append({
                     "id": rule["id"],
                     "name": rule.get("name") or _rule_name(rule["pattern"], rule.get("source", "")),
@@ -201,6 +256,22 @@ class RulesStore:
                     "reason": rule.get("reason") or "",
                 })
         return result
+
+    def _excepted(self, rule: dict, group_id: str) -> bool:
+        """规则例外：全局例外或命中主机组/规则自身范围的例外使其不生效。"""
+        rule_id = int(rule.get("id") or 0)
+        for exc in self._exceptions:
+            if int(exc.get("rule_id") or 0) != rule_id:
+                continue
+            scope_type = str(exc.get("scope_type") or "group")
+            scope_id = str(exc.get("scope_id") or "")
+            if scope_type == "global":
+                return True
+            if scope_id == str(group_id):
+                return True
+            if scope_type == "group" and scope_id == str(rule.get("scope_id") or ""):
+                return True
+        return False
 
     def shadow_rules(self, group_id: str) -> list[dict]:
         result = []
@@ -471,6 +542,16 @@ class RulesStore:
                     json.dumps(_json(cand["evidence"]) or [], ensure_ascii=False), reviewer,
                 )
                 await conn.execute(
+                    "INSERT INTO rule_versions "
+                    "(rule_id,version,pattern,tool_selector,action,severity,reason,"
+                    " mandatory,scope_type,scope_id,saved_by,saved_at) "
+                    "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                    row["id"], int(row["version"]), row["pattern"], row["tool_selector"],
+                    row["action"], row["severity"], row["reason"],
+                    bool(row["mandatory"]), row["scope_type"], row["scope_id"],
+                    reviewer, now,
+                )
+                await conn.execute(
                     "UPDATE rule_candidates SET status='retired', reviewed_by=$2, updated_at=$3 "
                     "WHERE id=$1",
                     int(candidate_id), reviewer, now,
@@ -505,3 +586,107 @@ class RulesStore:
             )
             await self._reload(conn)
         return int(result.split()[-1]) > 0
+
+    # ── 规则例外审批（DESIGN 14.3 第 4 项）──────────────────────────────────
+
+    async def create_exception(
+        self,
+        rule_id: int | str,
+        scope_type: str = "group",
+        scope_id: str = "",
+        reason: str = "",
+        expires_at: str = "",
+        actor: str = "",
+    ) -> dict | None:
+        """为生效规则创建例外：范围内该规则不再生效（可限期）。"""
+        scope_type = scope_type if scope_type in ("global", "group") else "group"
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            exists = await conn.fetchval(
+                "SELECT 1 FROM rules_active WHERE id=$1 AND status='active'",
+                int(rule_id),
+            )
+            if not exists:
+                return None
+            row = await conn.fetchrow(
+                "INSERT INTO rule_exceptions "
+                "(rule_id,scope_type,scope_id,reason,expires_at,created_by,created_at) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *",
+                int(rule_id), scope_type, scope_id or "", (reason or "")[:300],
+                str(expires_at or "")[:40], actor or "", _now(),
+            )
+            await self._reload(conn)
+        return dict(row)
+
+    async def revoke_exception(self, exception_id: int | str, actor: str = "") -> bool:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                "UPDATE rule_exceptions SET revoked_at=$2 "
+                "WHERE id=$1 AND revoked_at IS NULL",
+                int(exception_id), _now(),
+            )
+            await self._reload(conn)
+        return int(result.split()[-1]) > 0
+
+    async def list_exceptions(self, rule_id: int | str | None = None) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            if rule_id:
+                rows = await conn.fetch(
+                    "SELECT * FROM rule_exceptions WHERE rule_id=$1 ORDER BY id",
+                    int(rule_id),
+                )
+            else:
+                rows = await conn.fetch(
+                    "SELECT * FROM rule_exceptions ORDER BY id"
+                )
+        return [dict(row) for row in rows]
+
+    # ── 规则版本与回滚（DESIGN 14.3 第 4 项）────────────────────────────────
+
+    async def rule_versions(self, rule_id: int | str) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM rule_versions WHERE rule_id=$1 ORDER BY version DESC",
+                int(rule_id),
+            )
+        return [dict(row) for row in rows]
+
+    async def rollback_rule(
+        self, rule_id: int | str, to_version: int, actor: str = ""
+    ) -> dict | None:
+        """把生效规则恢复到某个历史版本（新版本递增，保留完整版本历史）。"""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                target = await conn.fetchrow(
+                    "SELECT * FROM rule_versions WHERE rule_id=$1 AND version=$2",
+                    int(rule_id), int(to_version),
+                )
+                if not target:
+                    return None
+                row = await conn.fetchrow(
+                    "UPDATE rules_active SET pattern=$2, tool_selector=$3, action=$4, "
+                    "severity=$5, reason=$6, mandatory=$7, version=version+1, "
+                    "updated_at=$8, reviewed_by=$9 "
+                    "WHERE id=$1 AND status='active' RETURNING *",
+                    int(rule_id), target["pattern"], target["tool_selector"],
+                    target["action"], target["severity"], target["reason"],
+                    bool(target["mandatory"]), _now(), actor or "",
+                )
+                if not row:
+                    return None
+                await conn.execute(
+                    "INSERT INTO rule_versions "
+                    "(rule_id,version,pattern,tool_selector,action,severity,reason,"
+                    " mandatory,scope_type,scope_id,saved_by,saved_at) "
+                    "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+                    row["id"], int(row["version"]), row["pattern"], row["tool_selector"],
+                    row["action"], row["severity"], row["reason"],
+                    bool(row["mandatory"]), row["scope_type"], row["scope_id"],
+                    actor or "", _now(),
+                )
+                await self._reload(conn)
+        return self._normalise_active(dict(row))

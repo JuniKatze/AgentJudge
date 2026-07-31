@@ -19,7 +19,12 @@ dev:
 	@echo "Terminal 3 (Web): cd frontend && npm run dev"
 
 test: test-db-up
-	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q
+	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q --durations=8
+	cd frontend && npx tsc --noEmit
+	cd pointer && npm test
+
+test-fast: test-db-up
+	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q -m 'not slow' --durations=8
 	cd frontend && npx tsc --noEmit
 	cd pointer && npm test
 

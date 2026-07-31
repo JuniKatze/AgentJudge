@@ -16,8 +16,12 @@ run-before-release job — intentionally NOT in this fast CI tier.
 import json
 from pathlib import Path
 
+import pytest
+
 from engine.evaluator import RulesEngine
 from engine.hidden_ascii import HiddenAsciiScanner
+
+pytestmark = pytest.mark.slow
 
 BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 CASES = Path(__file__).resolve().parent / "eval" / "cases.jsonl"

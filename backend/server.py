@@ -43,6 +43,7 @@ from adapters.notify import (
 )
 from audit.export import build_export_payload, dumps_json, render_audit_html
 from setting.sign import load_signing_secret, sign_decision
+from setting.vault import resolve_vault_secret
 
 _log = get_logger(__name__)
 
@@ -180,7 +181,7 @@ async def lifespan(app: FastAPI):
                      bootstrapped_admin, source)
     elif not await auth_store.is_initialized():
         _log.warning("administrator is not initialized; run `make admin-init` before login")
-    credential_name = "watcher_api_key"
+    credential_name = config_store.watcher().get("credential") or "watcher_api_key"
     legacy_watcher_key = (
         os.environ.get("AGENTJUDGE_WATCHER_API_KEY")
         or os.environ.get("DEEPSEEK_API_KEY", "")
@@ -194,18 +195,31 @@ async def lifespan(app: FastAPI):
     except RuntimeError as exc:
         watcher_key = ""
         _log.error(f"Watcher credential unavailable; fail-closed mode enabled: {exc}")
+    if not watcher_key:
+        # 外部 Vault 适配：未在凭据库中的 Provider 凭据按名解析（DESIGN 14.3）。
+        watcher_key = await resolve_vault_secret(credential_name) or ""
+        if watcher_key:
+            try:
+                await credential_store.set(
+                    credential_name, watcher_key, actor="vault-import"
+                )
+            except Exception as exc:
+                _log.warning("vault credential import failed: %r", exc)
     config_store.set_watcher_api_key(watcher_key)
     await audit.init()
     await approval_store.init()
     await skill_store.init()
     await rules_store.init()
     await registry.init()
+    from store.migrations import migrate
+    await migrate()
     watcher.set_concurrency(config_store.watcher()["concurrency"])
     watcher.set_timeout(config_store.watcher().get("timeout", 15))
     watcher.configure(config_store.watcher())
     policy.configure(config_store.policy())
     pipeline.configure_dlp(config_store.dlp())
     pipeline.set_drain_grace(config_store.ops().get("noViewerGraceSeconds", 20))
+    pipeline.set_masking(config_store.masking().get("broadcast", True))
 
     def _resolver(host_id):
         group_id = (registry.get(host_id) or {}).get("group_id", "")
@@ -748,11 +762,21 @@ async def put_config(request: Request):
     actor = request.state.admin["username"]
     if "watcher" in body:
         watcher_body = body["watcher"] if isinstance(body["watcher"], dict) else {}
+        credential_name = str(watcher_body.get("credential") or "watcher_api_key").strip() or "watcher_api_key"
         incoming_key = str(watcher_body.get("apiKey", "")).strip()
         if incoming_key and not is_masked(incoming_key):
-            await _state.credential_store.set("watcher_api_key", incoming_key, actor=actor)
+            await _state.credential_store.set(credential_name, incoming_key, actor=actor)
             _state.config_store.set_watcher_api_key(incoming_key)
     await _state.config_store.update_bundle(body, actor=actor)
+    selected_credential = _state.config_store.watcher().get("credential") or "watcher_api_key"
+    watcher_key = ""
+    try:
+        watcher_key = await _state.credential_store.get(selected_credential)
+    except RuntimeError:
+        watcher_key = ""
+    if not watcher_key:
+        watcher_key = await resolve_vault_secret(selected_credential) or ""
+    _state.config_store.set_watcher_api_key(watcher_key)
     _state.watcher.configure(_state.config_store.watcher())
     _state.watcher.set_concurrency(_state.config_store.watcher()["concurrency"])
     _state.watcher.set_timeout(_state.config_store.watcher().get("timeout", 15))
@@ -775,7 +799,8 @@ async def test_connection(request: Request):
     key_value = str(w.get("apiKey", "")).strip()
     if not key_value or is_masked(key_value):
         try:
-            key_value = await _state.credential_store.get("watcher_api_key")
+            credential_name = _state.config_store.watcher().get("credential") or "watcher_api_key"
+            key_value = await _state.credential_store.get(credential_name)
         except RuntimeError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
     api_key = key_value
@@ -826,6 +851,28 @@ async def revoke_watcher_credential(request: Request):
     return JSONResponse(metadata)
 
 
+@router.get("/api/credentials", tags=["Config"])
+async def list_credentials():
+    """列出全部加密凭据的元数据（不含明文）。"""
+    items = await _state.credential_store.list_metadata()
+    return JSONResponse({"credentials": items})
+
+
+@router.delete("/api/credentials/{name}", tags=["Config"])
+async def revoke_credential(name: str, request: Request):
+    actor = request.state.admin["username"]
+    metadata = await _state.credential_store.revoke(name, actor=actor)
+    if name == (_state.config_store.watcher().get("credential") or "watcher_api_key"):
+        key = ""
+        try:
+            key = await _state.credential_store.get(name)
+        except RuntimeError:
+            key = ""
+        _state.config_store.set_watcher_api_key(key)
+        _state.watcher.configure(_state.config_store.watcher())
+    return JSONResponse(metadata)
+
+
 @router.post("/config/models", tags=["Config"])
 async def list_models(request: Request):
     from watcher.watcher import AnthropicClient, OpenAIClient
@@ -839,7 +886,8 @@ async def list_models(request: Request):
     key_value = str(w.get("apiKey", "")).strip()
     if not key_value or is_masked(key_value):
         try:
-            key_value = await _state.credential_store.get("watcher_api_key")
+            credential_name = _state.config_store.watcher().get("credential") or "watcher_api_key"
+            key_value = await _state.credential_store.get(credential_name)
         except RuntimeError as exc:
             return JSONResponse({"ok": False, "error": str(exc), "models": []}, status_code=400)
     api_key = key_value
@@ -1020,6 +1068,10 @@ async def audit_export(range: str = "24h", format: str = "json", host_id: str = 
         session_id = session.get("session_id")
         trace = await _state.audit.trace(session_id) if session_id else {}
         detail.append({"session": session, "trace": trace})
+    if getattr(_state, "config_store", None) is not None \
+            and _state.config_store.masking().get("export", True):
+        from setting.redact import redact_params
+        detail = redact_params(detail)
     integrity = await _state.audit.verify_integrity()
     payload = build_export_payload(detail, integrity, range)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -1217,6 +1269,74 @@ async def retire_rule(rule_id: str, request: Request):
     if not ok:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Active rule not found")
+
+
+# ── 规则例外与版本回滚（DESIGN 14.3 第 4 项）──────────────────────────────
+
+@router.get("/api/rules/exceptions", tags=["Rules"])
+async def list_rule_exceptions(rule_id: str = ""):
+    rows = await _state.rules_store.list_exceptions(
+        int(rule_id) if str(rule_id).strip().isdigit() else None
+    )
+    return JSONResponse({"exceptions": rows})
+
+
+@router.post("/api/rules/{rule_id}/exceptions", tags=["Rules"])
+async def create_rule_exception(rule_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    row = await _state.rules_store.create_exception(
+        rule_id,
+        scope_type=str(body.get("scope_type") or "group"),
+        scope_id=str(body.get("scope_id") or ""),
+        reason=str(body.get("reason") or ""),
+        expires_at=str(body.get("expires_at") or ""),
+        actor=request.state.admin["username"],
+    )
+    if row is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Active rule not found")
+    return JSONResponse(row)
+
+
+@router.post("/api/rules/exceptions/{exception_id}/revoke", tags=["Rules"], status_code=204)
+async def revoke_rule_exception(exception_id: str, request: Request):
+    ok = await _state.rules_store.revoke_exception(
+        exception_id, request.state.admin["username"]
+    )
+    if not ok:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Exception not found")
+
+
+@router.get("/api/rules/{rule_id}/versions", tags=["Rules"])
+async def list_rule_versions(rule_id: str):
+    rows = await _state.rules_store.rule_versions(rule_id)
+    return JSONResponse({"versions": rows})
+
+
+@router.post("/api/rules/{rule_id}/rollback", tags=["Rules"])
+async def rollback_rule(rule_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    try:
+        to_version = int(body.get("to_version") or 0)
+    except (TypeError, ValueError):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="to_version is required")
+    row = await _state.rules_store.rollback_rule(
+        rule_id, to_version, request.state.admin["username"]
+    )
+    if row is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Rule or version not found")
+    return JSONResponse(row)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

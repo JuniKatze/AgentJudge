@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.slow
+
 from audit.store import AuditStore
 from supervision.pipeline import ApprovalPipeline
 from supervision.policy import Policy

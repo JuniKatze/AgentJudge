@@ -122,6 +122,8 @@ class ApprovalPipeline:
         self._approval_store = approval_store
         # 待审批通知钩子（邮件/飞书等；由 server 注入，失败只记录不阻塞）。
         self._notifier = None
+        # 实时广播脱敏（DESIGN 14.3 第 5 项）：展示通道掩码，审计仍存原始事实。
+        self._mask_broadcast = True
         # 事件级版本号(统一事件权威状态):每次状态迁移单调递增,广播消息携带它,
         # 前端据「旧 version 不覆盖新状态」做乱序/回放防护。无 DB 额外往返——
         # 只缓存 _state_transition 已返回行里的 version。
@@ -159,6 +161,22 @@ class ApprovalPipeline:
     def set_notifier(self, fn) -> None:
         """注入异步通知函数：``await fn(item_context_dict)``。"""
         self._notifier = fn
+
+    def set_masking(self, enabled: bool) -> None:
+        self._mask_broadcast = bool(enabled)
+
+    def _mask_event(self, data: dict) -> dict:
+        """广播前脱敏：参数结构掩码，prompt/output 长串截断。"""
+        if not self._mask_broadcast:
+            return data
+        from setting.redact import redact_params, redact_text
+        masked = dict(data)
+        if "params" in masked:
+            masked["params"] = redact_params(masked["params"])
+        for key in ("prompt", "output", "assistantTexts"):
+            if isinstance(masked.get(key), str):
+                masked[key] = redact_text(masked[key])
+        return masked
 
     def set_drain_grace(self, seconds) -> None:
         try:
@@ -754,7 +772,7 @@ class ApprovalPipeline:
                         _log.info(f" audit note_alert failed: {e!r}")
 
         # ── Passthrough for observation events ──
-        await self._hub.broadcast(data)
+        await self._hub.broadcast(self._mask_event(data))
 
     async def reconcile_pointer_state(self, host_id: str, snapshot: dict) -> None:
         """Reconcile durable approvals with Pointer after a connection restart."""
@@ -943,7 +961,10 @@ class ApprovalPipeline:
         await self._state_transition(
             host_id, tool_call_id, "evaluating", context=actx,
         )
-        await self._hub.broadcast({**data, **self._version_field(host_id, tool_call_id)})
+        await self._hub.broadcast({
+            **self._mask_event(data),
+            **self._version_field(host_id, tool_call_id),
+        })
 
         # 1.2) 诱捕令牌检查 — 最廉价的确定性绊线，零误报，铁证恶意
         #      在 HiddenAscii 之前运行；honeytokens=None 时完全透明

@@ -759,16 +759,21 @@ queued → scanning → completed | failed | stale
 
 ### 14.3 第二阶段剩余工作
 
-1. [进行中] Credential Store、加密存储、密钥轮换、吊销/重新启用和一次性环境变量迁移
-   已实现；Watcher 支持按需获取 Provider 模型列表。Provider 多凭据和外部 Vault/KMS
-   适配仍待实现。
+1. [已完成] Credential Store、加密存储、密钥轮换、吊销/重新启用和一次性环境变量迁移
+   已实现；Watcher 支持按需获取 Provider 模型列表。Provider 多凭据（命名凭据 +
+   `watcher.credential` 选择）和外部 Vault/KMS 适配（`setting/vault`，Vault KV v2
+   只读解析，未配置时回退凭据库/环境变量）已实现，2026-07-31。
 2. [已完成] 单管理员登录、可撤销会话、用户名/头像/密码维护和主动退出已实现；
    服务端会话负责确定真实操作者，浏览器不能自报审批身份。
-3. [进行中] 已清理回滚后不再使用的多用户/RBAC 表和主机组责任字段；继续清理
-   `agents.config` 等更早的遗留结构。版本化迁移框架在形成正式发布和升级路径前建立，
-   当前开发数据库允许直接重建。
-4. 完善规则回放、误报反馈、例外审批、版本回滚和晋升指标。
-5. 分别实现数据库、实时广播、应用日志和导出通道的脱敏策略。
+3. [已完成] 已清理回滚后不再使用的多用户/RBAC 表和主机组责任字段；`agents.config`
+   遗留列已删除。`store/migrations` 版本化迁移框架建立（`schema_migrations` 记账、
+   幂等增量 SQL，启动自动应用），开发库允许直接重建，2026-07-31。
+4. [已完成] 规则回放、误报反馈和晋升指标随功能建设路线第 4 项闭环；例外审批
+   （`rule_exceptions`，全局/主机组范围、可限期、可吊销）与版本回滚
+   （`rule_versions` 快照 + `POST /api/rules/{id}/rollback`）已实现，2026-07-31。
+5. [已完成] 四通道脱敏策略：审计数据库保留原始事实（权威）；实时广播经
+   `setting/redact` 掩码参数与敏感字段；应用日志掩码密钥形态；审计导出按
+   `masking.export` 策略脱敏，2026-07-31。
 6. [已完成] 待审批、状态变更、截止时间、裁决和 delivery 已持久化；Pointer 重连上报
    pending/terminal 快照，Backend 恢复有效人工审批、幂等重放未确认裁决并关闭孤儿事件。
    `/api/events` 已合并未终结审批投影，页面刷新不再只依赖进程内 WebSocket 缓冲。

@@ -9,7 +9,7 @@ Schema:
     config_global  (id=1, config JSONB)
     agent_groups   (id TEXT, name TEXT, config JSONB)
     agents         (id TEXT, name TEXT, address TEXT, token TEXT,
-                    enabled BOOLEAN, group_id TEXT, config JSONB [legacy])
+                    enabled BOOLEAN, group_id TEXT)
 
 All public methods are async.
 """
@@ -160,6 +160,12 @@ DEFAULT_CONFIG: dict = {
             "webhook": "",
         },
     },
+    "masking": {
+        "enabled": True,
+        "broadcast": True,
+        "logs": True,
+        "export": True,
+    },
 }
 
 _SEVERITIES = {"low", "medium", "high", "critical"}
@@ -186,11 +192,8 @@ CREATE TABLE IF NOT EXISTS agents (
     address  TEXT NOT NULL DEFAULT '',
     token    TEXT NOT NULL DEFAULT '',
     enabled  BOOLEAN NOT NULL DEFAULT TRUE,
-    group_id TEXT NOT NULL DEFAULT '',
-    config   JSONB NOT NULL DEFAULT '{}'::jsonb
+    group_id TEXT NOT NULL DEFAULT ''
 );
-COMMENT ON COLUMN agents.config IS
-    'Legacy host override retained until versioned schema migration; runtime ignores it';
 CREATE INDEX IF NOT EXISTS idx_agents_group_id ON agents(group_id);
 
 CREATE TABLE IF NOT EXISTS setting_changes (
@@ -326,6 +329,9 @@ class ConfigStore:
     def notify(self) -> dict:
         return self._config.get("notify", DEFAULT_CONFIG["notify"])
 
+    def masking(self) -> dict:
+        return self._config.get("masking", DEFAULT_CONFIG["masking"])
+
     def effective_for(self, group_cfg: dict | None = None) -> dict:
         global_cfg = copy.deepcopy(self._config)
         global_cfg.setdefault("watcher", {})["apiKey"] = self._watcher_api_key
@@ -457,6 +463,16 @@ class ConfigStore:
                 notify = body.get("notify")
                 if isinstance(notify, dict):
                     self._apply_notify(notify)
+                masking = body.get("masking")
+                if isinstance(masking, dict):
+                    cur_masking = self._config.setdefault(
+                        "masking", dict(DEFAULT_CONFIG["masking"])
+                    )
+                    if "enabled" in masking:
+                        cur_masking["enabled"] = bool(masking["enabled"])
+                    for channel in ("broadcast", "logs", "export"):
+                        if channel in masking:
+                            cur_masking[channel] = bool(masking[channel])
                 await self._persist(conn, actor, reason)
 
     def set_policy(self, p: dict) -> None:
@@ -603,10 +619,10 @@ class HostRegistry:
                     "group_id": resolved_group,
                 }
                 await conn.execute(
-                    "INSERT INTO agents (id, name, address, token, enabled, group_id, config) "
-                    "VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
+                    "INSERT INTO agents (id, name, address, token, enabled, group_id) "
+                    "VALUES ($1, $2, $3, $4, $5, $6)",
                     host["id"], host["name"], host["address"], host["token"],
-                    host["enabled"], host["group_id"], json.dumps({}),
+                    host["enabled"], host["group_id"],
                 )
                 await self._reload(conn)
                 return host

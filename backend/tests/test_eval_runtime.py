@@ -17,9 +17,13 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from supervision.dataflow import DataFlowGuard
 from engine.honeytokens import HoneytokenRegistry
 from supervision.pipeline import ApprovalPipeline
+
+pytestmark = pytest.mark.slow
 from engine.evaluator import RulesEngine
 
 _BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"

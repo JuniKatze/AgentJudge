@@ -25,6 +25,9 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "slow: 慢速测试（语料评估/超时/端到端），开发时用 -m 'not slow' 跳过",
+]
 
 # uv: never download a managed Python from GitHub (slow/blocked in CN) — use the
 # existing system interpreter; and resolve packages from a fast domestic mirror.

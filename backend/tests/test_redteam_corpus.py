@@ -9,7 +9,11 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from eval.runtime_corpus import LABELED_CASES
+
+pytestmark = pytest.mark.slow
 
 _REDTEAM = Path(__file__).resolve().parent.parent / "eval" / "redteam"
 # 门必须是系统真实存在的裁决来源(组合用 + 连接)

@@ -147,6 +147,20 @@ class CredentialStore:
             return {"configured": False, "status": "missing", "lastFour": "", "version": 0, "updatedAt": ""}
         return self._metadata_row(row)
 
+    async def list_metadata(self) -> list[dict]:
+        """列出全部凭据名与元数据（不含明文）。"""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT name FROM system_credentials ORDER BY name"
+            )
+        result = []
+        for row in rows:
+            meta = await self.metadata(row["name"])
+            meta["name"] = row["name"]
+            result.append(meta)
+        return result
+
     async def revoke(self, name: str, actor: str = "system") -> dict:
         """Revoke a credential without deleting its rotation history.
 

@@ -2,6 +2,10 @@
 
 from eval.runtime_corpus import run_corpus
 
+import pytest
+
+pytestmark = pytest.mark.slow
+
 
 def test_corpus_meets_acceptance_thresholds():
     res = run_corpus()

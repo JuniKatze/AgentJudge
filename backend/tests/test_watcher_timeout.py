@@ -1,8 +1,11 @@
 import asyncio
 import time
 
+import pytest
 from watcher.history import SessionHistory
 from watcher.watcher import Watcher
+
+pytestmark = pytest.mark.slow
 
 
 def test_slow_llm_times_out_to_human_review():
