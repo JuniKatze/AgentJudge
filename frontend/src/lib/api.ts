@@ -22,6 +22,9 @@ import type {
   ReplayResult,
   TrialRunResult,
   WatcherDiagnosticsEntry,
+  SelfCheckResult,
+  SignedDecisionResult,
+  NotifyConfig,
   SkillSummary,
   SkillScan,
   SkillVersionSummary,
@@ -190,6 +193,7 @@ export function getConfig(): Promise<{
   policy: PolicyConfig
   dlp: DlpConfig
   ops: OpsConfig
+  notify?: NotifyConfig
   watcherCredential: WatcherCredentialMeta
   version: number
 }> {
@@ -201,6 +205,7 @@ export function putSystemConfig(config: {
   policy?: Partial<PolicyConfig>
   dlp?: Partial<DlpConfig>
   ops?: Partial<OpsConfig>
+  notify?: Partial<NotifyConfig>
 }): Promise<void> {
   return request('/config', {
     method: 'PUT',
@@ -329,6 +334,30 @@ export function trialRun(body: {
 
 export function getWatcherDiagnostics(limit = 50): Promise<{ entries: WatcherDiagnosticsEntry[]; count: number }> {
   return request(`/api/watcher/diagnostics?limit=${limit}`)
+}
+
+// ── 系统自检 ──
+
+export function runSelfCheck(): Promise<SelfCheckResult> {
+  return request('/api/system/self-check', { method: 'POST' })
+}
+
+// ── 签名审批与审计导出 ──
+
+export function submitSignedDecision(body: {
+  host_id: string
+  tool_call_id: string
+  action: 'allow' | 'deny'
+  token: string
+}): Promise<SignedDecisionResult> {
+  return request('/api/approvals/signed-decision', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export function auditExportUrl(format: 'json' | 'html', range = '24h'): string {
+  return `/api/audit/export?format=${format}&range=${encodeURIComponent(range)}`
 }
 
 // ── Skills ──

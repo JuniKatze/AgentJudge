@@ -36,6 +36,13 @@ from fastapi.staticfiles import StaticFiles
 from log import get_logger, setup_logging
 from engine.learning import promotion_advice
 from engine.replay import REPLAY_SAMPLE_LIMIT, REPLAY_TIME_BUDGET_S, replay_pattern
+from adapters.notify import (
+    build_approval_message,
+    normalize_notify_config,
+    send_approval_notification,
+)
+from audit.export import build_export_payload, dumps_json, render_audit_html
+from setting.sign import load_signing_secret, sign_decision
 
 _log = get_logger(__name__)
 
@@ -217,6 +224,34 @@ async def lifespan(app: FastAPI):
             "shadow_rules": rules_store.shadow_rules(group_id),
         }
     pipeline.set_host_resolver(_resolver)
+
+    # ── 待审批通知（邮件/飞书，DESIGN §15 第 8 项）───────────────────────────
+    async def _approval_notifier(item: dict) -> None:
+        notify_cfg = normalize_notify_config(config_store.notify())
+        if not notify_cfg.get("enabled"):
+            return
+        secret = load_signing_secret()
+        host_id = str(item.get("host_id") or "")
+        tool_call_id = str(item.get("tool_call_id") or "")
+        if not (secret and host_id and tool_call_id):
+            return
+        base_url = notify_cfg.get("publicBaseUrl") or f"http://localhost:{PORT}"
+        base_url = base_url.rstrip("/")
+        allow_url = (
+            f"{base_url}/approve/{host_id}/{tool_call_id}"
+            f"?token={sign_decision(secret, host_id, tool_call_id, 'allow')}&action=allow"
+        )
+        deny_url = (
+            f"{base_url}/approve/{host_id}/{tool_call_id}"
+            f"?token={sign_decision(secret, host_id, tool_call_id, 'deny')}&action=deny"
+        )
+        message = build_approval_message(item, allow_url, deny_url)
+        result = await send_approval_notification(notify_cfg, message)
+        if result["errors"]:
+            _log.warning("approval notification partial failure: %s",
+                         "; ".join(result["errors"]))
+
+    pipeline.set_notifier(_approval_notifier)
 
     enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
     for host in enabled_hosts:
@@ -857,6 +892,35 @@ async def approval_state_history(host_id: str, tool_call_id: str):
     return JSONResponse({"history": rows})
 
 
+@router.post("/api/approvals/signed-decision", tags=["Approvals"])
+async def signed_approval_decision(request: Request):
+    """一次性签名审批入口（DESIGN §15 第 8 项）：不登录、只允许裁决单个事件。"""
+    from setting.sign import load_signing_secret, verify_decision
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    host_id = str(body.get("host_id") or "").strip()
+    tool_call_id = str(body.get("tool_call_id") or "").strip()
+    action = str(body.get("action") or "").strip()
+    token = str(body.get("token") or "").strip()
+    if action not in ("allow", "deny"):
+        raise HTTPException(status_code=400, detail="action must be allow or deny")
+    secret = load_signing_secret()
+    if not secret:
+        raise HTTPException(status_code=503, detail="签名密钥不可用（未初始化）")
+    ok, reason = verify_decision(secret, token, host_id, tool_call_id, action)
+    if not ok:
+        raise HTTPException(status_code=403, detail=reason)
+    resolved = await _state.pipeline.resolve_operator_decision(
+        tool_call_id, action, operator=f"signed:{host_id[:8]}"
+    )
+    if not resolved:
+        raise HTTPException(status_code=409, detail="该事件已被处理或不存在")
+    return JSONResponse({"ok": True, "decision": action, "tool_call_id": tool_call_id})
+
+
 @router.get("/api/audit/sessions", tags=["Audit"])
 async def audit_sessions(limit: int = 100, host_id: str = None):
     rows = await _state.audit.sessions(limit, host_id)
@@ -942,6 +1006,36 @@ async def audit_session(session_id: str):
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Session not found")
     return JSONResponse(detail)
+
+
+@router.get("/api/audit/export", tags=["Audit"])
+async def audit_export(range: str = "24h", format: str = "json", host_id: str = ""):
+    """审计导出（DESIGN §15 第 8 项）：JSON 数据包或独立 HTML 报告。"""
+    windows = {"1h": 1, "24h": 24, "7d": 168}
+    hours = windows.get(range, 24)
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    sessions = await _state.audit.sessions(limit=300, host_id=host_id or None)
+    detail = []
+    for session in sessions:
+        session_id = session.get("session_id")
+        trace = await _state.audit.trace(session_id) if session_id else {}
+        detail.append({"session": session, "trace": trace})
+    integrity = await _state.audit.verify_integrity()
+    payload = build_export_payload(detail, integrity, range)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    if format == "html":
+        return Response(
+            render_audit_html(payload),
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="agentjudge-audit-{stamp}.html"'},
+        )
+    if format != "json":
+        raise HTTPException(status_code=400, detail="format must be json or html")
+    return Response(
+        dumps_json(payload),
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="agentjudge-audit-{stamp}.json"'},
+    )
 
 
 @router.get("/api/audit/eval", tags=["Audit"])
@@ -1176,6 +1270,13 @@ async def trial_run(request: Request):
         eff=eff, include_watcher=include_watcher,
     )
     return JSONResponse(result)
+
+
+@router.post("/api/system/self-check", tags=["System"])
+async def system_self_check():
+    """集中自检（DESIGN §15 第 7 项）：PG/时间/Watcher/Pointer/协议/积压/未确认/审计。"""
+    from systemcheck import run_self_check
+    return JSONResponse(await run_self_check(_state))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

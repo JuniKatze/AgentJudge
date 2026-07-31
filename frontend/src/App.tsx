@@ -12,6 +12,8 @@ import SkillReportDetail from './pages/SkillReportDetail'
 import GroupSettings from './pages/GroupSettings'
 import SystemSettings from './pages/SystemSettings'
 import Login from './pages/Login'
+import SelfCheck from './pages/SelfCheck'
+import SignedApprove from './pages/SignedApprove'
 
 function ProtectedShell() {
   const { loading, user } = useAuth()
@@ -41,6 +43,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/approve/:hostId/:toolCallId" element={<SignedApprove />} />
       <Route element={<ProtectedShell />}>
         <Route path="/" element={<Navigate to="/supervision/approvals" replace />} />
         <Route path="/reports/skills" element={<SkillReports />} />
@@ -54,6 +57,7 @@ export default function App() {
         <Route path="/settings/hosts/:id" element={<Navigate to="/settings/hosts" replace />} />
         <Route path="/settings/groups" element={<GroupSettings />} />
         <Route path="/settings/system" element={<SystemSettings />} />
+        <Route path="/settings/selfcheck" element={<SelfCheck />} />
 
         <Route path="/traffic" element={<Navigate to="/supervision/approvals" replace />} />
         <Route path="/skills" element={<Navigate to="/reports/skills" replace />} />

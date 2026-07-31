@@ -323,6 +323,53 @@ export interface WatcherDiagnosticsEntry {
   }
 }
 
+// ── 系统自检 ──
+
+export interface SelfCheckEntry {
+  key: string
+  name: string
+  status: 'ok' | 'warn' | 'fail'
+  detail: string
+  [key: string]: unknown
+}
+
+export interface SelfCheckResult {
+  checked_at: string
+  summary: { ok: number; warn: number; fail: number }
+  checks: SelfCheckEntry[]
+}
+
+// ── 通知与集成 ──
+
+export interface NotifyEmailConfig {
+  enabled: boolean
+  smtpHost: string
+  smtpPort: number
+  username: string
+  password: string
+  useTls: boolean
+  from: string
+  to: string[]
+}
+
+export interface NotifyFeishuConfig {
+  enabled: boolean
+  webhook: string
+}
+
+export interface NotifyConfig {
+  enabled: boolean
+  publicBaseUrl: string
+  email: NotifyEmailConfig
+  feishu: NotifyFeishuConfig
+}
+
+export interface SignedDecisionResult {
+  ok: boolean
+  decision?: string
+  tool_call_id?: string
+}
+
 export interface WatcherCredentialMeta {
   configured: boolean
   status?: 'active' | 'revoked' | 'missing'

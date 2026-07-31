@@ -49,3 +49,29 @@ async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
         },
     }, actor="test-operator", reason="fallback-models")
     assert config.watcher()["fallback_models"] == ["b1", "b2", "b3", "b4", "b5"]
+
+
+async def test_notify_config_persists_and_masks_secrets(config):
+    """M8 契约：通知配置可持久化，密码/webhook 在查询时掩码。"""
+    await config.update_bundle({
+        "notify": {
+            "enabled": True,
+            "publicBaseUrl": "https://aj.example.com",
+            "email": {
+                "enabled": True,
+                "smtpHost": "smtp.example.com",
+                "password": "smtp-secret",
+                "to": ["ops@example.com"],
+            },
+            "feishu": {"enabled": True, "webhook": "https://open.feishu.cn/hook/abc"},
+        },
+    }, actor="test-operator", reason="notify")
+    cfg = config.notify()
+    assert cfg["enabled"] is True
+    assert cfg["email"]["smtpHost"] == "smtp.example.com"
+    assert cfg["email"]["password"] == "smtp-secret"
+    assert cfg["feishu"]["webhook"].startswith("https://open.feishu.cn")
+
+    masked = await config.masked()
+    assert masked["notify"]["email"]["password"] == "********cret"
+    assert masked["notify"]["feishu"]["webhook"] == "********"

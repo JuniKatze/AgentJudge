@@ -142,6 +142,24 @@ DEFAULT_CONFIG: dict = {
     "ops": {
         "noViewerGraceSeconds": 20,
     },
+    "notify": {
+        "enabled": False,
+        "publicBaseUrl": "",
+        "email": {
+            "enabled": False,
+            "smtpHost": "",
+            "smtpPort": 465,
+            "username": "",
+            "password": "",
+            "useTls": True,
+            "from": "",
+            "to": [],
+        },
+        "feishu": {
+            "enabled": False,
+            "webhook": "",
+        },
+    },
 }
 
 _SEVERITIES = {"low", "medium", "high", "critical"}
@@ -305,6 +323,9 @@ class ConfigStore:
     def ops(self) -> dict:
         return self._config.get("ops", DEFAULT_CONFIG["ops"])
 
+    def notify(self) -> dict:
+        return self._config.get("notify", DEFAULT_CONFIG["notify"])
+
     def effective_for(self, group_cfg: dict | None = None) -> dict:
         global_cfg = copy.deepcopy(self._config)
         global_cfg.setdefault("watcher", {})["apiKey"] = self._watcher_api_key
@@ -330,6 +351,42 @@ class ConfigStore:
                                   int(w.get("timeout", cur.get("timeout", 10))))),
             "fallback_models": fallback_models[:5],
         })
+
+    def _apply_notify(self, n: dict) -> None:
+        """Apply the notify config patch（秘密字段按掩码保留原值）。"""
+        from setting.credentials import is_masked
+        cur = self._config.setdefault("notify", dict(DEFAULT_CONFIG["notify"]))
+        cur["enabled"] = bool(n.get("enabled", cur.get("enabled", False)))
+        cur["publicBaseUrl"] = str(n.get("publicBaseUrl", cur.get("publicBaseUrl", ""))).strip()
+
+        email = cur.setdefault("email", dict(DEFAULT_CONFIG["notify"]["email"]))
+        incoming_email = n.get("email") if isinstance(n.get("email"), dict) else {}
+        email["enabled"] = bool(incoming_email.get("enabled", email.get("enabled", False)))
+        for key in ("smtpHost", "username", "from"):
+            if key in incoming_email:
+                email[key] = str(incoming_email[key]).strip()
+        if "smtpPort" in incoming_email:
+            try:
+                email["smtpPort"] = max(1, min(65535, int(incoming_email["smtpPort"])))
+            except (TypeError, ValueError):
+                pass
+        if "useTls" in incoming_email:
+            email["useTls"] = bool(incoming_email["useTls"])
+        password = str(incoming_email.get("password", "")).strip()
+        if password and not is_masked(password):
+            email["password"] = password
+        if isinstance(incoming_email.get("to"), list):
+            email["to"] = [
+                str(addr).strip() for addr in incoming_email["to"]
+                if str(addr).strip()
+            ][:20]
+
+        feishu = cur.setdefault("feishu", dict(DEFAULT_CONFIG["notify"]["feishu"]))
+        incoming_feishu = n.get("feishu") if isinstance(n.get("feishu"), dict) else {}
+        feishu["enabled"] = bool(incoming_feishu.get("enabled", feishu.get("enabled", False)))
+        webhook = str(incoming_feishu.get("webhook", "")).strip()
+        if webhook and not is_masked(webhook):
+            feishu["webhook"] = webhook
 
     async def update_watcher(self, w: dict) -> None:
         """Apply the non-secret part of an incoming Watcher config patch."""
@@ -397,6 +454,9 @@ class ConfigStore:
                         ] = grace
                     except (TypeError, ValueError):
                         pass
+                notify = body.get("notify")
+                if isinstance(notify, dict):
+                    self._apply_notify(notify)
                 await self._persist(conn, actor, reason)
 
     def set_policy(self, p: dict) -> None:
@@ -444,6 +504,15 @@ class ConfigStore:
         )
         key = self._watcher_api_key
         w["apiKey"] = f"********{key[-4:]}" if key else ""
+        notify_cfg = cfg.setdefault("notify", dict(DEFAULT_CONFIG["notify"]))
+        email_password = str((notify_cfg.get("email") or {}).get("password") or "")
+        if email_password:
+            notify_cfg["email"]["password"] = (
+                f"********{email_password[-4:]}"
+                if len(email_password) >= 4 else "********"
+            )
+        if (notify_cfg.get("feishu") or {}).get("webhook"):
+            notify_cfg["feishu"]["webhook"] = "********"
         return cfg
 
 

@@ -120,6 +120,8 @@ class ApprovalPipeline:
         # 避免瞬间创建大量线程和模型请求，也不占用运行时审批的 Watcher 信号量。
         self._skill_ingest_sem = asyncio.Semaphore(4)
         self._approval_store = approval_store
+        # 待审批通知钩子（邮件/飞书等；由 server 注入，失败只记录不阻塞）。
+        self._notifier = None
         # 事件级版本号(统一事件权威状态):每次状态迁移单调递增,广播消息携带它,
         # 前端据「旧 version 不覆盖新状态」做乱序/回放防护。无 DB 额外往返——
         # 只缓存 _state_transition 已返回行里的 version。
@@ -153,6 +155,10 @@ class ApprovalPipeline:
 
     def configure_dlp(self, cfg: dict) -> None:
         self._dlp.configure(cfg)
+
+    def set_notifier(self, fn) -> None:
+        """注入异步通知函数：``await fn(item_context_dict)``。"""
+        self._notifier = fn
 
     def set_drain_grace(self, seconds) -> None:
         try:
@@ -357,7 +363,16 @@ class ApprovalPipeline:
             if saved is None:
                 return False
         self._register_pending_memory(tool_call_id, item)
+        if self._notifier is not None:
+            asyncio.ensure_future(self._notify_pending(tool_call_id, item))
         return True
+
+    async def _notify_pending(self, tool_call_id: str, item: dict) -> None:
+        try:
+            await self._notifier(item)
+        except Exception as exc:
+            _log.warning("approval notification failed call=%s: %r",
+                         tool_call_id[:8], exc)
 
     def _register_pending_memory(self, tool_call_id: str, item: dict) -> None:
         self._pending_asks.add(tool_call_id, item)

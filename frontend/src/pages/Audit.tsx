@@ -10,6 +10,7 @@ import {
   getAuditSession,
   getAuditSessions,
   getAuditVerify,
+  auditExportUrl,
   getEval,
   getRuleHits,
   getRules,
@@ -394,7 +395,13 @@ export default function Audit() {
   return (
     <div className="flex min-h-full bg-card" data-testid="page-audit">
       <div className="min-w-0 flex-1 p-5 md:p-7">
-        <PageHeader title="会话审计">查找历史会话，还原每次工具调用的完整裁决。</PageHeader>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <PageHeader title="会话审计">查找历史会话，还原每次工具调用的完整裁决。</PageHeader>
+          <div className="flex shrink-0 items-center gap-2 pb-1.5">
+            <a href={auditExportUrl('json', '24h')} download className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 JSON</a>
+            <a href={auditExportUrl('html', '24h')} download className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 HTML 报告</a>
+          </div>
+        </div>
 
         <div className="mb-6 flex items-center gap-1 border-b border-border">
           {([

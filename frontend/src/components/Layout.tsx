@@ -56,6 +56,7 @@ const NAV_GROUPS: Array<{
       { to: '/settings/hosts', label: '主机', icon: 'hosts' },
       { to: '/settings/groups', label: '主机组', icon: 'groups' },
       { to: '/settings/system', label: '系统', icon: 'settings' },
+      { to: '/settings/selfcheck', label: '系统自检', icon: 'pulse' },
     ],
   },
 ]
@@ -83,6 +84,7 @@ const BREAD: Record<string, BreadcrumbItem[]> = {
   '/settings/hosts': [{ label: '设置' }, { label: '主机' }],
   '/settings/groups': [{ label: '设置' }, { label: '主机组' }],
   '/settings/system': [{ label: '设置' }, { label: '系统' }],
+  '/settings/selfcheck': [{ label: '设置' }, { label: '系统自检' }],
 }
 
 function useBreadcrumb() {
