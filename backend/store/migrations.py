@@ -81,6 +81,32 @@ MIGRATIONS: list[tuple[str, str]] = [
             ON rule_versions(rule_id, version);
         """,
     ),
+    (
+        "2026-08-01-multi-operator-auth",
+        """
+        ALTER TABLE admin_user DROP CONSTRAINT IF EXISTS admin_user_id_check;
+        ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin';
+        ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
+        ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS user_id SMALLINT;
+        UPDATE admin_sessions SET user_id = 1 WHERE user_id IS NULL;
+        """,
+    ),
+    (
+        "2026-08-01-notification-attempts",
+        """
+        CREATE TABLE IF NOT EXISTS notification_attempts (
+            id           BIGSERIAL PRIMARY KEY,
+            tool_call_id TEXT NOT NULL,
+            channel      TEXT NOT NULL,
+            status       TEXT NOT NULL,
+            error        TEXT NOT NULL DEFAULT '',
+            attempt      INTEGER NOT NULL DEFAULT 1,
+            created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_attempts_call
+            ON notification_attempts(tool_call_id, id);
+        """,
+    ),
 ]
 
 

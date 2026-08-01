@@ -216,26 +216,69 @@ export default function WatcherSettings() {
       <section>
         <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">失效保护与数据流</h3>
         {policy && dlp && ops && (
-          <div className="grid gap-4 md:grid-cols-2">
-            <Field label="Watcher 不可用时">
-              <select value={policy.fallbackAction} onChange={(event) => setPolicy({ ...policy, fallbackAction: event.target.value as 'ask' | 'deny' })} className="field">
-                <option value="ask">转人工</option>
-                <option value="deny">拒绝</option>
-              </select>
-            </Field>
-            <Field label="最低自动放行置信度">
-              <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
-            </Field>
-            <Field label="无人值守宽限（秒）">
-              <input type="number" min={0} max={300} value={ops.noViewerGraceSeconds} onChange={(event) => setOps({ ...ops, noViewerGraceSeconds: Number(event.target.value) })} className="field" />
-            </Field>
-            <Field label="数据流保护">
-              <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
-                <option value="on">启用</option>
-                <option value="off">停用</option>
-              </select>
-            </Field>
-          </div>
+          <>
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="Watcher 不可用时">
+                <select value={policy.fallbackAction} onChange={(event) => setPolicy({ ...policy, fallbackAction: event.target.value as 'ask' | 'deny' })} className="field">
+                  <option value="ask">转人工</option>
+                  <option value="deny">拒绝</option>
+                </select>
+              </Field>
+              <Field label="最低自动放行置信度">
+                <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
+              </Field>
+              <Field label="无人值守宽限（秒）">
+                <input type="number" min={0} max={300} value={ops.noViewerGraceSeconds} onChange={(event) => setOps({ ...ops, noViewerGraceSeconds: Number(event.target.value) })} className="field" />
+              </Field>
+              <Field label="人工审批窗口（秒）">
+                <input type="number" min={15} max={300} value={ops.approvalWindowSeconds ?? 60} onChange={(event) => setOps({ ...ops, approvalWindowSeconds: Number(event.target.value) })} className="field" />
+              </Field>
+              <Field label="审批 SLA（秒，到期升级并再次通知）">
+                <input type="number" min={10} max={295} value={ops.approvalSlaSeconds ?? 45} onChange={(event) => setOps({ ...ops, approvalSlaSeconds: Number(event.target.value) })} className="field" />
+              </Field>
+              <Field label="数据流保护">
+                <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
+                  <option value="on">启用</option>
+                  <option value="off">停用</option>
+                </select>
+              </Field>
+            </div>
+            <div className="mt-6">
+              <div className="mb-2 flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-text">免审白名单</div>
+                  <div className="mt-0.5 text-[11px] text-text-muted">确定性规则/合约/DLP 全部放行后，命中「工具 + 参数正则」的操作自动放行（不豁免安全门，记录审计）。</div>
+                </div>
+                <button type="button" onClick={() => setOps({ ...ops, allowlist: [...(ops.allowlist || []), { tool: '*', pattern: '', reason: '' }] })} className="shrink-0 rounded-md border border-border px-2.5 py-1.5 text-xs text-text-secondary hover:border-primary hover:text-primary">添加条目</button>
+              </div>
+              {ops.allowlist?.length ? (
+                <div className="space-y-2">
+                  {ops.allowlist.map((entry, index) => (
+                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 md:grid-cols-[140px_1fr_1fr_auto]">
+                      <input value={entry.tool} onChange={(event) => {
+                        const next = [...(ops.allowlist || [])]
+                        next[index] = { ...next[index], tool: event.target.value }
+                        setOps({ ...ops, allowlist: next })
+                      }} className="field" placeholder="工具名或 *" />
+                      <input value={entry.pattern} onChange={(event) => {
+                        const next = [...(ops.allowlist || [])]
+                        next[index] = { ...next[index], pattern: event.target.value }
+                        setOps({ ...ops, allowlist: next })
+                      }} className="field font-mono" placeholder="参数正则，如 ls\\b" />
+                      <input value={entry.reason} onChange={(event) => {
+                        const next = [...(ops.allowlist || [])]
+                        next[index] = { ...next[index], reason: event.target.value }
+                        setOps({ ...ops, allowlist: next })
+                      }} className="field" placeholder="原因（写入审计）" />
+                      <button type="button" onClick={() => setOps({ ...ops, allowlist: ops.allowlist!.filter((_, i) => i !== index) })} className="rounded border border-border px-2.5 py-1.5 text-xs text-text-secondary hover:border-danger hover:text-danger">移除</button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-md border border-dashed border-border px-4 py-5 text-center text-[11px] text-text-muted">未配置白名单——所有放行都需要人工或 Watcher 判断。</div>
+              )}
+            </div>
+          </>
         )}
       </section>
 

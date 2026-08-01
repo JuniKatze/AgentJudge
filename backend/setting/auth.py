@@ -23,16 +23,20 @@ _SCRYPT_P = 1
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS admin_user (
-    id SMALLINT PRIMARY KEY CHECK (id = 1), username TEXT NOT NULL UNIQUE,
+    id SMALLSERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL, avatar_mime TEXT NOT NULL DEFAULT '',
     avatar_data BYTEA, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE admin_user DROP CONSTRAINT IF EXISTS admin_user_id_check;
+ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin';
+ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE TABLE IF NOT EXISTS admin_sessions (
     session_id UUID PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revoked_at TIMESTAMPTZ
 );
+ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS user_id SMALLINT;
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_active
     ON admin_sessions (token_hash, expires_at) WHERE revoked_at IS NULL;
 CREATE TABLE IF NOT EXISTS auth_events (
@@ -104,19 +108,25 @@ class AuthStore:
     async def is_initialized(self) -> bool:
         pool = await get_pool()
         async with pool.acquire() as conn:
-            return bool(await conn.fetchval("SELECT EXISTS(SELECT 1 FROM admin_user WHERE id=1)"))
+            return bool(await conn.fetchval("SELECT EXISTS(SELECT 1 FROM admin_user)"))
 
-    async def initialize(self, username: str, password: str) -> bool:
+    async def initialize(self, username: str, password: str,
+                         role: str = "admin") -> bool:
         username, password = validate_username(username), validate_password(password)
+        role = role if role in ("admin", "approver", "auditor") else "admin"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()
         async with pool.acquire() as conn, conn.transaction():
             await conn.execute("SELECT pg_advisory_xact_lock(61824731)")
-            if await conn.fetchval("SELECT EXISTS(SELECT 1 FROM admin_user WHERE id=1)"):
+            if await conn.fetchval("SELECT EXISTS(SELECT 1 FROM admin_user)"):
                 return False
+            user_id = await conn.fetchval(
+                "SELECT COALESCE(MAX(id), 0) + 1 FROM admin_user"
+            )
             await conn.execute(
-                "INSERT INTO admin_user (id,username,password_hash) VALUES (1,$1,$2)",
-                username, encoded,
+                "INSERT INTO admin_user (id,username,password_hash,role) "
+                "VALUES ($1,$2,$3,$4)",
+                int(user_id), username, encoded, role,
             )
         return True
 
@@ -135,6 +145,7 @@ class AuthStore:
         updated = row.get("updated_at")
         return {
             "username": str(row.get("username") or ""),
+            "role": str(row.get("role") or "admin"),
             "hasAvatar": bool(row.get("avatar_data")),
             "avatarVersion": updated.isoformat() if isinstance(updated, datetime) else str(updated or ""),
         }
@@ -142,20 +153,28 @@ class AuthStore:
     async def authenticate(self, username: str, password: str) -> dict | None:
         pool = await get_pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT * FROM admin_user WHERE id=1 AND username=$1", str(username or "").strip())
+            row = await conn.fetchrow(
+                "SELECT * FROM admin_user WHERE username=$1", str(username or "").strip()
+            )
         encoded = row["password_hash"] if row else self._dummy_hash
         valid = await asyncio.to_thread(_password_verify, str(password or ""), encoded)
-        return self._public_user(dict(row)) if row and valid else None
+        if not (row and valid):
+            return None
+        if not bool(row.get("active", True)):
+            return None
+        public = self._public_user(dict(row))
+        public["userId"] = int(row["id"])
+        return public
 
-    async def create_session(self) -> tuple[str, dict]:
+    async def create_session(self, user_id: int = 1) -> tuple[str, dict]:
         token = secrets.token_urlsafe(32)
         expires = datetime.now(timezone.utc) + timedelta(seconds=self._session_ttl)
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "INSERT INTO admin_sessions (session_id,token_hash,expires_at) "
-                "VALUES (gen_random_uuid(),$1,$2) RETURNING session_id,expires_at",
-                _token_hash(token), expires,
+                "INSERT INTO admin_sessions (session_id,token_hash,expires_at,user_id) "
+                "VALUES (gen_random_uuid(),$1,$2,$3) RETURNING session_id,expires_at",
+                _token_hash(token), expires, int(user_id),
             )
         return token, {"sessionId": str(row["session_id"]), "expiresAt": row["expires_at"].isoformat()}
 
@@ -166,15 +185,17 @@ class AuthStore:
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT s.session_id,s.expires_at,u.* FROM admin_sessions s "
-                "JOIN admin_user u ON u.id=1 WHERE s.token_hash=$1 AND s.revoked_at IS NULL "
+                "SELECT s.session_id,s.expires_at,s.user_id,u.* FROM admin_sessions s "
+                "JOIN admin_user u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL "
                 "AND s.expires_at>NOW()", token_hash,
             )
             if row and touch:
                 await conn.execute("UPDATE admin_sessions SET last_seen_at=NOW() WHERE token_hash=$1", token_hash)
         if not row:
             return None
-        return {**self._public_user(dict(row)), "sessionId": str(row["session_id"]),
+        public = self._public_user(dict(row))
+        public["userId"] = int(row["user_id"])
+        return {**public, "sessionId": str(row["session_id"]),
                 "expiresAt": row["expires_at"].isoformat(), "tokenHash": token_hash}
 
     async def revoke(self, token: str) -> str:
@@ -188,46 +209,129 @@ class AuthStore:
             )
         return str(session_id or "")
 
-    async def profile(self) -> dict | None:
+    async def profile(self, user_id: int = 1) -> dict | None:
         pool = await get_pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT * FROM admin_user WHERE id=1")
+            row = await conn.fetchrow("SELECT * FROM admin_user WHERE id=$1", int(user_id))
         return self._public_user(dict(row)) if row else None
 
-    async def avatar(self) -> tuple[bytes, str, str] | None:
+    async def avatar(self, user_id: int = 1) -> tuple[bytes, str, str] | None:
         pool = await get_pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow("SELECT avatar_data,avatar_mime,updated_at FROM admin_user WHERE id=1")
+            row = await conn.fetchrow(
+                "SELECT avatar_data,avatar_mime,updated_at FROM admin_user WHERE id=$1",
+                int(user_id),
+            )
         if not row or not row["avatar_data"]:
             return None
         return bytes(row["avatar_data"]), row["avatar_mime"], row["updated_at"].isoformat()
 
-    async def update_profile(self, username: str, avatar_data: bytes | None = None,
+    async def update_profile(self, user_id: int, username: str,
+                             avatar_data: bytes | None = None,
                              avatar_mime: str = "", remove_avatar: bool = False) -> dict:
         username = validate_username(username)
         pool = await get_pool()
         async with pool.acquire() as conn:
             if remove_avatar:
-                await conn.execute("UPDATE admin_user SET username=$1,avatar_data=NULL,avatar_mime='',updated_at=NOW() WHERE id=1", username)
+                await conn.execute("UPDATE admin_user SET username=$1,avatar_data=NULL,avatar_mime='',updated_at=NOW() WHERE id=$2", username, int(user_id))
             elif avatar_data is not None:
-                await conn.execute("UPDATE admin_user SET username=$1,avatar_data=$2,avatar_mime=$3,updated_at=NOW() WHERE id=1", username, avatar_data, avatar_mime)
+                await conn.execute("UPDATE admin_user SET username=$1,avatar_data=$2,avatar_mime=$3,updated_at=NOW() WHERE id=$4", username, avatar_data, avatar_mime, int(user_id))
             else:
-                await conn.execute("UPDATE admin_user SET username=$1,updated_at=NOW() WHERE id=1", username)
-        return (await self.profile()) or {}
+                await conn.execute("UPDATE admin_user SET username=$1,updated_at=NOW() WHERE id=$2", username, int(user_id))
+        return (await self.profile(user_id)) or {}
 
-    async def change_password(self, token: str, current_password: str, new_password: str) -> bool:
-        profile = await self.profile()
+    async def change_password(self, token: str, current_password: str,
+                              new_password: str) -> bool:
+        current = await self.session(token, touch=False)
+        if not current:
+            return False
+        profile = await self.profile(current["userId"])
         if not profile or not await self.authenticate(profile["username"], current_password):
             return False
         encoded = await asyncio.to_thread(_password_hash, validate_password(new_password))
         pool = await get_pool()
         async with pool.acquire() as conn, conn.transaction():
-            await conn.execute("UPDATE admin_user SET password_hash=$1,updated_at=NOW() WHERE id=1", encoded)
             await conn.execute(
-                "UPDATE admin_sessions SET revoked_at=NOW() WHERE token_hash<>$1 AND revoked_at IS NULL",
-                _token_hash(token),
+                "UPDATE admin_user SET password_hash=$1,updated_at=NOW() WHERE id=$2",
+                encoded, int(current["userId"]),
+            )
+            await conn.execute(
+                "UPDATE admin_sessions SET revoked_at=NOW() "
+                "WHERE user_id=$1 AND token_hash<>$2 AND revoked_at IS NULL",
+                int(current["userId"]), _token_hash(token),
             )
         return True
+
+    # ── 多审批人管理（仅 admin）──────────────────────────────────────────────
+
+    async def list_users(self) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id,username,role,active,created_at,updated_at "
+                "FROM admin_user ORDER BY id"
+            )
+        out = []
+        for row in rows:
+            item = self._public_user(dict(row))
+            item["userId"] = int(row["id"])
+            item["active"] = bool(row["active"])
+            out.append(item)
+        return out
+
+    async def create_user(self, username: str, password: str,
+                          role: str = "approver") -> dict | None:
+        username, password = validate_username(username), validate_password(password)
+        role = role if role in ("admin", "approver", "auditor") else "approver"
+        encoded = await asyncio.to_thread(_password_hash, password)
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            user_id = await conn.fetchval(
+                "SELECT COALESCE(MAX(id), 0) + 1 FROM admin_user"
+            )
+            row = await conn.fetchrow(
+                "INSERT INTO admin_user (id,username,password_hash,role) "
+                "VALUES ($1,$2,$3,$4) RETURNING id",
+                int(user_id), username, encoded, role,
+            )
+        if row is None:
+            return None
+        profile = await self.profile(int(row["id"]))
+        if profile is None:
+            return None
+        profile["userId"] = int(row["id"])
+        profile["active"] = True
+        return profile
+
+    async def set_active(self, user_id: int, active: bool) -> bool:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                "UPDATE admin_user SET active=$2, updated_at=NOW() WHERE id=$1",
+                int(user_id), bool(active),
+            )
+            if not bool(active):
+                await conn.execute(
+                    "UPDATE admin_sessions SET revoked_at=NOW() "
+                    "WHERE user_id=$1 AND revoked_at IS NULL", int(user_id),
+                )
+        return int(result.split()[-1]) > 0
+
+    async def reset_password(self, user_id: int, new_password: str) -> bool:
+        encoded = await asyncio.to_thread(
+            _password_hash, validate_password(new_password)
+        )
+        pool = await get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            result = await conn.execute(
+                "UPDATE admin_user SET password_hash=$1,updated_at=NOW() WHERE id=$2",
+                encoded, int(user_id),
+            )
+            await conn.execute(
+                "UPDATE admin_sessions SET revoked_at=NOW() "
+                "WHERE user_id=$1 AND revoked_at IS NULL", int(user_id),
+            )
+        return int(result.split()[-1]) > 0
 
     async def record_event(self, event: str, username: str = "", remote_addr: str = "",
                            detail: str = "", **_ignored) -> None:

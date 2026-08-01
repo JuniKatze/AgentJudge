@@ -17,6 +17,12 @@ export function DashProvider({ children }: { children: ReactNode }) {
     if (msg.type === 'approval_conflict') {
       toast(msg.resolvedBy ? `该审批已由 ${msg.resolvedBy} 处理` : '该审批已经被处理', 'info')
     }
+    if (msg.type === 'approval_error') {
+      toast(msg.message || '审批提交失败', 'error')
+    }
+    if (msg.type === 'approval_escalated') {
+      toast('审批 SLA 到期，已升级并再次通知', 'info')
+    }
     if (msg.type === 'approval_resolved' && [user?.username, 'operator', 'local-dashboard', 'dashboard-token'].includes(msg.decidedBy || '')) {
       const action = msg.decision === 'allow' ? '允许' : '拒绝'
       if (msg.deliveryApplied === false) toast(`${action}已提交，但 OpenClaw 未确认应用`, 'error')
@@ -28,10 +34,10 @@ export function DashProvider({ children }: { children: ReactNode }) {
     dispatch(msg)
   }, [queryClient, user?.username]))
 
-  const sendDecision = useCallback((toolCallId: string, decision: 'allow' | 'refuse') => {
+  const sendDecision = useCallback((toolCallId: string, decision: 'allow' | 'refuse', reason?: string) => {
     // The backend binds transport to the host captured with the original
     // approval request; the browser never supplies a routing target.
-    send({ type: 'approval_decision', toolCallId, decision })
+    send({ type: 'approval_decision', toolCallId, decision, reason: reason || '' })
   }, [send])
 
   return (

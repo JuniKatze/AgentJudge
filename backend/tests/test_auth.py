@@ -39,7 +39,7 @@ async def test_profile_avatar_and_password_change_keep_only_current_session():
     other_token, _ = await store.create_session()
 
     updated = await store.update_profile(
-        "root-admin", avatar_data=b"test-image", avatar_mime="image/png"
+        1, "root-admin", avatar_data=b"test-image", avatar_mime="image/png"
     )
     assert updated["username"] == "root-admin"
     assert updated["hasAvatar"] is True
@@ -53,7 +53,7 @@ async def test_profile_avatar_and_password_change_keep_only_current_session():
     assert await store.session(current_token) is not None
     assert await store.session(other_token) is None
 
-    removed = await store.update_profile("root-admin", remove_avatar=True)
+    removed = await store.update_profile(1, "root-admin", remove_avatar=True)
     assert removed["hasAvatar"] is False
     assert await store.avatar() is None
 

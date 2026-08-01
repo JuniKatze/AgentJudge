@@ -13,6 +13,7 @@ import {
 } from '../lib/api'
 import type { ActiveRule, PromotionAdvice, RuleCandidate, RuleExplanation } from '../lib/types'
 import { toast } from '../lib/toast-store'
+import { useAuth } from '../lib/auth-context'
 
 type Stage = 'candidate' | 'shadow' | 'active' | 'rejected' | 'retired'
 
@@ -119,6 +120,8 @@ function RuleMeta({ rule }: { rule: RuleCandidate | ActiveRule }) {
 
 export default function RuleGovernance() {
   const queryClient = useQueryClient()
+  const { user } = useAuth()
+  const canAdmin = !user?.role || user.role === 'admin'
   const [stage, setStage] = useState<Stage>('candidate')
   const [groupId, setGroupId] = useState('')
   const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups })
@@ -231,7 +234,8 @@ export default function RuleGovernance() {
             </div>
 
             <div className="flex flex-wrap gap-2 lg:justify-end">
-              {stage === 'candidate' && (
+              {!canAdmin && <span className="flex items-center text-[11px] text-text-muted">只读</span>}
+              {canAdmin && stage === 'candidate' && (
                 <>
                   <Btn
                     size="sm"
@@ -241,7 +245,7 @@ export default function RuleGovernance() {
                   <Btn size="sm" variant="ghost" onClick={() => reject.mutate(rule.id)}>拒绝</Btn>
                 </>
               )}
-              {stage === 'shadow' && (
+              {canAdmin && stage === 'shadow' && (
                 <>
                   <Btn size="sm" variant="ghost" onClick={() => falsePositive.mutate(rule.id)} disabled={falsePositive.isPending && falsePositive.variables === rule.id}>
                     {falsePositive.isPending && falsePositive.variables === rule.id ? '记录中' : '误报'}
@@ -251,7 +255,7 @@ export default function RuleGovernance() {
                   <Btn size="sm" variant="ghost" onClick={() => reject.mutate(rule.id)}>拒绝</Btn>
                 </>
               )}
-              {stage === 'active' && <Btn size="sm" onClick={() => retire.mutate(rule.id)}>退役</Btn>}
+              {canAdmin && stage === 'active' && <Btn size="sm" onClick={() => retire.mutate(rule.id)}>退役</Btn>}
             </div>
           </article>
         ))}

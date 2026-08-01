@@ -13,6 +13,7 @@ AgentJudge 的设计事实源是根目录 [DESIGN.md](../DESIGN.md)；本文目�
 | [api-reference.md](./api-reference.md) | 集成开发者 | 每个 API 怎么调、请求/响应长什么样 |
 | [runbook.md](./runbook.md) | 运维 | 上线后怎么巡检、处置故障、轮换密钥、备份恢复 |
 | [security-checklist.md](./security-checklist.md) | 安全/合规/验收 | 部署与交付前逐项自查 |
+| [acceptance.md](./acceptance.md) | 验收/交付 | 审批能力增强的逐项验收步骤与预期结果 |
 
 ## 怎么选
 

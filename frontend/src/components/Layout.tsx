@@ -136,6 +136,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const bc = useBreadcrumb()
+  const canAdmin = !user?.role || user.role === 'admin'
+  const visibleGroups = NAV_GROUPS.filter((group) => group.id !== 'settings' || canAdmin)
 
   useEffect(() => {
     const onResize = () => {
@@ -204,7 +206,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3.5" aria-label="主导航">
-          {NAV_GROUPS.map((group, index) => {
+          {visibleGroups.map((group, index) => {
             const visibleItems = group.items
             const groupActive = pathname.startsWith(group.pathPrefix)
             const groupCollapsed = navGroupsCollapsed[group.id]
@@ -307,7 +309,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <span className="hidden max-w-32 truncate sm:inline">{user?.username || 'admin'}</span>
                 <Icon name="chevron-down" size={11} />
               </button>
-              {accountOpen && <div className="absolute right-0 top-10 w-52 rounded-md border border-border bg-card p-2 text-xs shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[10px] text-text-muted">管理员账户</div></div><NavLink to="/settings/system" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与系统设置</NavLink><button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
+              {accountOpen && <div className="absolute right-0 top-10 w-52 rounded-md border border-border bg-card p-2 text-xs shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[10px] text-text-muted">{user?.role === 'approver' ? '审批人' : user?.role === 'auditor' ? '审计只读' : '管理员'}</div></div>{canAdmin && <NavLink to="/settings/system" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与系统设置</NavLink>}<button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
             </div>
           </div>
         </header>

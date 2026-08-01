@@ -1,9 +1,12 @@
 // ── Host ──
 
 export interface AdminUser {
+  userId?: number
   username: string
   hasAvatar: boolean
   avatarVersion: string
+  role?: 'admin' | 'approver' | 'auditor'
+  active?: boolean
 }
 
 export interface Host {
@@ -209,6 +212,19 @@ export interface ApprovalConflictMsg {
   resolvedBy?: string
 }
 
+export interface ApprovalEscalatedMsg {
+  type: 'approval_escalated'
+  toolCallId: string
+  hostId: string
+  reason?: string
+}
+
+export interface ApprovalErrorMsg {
+  type: 'approval_error'
+  toolCallId: string
+  message: string
+}
+
 export interface RuleShadowMatchMsg {
   type: 'rule_shadow_match'
   hostId: string
@@ -245,6 +261,8 @@ export type WsMessage =
   | DataflowEdgeMsg
   | CoexistWarningMsg
   | ApprovalConflictMsg
+  | ApprovalEscalatedMsg
+  | ApprovalErrorMsg
   | RuleShadowMatchMsg
   | SkillSyncedMsg
   | SkillRemovedMsg
@@ -380,6 +398,9 @@ export interface WatcherCredentialMeta {
 
 export interface OpsConfig {
   noViewerGraceSeconds: number
+  approvalWindowSeconds?: number
+  approvalSlaSeconds?: number
+  allowlist?: Array<{ tool: string; pattern: string; reason: string }>
 }
 
 export interface DlpConfig {

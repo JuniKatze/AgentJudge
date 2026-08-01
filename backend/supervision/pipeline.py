@@ -12,6 +12,7 @@ testable in isolation from any transport.
 import asyncio
 import inspect
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -57,6 +58,7 @@ _DEFAULT_APPROVAL_TIMEOUT_MS = 20_000
 _WATCHER_PHASE_MAX_SECONDS = 10.0
 _OPERATOR_TRANSITION_RESERVE_SECONDS = 2.0
 _OPERATOR_WINDOW_SECONDS = 60.0
+_OPERATOR_WINDOW_MAX_SECONDS = 300.0
 _TRANSPORT_RESERVE_SECONDS = 1.0
 
 
@@ -96,6 +98,7 @@ class ApprovalPipeline:
         self._drain_grace = 20.0
         self._drain_task: asyncio.Task | None = None
         self._expiry_tasks: dict[str, asyncio.Task] = {}
+        self._sla_tasks: dict[str, asyncio.Task] = {}
         self._resolve = host_resolver or (lambda _hid: {
             "watcher": {}, "policy": {}, "dlp": {},
             "rules_disabled": set(), "rules_added": [],
@@ -124,6 +127,10 @@ class ApprovalPipeline:
         self._notifier = None
         # 实时广播脱敏（DESIGN 14.3 第 5 项）：展示通道掩码，审计仍存原始事实。
         self._mask_broadcast = True
+        # 审批运营参数（DESIGN §15 建议项）
+        self._operator_window_seconds = _OPERATOR_WINDOW_SECONDS
+        self._sla_seconds = 45.0
+        self._allowlist: list[dict] = []
         # 事件级版本号(统一事件权威状态):每次状态迁移单调递增,广播消息携带它,
         # 前端据「旧 version 不覆盖新状态」做乱序/回放防护。无 DB 额外往返——
         # 只缓存 _state_transition 已返回行里的 version。
@@ -164,6 +171,55 @@ class ApprovalPipeline:
 
     def set_masking(self, enabled: bool) -> None:
         self._mask_broadcast = bool(enabled)
+
+    def set_operator_window(self, seconds: float) -> None:
+        try:
+            self._operator_window_seconds = min(
+                _OPERATOR_WINDOW_MAX_SECONDS, max(15.0, float(seconds))
+            )
+        except (TypeError, ValueError):
+            pass
+
+    def set_sla_seconds(self, seconds: float) -> None:
+        try:
+            self._sla_seconds = min(
+                self._operator_window_seconds - 5.0, max(10.0, float(seconds))
+            )
+        except (TypeError, ValueError):
+            pass
+
+    def set_allowlist(self, entries: list[dict]) -> None:
+        cleaned = []
+        for entry in entries or []:
+            if not isinstance(entry, dict):
+                continue
+            tool = str(entry.get("tool") or "*")
+            pattern = str(entry.get("pattern") or "")
+            if not pattern:
+                continue
+            try:
+                re.compile(pattern)
+            except re.error:
+                continue
+            cleaned.append({
+                "tool": tool,
+                "pattern": pattern,
+                "reason": str(entry.get("reason") or "")[:200],
+            })
+        self._allowlist = cleaned
+
+    def _match_allowlist(self, tool_name: str, args_text: str) -> dict | None:
+        """免审白名单：确定性门全部放行后，命中即自动放行（不豁免规则/合约/DLP）。"""
+        for entry in self._allowlist:
+            selector = entry.get("tool") or "*"
+            if selector not in ("", "*", tool_name):
+                continue
+            try:
+                if re.compile(entry["pattern"]).search(args_text):
+                    return entry
+            except re.error:
+                continue
+        return None
 
     def _mask_event(self, data: dict) -> dict:
         """广播前脱敏：参数结构掩码，prompt/output 长串截断。"""
@@ -394,6 +450,13 @@ class ApprovalPipeline:
 
     def _register_pending_memory(self, tool_call_id: str, item: dict) -> None:
         self._pending_asks.add(tool_call_id, item)
+        sla_seconds = max(1.0, self._sla_seconds)
+        old_sla = self._sla_tasks.pop(tool_call_id, None)
+        if old_sla and not old_sla.done():
+            old_sla.cancel()
+        self._sla_tasks[tool_call_id] = asyncio.create_task(
+            self._escalate_pending(tool_call_id, sla_seconds)
+        )
         deadline = item.get("_deadline_mono")
         if deadline is not None:
             old = self._expiry_tasks.pop(tool_call_id, None)
@@ -439,10 +502,38 @@ class ApprovalPipeline:
             if current is asyncio.current_task():
                 self._expiry_tasks.pop(tool_call_id, None)
 
+    async def _escalate_pending(self, tool_call_id: str, delay: float) -> None:
+        """SLA 升级：窗口内无人认领时广播升级并再次通知（仍无人则按硬时限 fail-closed）。"""
+        try:
+            await asyncio.sleep(delay)
+            item = self._pending_asks.get(tool_call_id)
+            if item is None or item.get("_escalated"):
+                return
+            item["_escalated"] = True
+            host_id = str(item.get("host_id") or "")
+            await self._hub.broadcast({
+                "type": "approval_escalated",
+                "toolCallId": tool_call_id,
+                "hostId": host_id,
+                "reason": "审批 SLA 到期，等待更高级处理",
+                **self._version_field(host_id, tool_call_id),
+            })
+            if self._notifier is not None:
+                asyncio.ensure_future(self._notify_pending(tool_call_id, item))
+        except asyncio.CancelledError:
+            return
+        finally:
+            current = self._sla_tasks.get(tool_call_id)
+            if current is asyncio.current_task():
+                self._sla_tasks.pop(tool_call_id, None)
+
     def _cancel_expiry(self, tool_call_id: str) -> None:
         task = self._expiry_tasks.pop(tool_call_id, None)
         if task and task is not asyncio.current_task() and not task.done():
             task.cancel()
+        sla = self._sla_tasks.pop(tool_call_id, None)
+        if sla and sla is not asyncio.current_task() and not sla.done():
+            sla.cancel()
 
     @staticmethod
     def _elapsed_ms(context: dict) -> int | None:
@@ -545,7 +636,10 @@ class ApprovalPipeline:
                 _log.warning("decision delivery audit failed: %r", exc)
         return receipt
 
-    async def _open_operator_window(self, host_id: str, tool_call_id: str) -> dict:
+    async def _open_operator_window(
+        self, host_id: str, tool_call_id: str,
+        timeout_seconds: float | None = None,
+    ) -> dict:
         """Ask Pointer to replace its analysis deadline with a human deadline.
 
         Older transport test doubles do not implement the staged protocol; in
@@ -557,8 +651,12 @@ class ApprovalPipeline:
         if open_window is None:
             return {"acknowledged": None, "applied": None, "reason": "legacy_transport"}
         try:
+            window_seconds = (
+                self._operator_window_seconds
+                if timeout_seconds is None else timeout_seconds
+            )
             return await open_window(
-                host_id, tool_call_id, timeout_seconds=_OPERATOR_WINDOW_SECONDS
+                host_id, tool_call_id, timeout_seconds=window_seconds
             )
         except Exception as exc:
             _log.warning("operator window failed host=%s call=%s: %r",
@@ -574,7 +672,7 @@ class ApprovalPipeline:
         window_applied = window.get("applied")
         operator_deadline_at = str(window.get("deadlineAt") or "")
         operator_timeout_ms = int(
-            window.get("timeoutMs") or (_OPERATOR_WINDOW_SECONDS * 1000)
+            window.get("timeoutMs") or (self._operator_window_seconds * 1000)
         )
 
         # Production transport must confirm the new deadline. Exposing buttons
@@ -632,6 +730,7 @@ class ApprovalPipeline:
                 **self._version_field(host_id, tool_call_id),
             })
             return False
+        ask_context["_last_analysis"] = analysis
         await self._hub.broadcast({
             "type": "approval_analysis", "toolCallId": tool_call_id,
             "hostId": host_id,
@@ -642,6 +741,66 @@ class ApprovalPipeline:
             "operatorDeadlineAt": operator_deadline_at or None,
             "llm_analysis": analysis,
             **({"rule": rule} if rule else {}),
+            **self._version_field(host_id, tool_call_id),
+        })
+        return True
+
+    async def extend_operator_window(
+        self, tool_call_id: str, extra_seconds: int = 30
+    ) -> bool:
+        """给待审批事件延长人工窗口（有上限），并广播新截止时间。"""
+        ask_info = self._pending_asks.get(tool_call_id)
+        if ask_info is None:
+            return False
+        host_id = str(ask_info.get("host_id") or "")
+        remaining = max(0.0, float(ask_info.get("_deadline_mono") or 0) - time.monotonic())
+        new_timeout = min(
+            _OPERATOR_WINDOW_MAX_SECONDS,
+            remaining + max(5, min(300, int(extra_seconds))),
+        )
+        window = await self._open_operator_window(
+            host_id, tool_call_id, timeout_seconds=new_timeout
+        )
+        if window.get("applied") is not True:
+            return False
+        deadline_at = str(window.get("deadlineAt") or "")
+        timeout_ms = int(window.get("timeoutMs") or new_timeout * 1000)
+        ask_info["_deadline_at"] = deadline_at
+        ask_info["_deadline_mono"] = time.monotonic() + max(
+            0.1, timeout_ms / 1000.0 - _TRANSPORT_RESERVE_SECONDS
+        )
+        # 重置到期任务与 SLA 升级计时（保留已升级标记，避免重复通知）。
+        old = self._expiry_tasks.pop(tool_call_id, None)
+        if old and not old.done():
+            old.cancel()
+        self._expiry_tasks[tool_call_id] = asyncio.create_task(
+            self._expire_pending(
+                tool_call_id,
+                max(0.0, float(ask_info["_deadline_mono"]) - time.monotonic()),
+            )
+        )
+        if ask_info.get("_escalated"):
+            ask_info["_escalated"] = False
+            self._sla_tasks[tool_call_id] = asyncio.create_task(
+                self._escalate_pending(tool_call_id, max(1.0, self._sla_seconds))
+            )
+        await self._state_transition(
+            host_id, tool_call_id, "pending_operator", deadline_at=deadline_at
+        )
+        await self._hub.broadcast({
+            "type": "approval_analysis",
+            "toolCallId": tool_call_id,
+            "hostId": host_id,
+            "operatorWindowExtended": True,
+            "operatorTimeoutSeconds": timeout_ms // 1000,
+            "operatorDeadlineAt": deadline_at or None,
+            "llm_analysis": ask_info.get("_last_analysis") or {
+                "decision": "ask",
+                "reason": str(ask_info.get("llmReason") or ""),
+                "severity": str(ask_info.get("severity") or "medium"),
+                "confidence": float(ask_info.get("confidence") or 0),
+                "signals": ask_info.get("signals") or [],
+            },
             **self._version_field(host_id, tool_call_id),
         })
         return True
@@ -1216,6 +1375,35 @@ class ApprovalPipeline:
             )
             return
 
+        # 2.8) 免审白名单（管理员配置）：确定性门全部放行后，命中即自动放行。
+        #      不豁免规则/合约/DLP；放行记审计，可随时在配置中撤回。
+        allow_entry = self._match_allowlist(tool_name, args_text)
+        if allow_entry is not None:
+            reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
+            await self._audit_record({
+                **actx, "rule_hit": None,
+                "watcher_decision": None, "severity": "low", "confidence": None,
+                "watcher_reason": None, "watcher_reasoning": None,
+                "final_action": "allow", "final_reason": reason,
+                "decided_by": "allowlist",
+            })
+            receipt = await self._deliver_decision(
+                host_id, tool_call_id, "allow", reason
+            )
+            self._dlp.observe(session_id, tool_name, args_text, tool_call_id,
+                              cfg=eff.get("dlp", {}))
+            await self._hub.broadcast({
+                "type": "approval_resolved", "toolCallId": tool_call_id,
+                "hostId": host_id, "decision": "allow", "reason": reason,
+                "auto": True, "decidedBy": "allowlist",
+                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+                "deliveryApplied": bool(receipt.get("applied")),
+                "deliveryReason": str(receipt.get("reason") or ""),
+                "durationMs": self._elapsed_ms(actx),
+                **self._version_field(host_id, tool_call_id),
+            })
+            return
+
         # 3) Run LLM evaluation (throttled by the watcher's semaphore)
         wcfg = eff.get("watcher", {})
         remaining = deadline_mono - time.monotonic()
@@ -1658,7 +1846,8 @@ class ApprovalPipeline:
 
     # ── Operator decision arriving from a browser viewer ──
     async def resolve_operator_decision(
-        self, tool_call_id: str, decision: str, operator: str = "operator"
+        self, tool_call_id: str, decision: str, operator: str = "operator",
+        reason: str = "",
     ) -> bool:
         ask_info, winner = self._pending_asks.claim(tool_call_id, operator)
         self._cancel_expiry(tool_call_id)
@@ -1677,8 +1866,14 @@ class ApprovalPipeline:
         host_id = ask_info.get("host_id", "")
         norm = _ACTION_NORM.get(decision, "deny")
         decision = "allow" if norm == "allow" else "refuse"
+        note = str(reason or "").strip()
+        if note:
+            ask_info["operator_note"] = note[:500]
+        audit_reason = f"[{operator}] {decision}"
+        if note:
+            audit_reason += f" · {note[:300]}"
         audit_ok = await self._audit_resolve_ask(
-            ask_info, norm, f"[{operator}] {decision}", operator
+            ask_info, norm, audit_reason, operator
         )
         if norm == "allow" and not audit_ok:
             norm = "deny"

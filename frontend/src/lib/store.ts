@@ -6,6 +6,7 @@ export interface LlmAnalysis {
   reasoning?: string
   severity?: string
   confidence?: number
+  askLevel?: string
   signals?: string[]
   policyAdjusted?: boolean
   watcherDecision?: string
@@ -59,6 +60,7 @@ export interface ToolEvent {
   deliveryAcknowledged?: boolean
   deliveryApplied?: boolean
   deliveryReason?: string
+  escalated?: boolean
   receivedAt?: number
   violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
   createdAt: number
@@ -186,7 +188,7 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
         items: state.items.map((it) => {
           if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
           if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
-          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
+          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, askLevel: a.askLevel, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
         }),
       }
     }
@@ -250,11 +252,22 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
       return state
 
     case 'approval_conflict':
+    case 'approval_error':
     case 'rule_shadow_match':
     case 'skill_synced':
     case 'skill_removed':
       // Notification-only messages; query-backed pages refresh independently.
       return state
+
+    case 'approval_escalated':
+      return {
+        ...state,
+        items: state.items.map((it) =>
+          it.kind === 'tool' && it.toolCallId === msg.toolCallId
+            ? { ...it, escalated: true }
+            : it,
+        ),
+      }
 
     default:
       return state

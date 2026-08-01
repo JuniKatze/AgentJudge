@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
-import { adminAvatarUrl, changeAdminPassword, updateAdminProfile } from '../../lib/api'
+import { adminAvatarUrl, changeAdminPassword, createUser, listUsers, resetUserPassword, updateAdminProfile, updateUserActive } from '../../lib/api'
 import { useAuth } from '../../lib/auth-context'
+import type { AdminUser } from '../../lib/types'
 import { PasswordField } from './shared'
 
 export default function AccountSettings() {
@@ -18,12 +19,62 @@ export default function AccountSettings() {
   const [passwordSaving, setPasswordSaving] = useState(false)
   const [passwordNotice, setPasswordNotice] = useState('')
   const [passwordError, setPasswordError] = useState('')
+  const [users, setUsers] = useState<AdminUser[]>([])
+  const [newUsername, setNewUsername] = useState('')
+  const [newUserPassword, setNewUserPassword] = useState('')
+  const [newRole, setNewRole] = useState<'approver' | 'auditor'>('approver')
+  const [userNotice, setUserNotice] = useState('')
+  const [userError, setUserError] = useState('')
+  const isAdmin = !auth.user?.role || auth.user.role === 'admin'
 
   useEffect(() => {
     setAdminUsername(auth.user?.username || '')
     setAvatarDataUrl('')
     setRemoveAvatar(false)
   }, [auth.user?.username, auth.user?.avatarVersion])
+
+  const refreshUsers = async () => {
+    try {
+      const result = await listUsers()
+      setUsers(result.users)
+    } catch {
+      // 非管理员或无权限时静默
+    }
+  }
+
+  useEffect(() => {
+    if (isAdmin) void refreshUsers()
+  }, [isAdmin])
+
+  const createUserNow = async () => {
+    setUserNotice('')
+    setUserError('')
+    try {
+      await createUser(newUsername, newUserPassword, newRole)
+      setNewUsername('')
+      setNewUserPassword('')
+      setUserNotice('已创建审批人')
+      await refreshUsers()
+    } catch (error) {
+      setUserError(error instanceof Error ? error.message : '创建失败')
+    }
+  }
+
+  const toggleActive = async (userId: number, active: boolean) => {
+    await updateUserActive(userId, active)
+    await refreshUsers()
+  }
+
+  const resetPassword = async (userId: number) => {
+    const password = window.prompt('为该用户设置新密码（至少 8 位）')
+    if (!password) return
+    try {
+      await resetUserPassword(userId, password)
+      setUserNotice('密码已重置')
+    } catch (error) {
+      setUserError(error instanceof Error ? error.message : '重置失败')
+    }
+  }
 
   const chooseAvatar = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
@@ -134,6 +185,66 @@ export default function AccountSettings() {
           </form>
         </div>
       </section>
+
+      {isAdmin && (
+        <section>
+          <div className="mb-4">
+            <h3 className="text-sm font-semibold text-text">审批人管理</h3>
+            <p className="mt-1 text-xs text-text-muted">创建审批人（可处理待审批）或审计只读账户；管理员拥有全部权限。停用会立即使其会话失效。</p>
+          </div>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[520px] text-xs">
+              <thead>
+                <tr className="border-b border-border bg-surface-2 text-left text-text-secondary">
+                  <th className="px-3 py-2.5 font-medium">用户名</th>
+                  <th className="px-3 py-2.5 font-medium">角色</th>
+                  <th className="px-3 py-2.5 font-medium">状态</th>
+                  <th className="px-3 py-2.5 font-medium">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.userId} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2.5 text-text">{user.username}</td>
+                    <td className="px-3 py-2.5 text-text-secondary">
+                      {user.role === 'admin' ? '管理员' : user.role === 'approver' ? '审批人' : '审计只读'}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${user.active === false ? 'bg-surface-2 text-text-muted' : 'bg-success-light text-signal-green'}`}>
+                        {user.active === false ? '已停用' : '启用'}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="flex items-center gap-2">
+                        {user.role !== 'admin' && (
+                          <button type="button" onClick={() => void toggleActive(user.userId!, user.active === false)} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">
+                            {user.active === false ? '启用' : '停用'}
+                          </button>
+                        )}
+                        {user.userId !== auth.user?.userId && (
+                          <button type="button" onClick={() => void resetPassword(user.userId!)} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">重置密码</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-4 grid gap-3 rounded-lg border border-border bg-surface-1 p-4 md:grid-cols-[1fr_1fr_150px_auto] md:items-end">
+            <label className="text-xs text-text-secondary"><span className="mb-1.5 block">用户名</span><input value={newUsername} onChange={(event) => setNewUsername(event.target.value)} className="field" placeholder="如 ops-zhang" /></label>
+            <label className="text-xs text-text-secondary"><span className="mb-1.5 block">初始密码</span><input type="password" value={newUserPassword} onChange={(event) => setNewUserPassword(event.target.value)} className="field" placeholder="至少 8 位" /></label>
+            <label className="text-xs text-text-secondary"><span className="mb-1.5 block">角色</span>
+              <select value={newRole} onChange={(event) => setNewRole(event.target.value as 'approver' | 'auditor')} className="field">
+                <option value="approver">审批人</option>
+                <option value="auditor">审计只读</option>
+              </select>
+            </label>
+            <button type="button" disabled={newUsername.trim().length < 2 || newUserPassword.length < 8} onClick={() => void createUserNow()} className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50">创建账户</button>
+          </div>
+          {(userNotice || userError) && <div className={`mt-3 text-xs ${userError ? 'text-danger' : 'text-success'}`}>{userError || userNotice}</div>}
+        </section>
+      )}
     </div>
   )
 }

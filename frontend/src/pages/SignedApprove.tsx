@@ -12,6 +12,7 @@ export default function SignedApprove() {
   const [submitting, setSubmitting] = useState(false)
   const [done, setDone] = useState<'allow' | 'deny' | 'error' | null>(null)
   const [error, setError] = useState('')
+  const [reason, setReason] = useState('')
 
   const invalid = !hostId || !toolCallId || !token || !action || !['allow', 'deny'].includes(action)
 
@@ -24,6 +25,7 @@ export default function SignedApprove() {
         tool_call_id: toolCallId || '',
         action: decision,
         token,
+        reason: decision === 'allow' ? reason.trim() : '',
       })
       setDone(decision)
       toast(`已提交${decision === 'allow' ? '允许' : '拒绝'}，等待 Pointer 确认执行`, 'ok')
@@ -67,9 +69,15 @@ export default function SignedApprove() {
             <p className="mt-3 text-xs leading-5 text-text-muted">
               该链接为一次性签名审批入口，24 小时内有效，只作用于上面这一条待审批事件。
             </p>
+            {action === 'allow' && (
+              <label className="mt-3 block text-xs text-text-secondary">
+                <span className="mb-1.5 block">放行理由（必填，将写入审计）</span>
+                <textarea autoFocus value={reason} onChange={(event) => setReason(event.target.value)} rows={3} className="field" placeholder="说明为什么允许这次操作" />
+              </label>
+            )}
             {error && <p className="mt-3 rounded-md bg-danger-light px-3 py-2 text-xs leading-5 text-signal-red">{error}</p>}
             <div className="mt-5 flex gap-3">
-              <Btn variant="solid" disabled={submitting} className="flex-1" onClick={() => void submit('allow')}>
+              <Btn variant="solid" disabled={submitting || (action === 'allow' && !reason.trim())} className="flex-1" onClick={() => void submit('allow')}>
                 {submitting && action === 'allow' ? '提交中…' : '允许执行'}
               </Btn>
               <Btn variant="outline" disabled={submitting} className="flex-1" onClick={() => void submit('deny')}>

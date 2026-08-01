@@ -349,10 +349,47 @@ export function submitSignedDecision(body: {
   tool_call_id: string
   action: 'allow' | 'deny'
   token: string
+  reason?: string
 }): Promise<SignedDecisionResult> {
   return request('/api/approvals/signed-decision', {
     method: 'POST',
     body: JSON.stringify(body),
+  })
+}
+
+export function extendApproval(toolCallId: string, seconds = 30): Promise<{ ok: boolean; extended_seconds: number }> {
+  return request(`/api/approvals/${encodeURIComponent(toolCallId)}/extend`, {
+    method: 'POST',
+    body: JSON.stringify({ seconds }),
+  })
+}
+
+export function getNotificationAttempts(toolCallId: string): Promise<{ attempts: Array<{ id: number; channel: string; status: string; error: string; attempt: number; created_at: string }> }> {
+  return request(`/api/notifications?tool_call_id=${encodeURIComponent(toolCallId)}`)
+}
+
+export function listUsers(): Promise<{ users: AdminUser[] }> {
+  return request('/api/users')
+}
+
+export function createUser(username: string, password: string, role: string): Promise<AdminUser> {
+  return request('/api/users', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, role }),
+  })
+}
+
+export function updateUserActive(userId: number, active: boolean): Promise<AdminUser> {
+  return request(`/api/users/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ active }),
+  })
+}
+
+export function resetUserPassword(userId: number, password: string): Promise<{ ok: boolean }> {
+  return request(`/api/users/${userId}/reset-password`, {
+    method: 'POST',
+    body: JSON.stringify({ password }),
   })
 }
 

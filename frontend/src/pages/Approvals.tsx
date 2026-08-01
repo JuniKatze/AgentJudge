@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
-import { getRuntimeEvents } from '../lib/api'
+import { extendApproval, getRuntimeEvents } from '../lib/api'
+import { useAuth } from '../lib/auth-context'
 import { useDash } from '../lib/dash-context'
 import type { EventItem, ToolEvent } from '../lib/store'
 import { toast } from '../lib/toast-store'
@@ -167,7 +168,9 @@ function riskDot(level: string) {
 
 export default function Approvals() {
   const { state, connected, sendDecision } = useDash()
+  const { user } = useAuth()
   const demoMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
+  const canApprove = !user?.role || user.role === 'admin' || user.role === 'approver'
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [autoRefresh, setAutoRefresh] = useState(true)
@@ -180,6 +183,8 @@ export default function Approvals() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState('')
   const [inspectorOpen, setInspectorOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1280)
+  const [reasonFor, setReasonFor] = useState<ToolEvent | null>(null)
+  const [reasonText, setReasonText] = useState('')
 
   const { data: persistedItems = [], isError: historyError, refetch } = useQuery({
     queryKey: ['runtime-events', filters.time],
@@ -239,6 +244,8 @@ export default function Approvals() {
   const pending = useMemo(() => filtered
     .filter(awaitsOperator)
     .sort((a, b) => (severityRank[severity(b)] || 0) - (severityRank[severity(a)] || 0) || a.createdAt - b.createdAt), [filtered])
+  const pendingHigh = pending.filter((item) => item.analysis?.askLevel === 'high')
+  const pendingLow = pending.filter((item) => item.analysis?.askLevel !== 'high')
   const stream = useMemo(() => [...filtered].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || b.createdAt - a.createdAt), [filtered])
   const pageCount = Math.max(1, Math.ceil(stream.length / pageSize))
   const pageStart = (streamPage - 1) * pageSize
@@ -284,7 +291,7 @@ export default function Approvals() {
     setInspectorOpen(true)
   }
   const hostIsConnected = (item: ToolEvent) => state.statuses[item.hostId] === 'connected'
-  const decide = (item: ToolEvent, decision: 'allow' | 'refuse') => {
+  const decide = (item: ToolEvent, decision: 'allow' | 'refuse', reason = '') => {
     if (!connected) {
       toast('实时通道未连接，无法提交审批', 'error')
       return
@@ -295,8 +302,32 @@ export default function Approvals() {
     }
     if (!awaitsOperator(item) || deciding.has(item.toolCallId)) return
     setDeciding((current) => new Set(current).add(item.toolCallId))
-    sendDecision(item.toolCallId, decision)
+    sendDecision(item.toolCallId, decision, reason)
     toast(`已提交${decision === 'allow' ? '允许' : '拒绝'}，等待 OpenClaw 确认`, 'info')
+  }
+
+  const requestDecision = (item: ToolEvent, decision: 'allow' | 'refuse') => {
+    if (decision === 'allow') {
+      setReasonText('')
+      setReasonFor(item)
+      return
+    }
+    decide(item, 'refuse', '')
+  }
+
+  const submitAllowWithReason = () => {
+    if (!reasonFor || !reasonText.trim()) return
+    decide(reasonFor, 'allow', reasonText.trim())
+    setReasonFor(null)
+  }
+
+  const extend = async (item: ToolEvent) => {
+    try {
+      await extendApproval(item.toolCallId, 30)
+      toast('已延长人工窗口 30 秒', 'ok')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '延长失败', 'error')
+    }
   }
 
   const reset = () => { setDraft(EMPTY_FILTERS); setFilters(EMPTY_FILTERS) }
@@ -347,16 +378,34 @@ export default function Approvals() {
         </div>
 
         <section id="pending-area" className="mt-3 scroll-mt-3" aria-labelledby="pending-title">
-          <div className="mb-2 flex items-center gap-2"><h2 id="pending-title" className="text-[15px] font-semibold">待审批</h2><span className="rounded bg-primary-pale px-1.5 py-0.5 font-mono text-[10px] text-primary">{pending.length}</span><span className="text-xs text-text-muted">固定工作区</span></div>
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
-              <thead className="bg-bg-subtle text-text-secondary"><tr><Th>风险等级</Th><Th>命令 / 工具</Th><Th>主机</Th><Th>主机组</Th><Th>发起人</Th><Th>策略来源</Th><Th>剩余时间</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
-              <tbody>
-                {pending.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} decisionDisabled={!connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => decide(item, decision)} />)}
-                {!pending.length && <tr><td colSpan={9} className="px-4 py-10 text-center text-xs text-text-muted">当前没有等待处理的调用</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <div className="mb-2 flex items-center gap-2"><h2 id="pending-title" className="text-[15px] font-semibold">待审批</h2><span className="rounded bg-primary-pale px-1.5 py-0.5 font-mono text-[10px] text-primary">{pending.length}</span><span className="text-xs text-text-muted">固定工作区 · 高优先级优先</span></div>
+          {pendingHigh.length > 0 && (
+            <div className="mb-2">
+              <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-danger"><span className="h-1.5 w-1.5 rounded-full bg-danger" />高优先级（需立即处理）<span className="font-mono text-text-muted">{pendingHigh.length}</span></div>
+              <div className="overflow-x-auto rounded-md border border-danger/25">
+                <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
+                  <thead className="bg-bg-subtle text-text-secondary"><tr><Th>风险等级</Th><Th>命令 / 工具</Th><Th>主机</Th><Th>主机组</Th><Th>发起人</Th><Th>策略来源</Th><Th>剩余时间</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
+                  <tbody>
+                    {pendingHigh.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApprove} decisionDisabled={!canApprove || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {pendingLow.length > 0 && (
+            <div className="mb-2">
+              <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold text-text-secondary"><span className="h-1.5 w-1.5 rounded-full bg-warning" />低优先级（可稍后）<span className="font-mono text-text-muted">{pendingLow.length}</span></div>
+              <div className="overflow-x-auto rounded-md border border-border">
+                <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
+                  <thead className="bg-bg-subtle text-text-secondary"><tr><Th>风险等级</Th><Th>命令 / 工具</Th><Th>主机</Th><Th>主机组</Th><Th>发起人</Th><Th>策略来源</Th><Th>剩余时间</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
+                  <tbody>
+                    {pendingLow.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApprove} decisionDisabled={!canApprove || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {!pending.length && <div className="rounded-md border border-border px-4 py-10 text-center text-xs text-text-muted">当前没有等待处理的调用</div>}
         </section>
 
         <section id="stream-area" className="mt-5 scroll-mt-3" aria-labelledby="stream-title">
@@ -389,10 +438,24 @@ export default function Approvals() {
       <AnimatePresence>
         {inspectorOpen && (
           <motion.aside initial={{ x: 24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 24, opacity: 0 }} transition={{ duration: .16 }} className="fixed bottom-0 right-0 top-[52px] z-30 w-[310px] overflow-y-auto border-l border-border bg-card shadow-xl xl:sticky xl:top-0 xl:z-auto xl:h-[calc(100vh-52px)] xl:self-start xl:shadow-none">
-            <Inspector item={selected} connected={connected} decisionEnabled={selected?.kind === 'tool' ? hostIsConnected(selected) : false} deciding={selected?.kind === 'tool' && deciding.has(selected.toolCallId)} onClose={() => setInspectorOpen(false)} onDecision={(decision) => selected?.kind === 'tool' && decide(selected, decision)} />
+            <Inspector item={selected} connected={connected} canApprove={canApprove} decisionEnabled={selected?.kind === 'tool' ? hostIsConnected(selected) : false} deciding={selected?.kind === 'tool' && deciding.has(selected.toolCallId)} onClose={() => setInspectorOpen(false)} onDecision={(decision) => selected?.kind === 'tool' && requestDecision(selected, decision)} onExtend={() => selected?.kind === 'tool' && void extend(selected)} />
           </motion.aside>
         )}
       </AnimatePresence>
+
+      {reasonFor && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={() => setReasonFor(null)}>
+          <div className="w-full max-w-sm rounded-lg border border-border bg-surface-1 p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <h3 className="text-sm font-semibold text-text">放行理由（必填）</h3>
+            <p className="mt-1 break-all font-mono text-[11px] text-text-muted">{reasonFor.toolCallId}</p>
+            <textarea autoFocus value={reasonText} onChange={(event) => setReasonText(event.target.value)} rows={3} className="field mt-3" placeholder="说明为什么允许这次操作，将写入审计" />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => setReasonFor(null)} className="rounded-md border border-border px-3 py-2 text-xs text-text-secondary">取消</button>
+              <button type="button" disabled={!reasonText.trim()} onClick={submitAllowWithReason} className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">确认放行</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -417,11 +480,14 @@ function Result({ value }: { value: string }) {
   return <span className={`inline-flex items-center gap-1.5 ${cls}`}><span className="h-1.5 w-1.5 rounded-full bg-current" />{value}</span>
 }
 
-function PendingRows({ item, now, selected, decisionDisabled, deciding, onSelect, onDecision }: { item: ToolEvent; now: number; selected: boolean; decisionDisabled: boolean; deciding: boolean; onSelect: () => void; onDecision: (decision: 'allow' | 'refuse') => void }) {
+function PendingRows({ item, now, selected, canApprove, decisionDisabled, deciding, onSelect, onDecision, onExtend }: { item: ToolEvent; now: number; selected: boolean; canApprove: boolean; decisionDisabled: boolean; deciding: boolean; onSelect: () => void; onDecision: (decision: 'allow' | 'refuse') => void; onExtend: () => void }) {
   const args = record(item.params)
   return <tr onClick={onSelect} className={`cursor-pointer border-t border-border hover:bg-bg-subtle ${selected ? 'bg-primary-pale outline outline-1 -outline-offset-1 outline-primary' : 'bg-card'}`}>
-    <Td><Risk level={severity(item)} /></Td><Td mono>{command(item)}</Td><Td>{item.hostName || item.hostId || '—'}</Td><Td>{hostGroup(item)}</Td><Td>{item.agentId || item.principal || String(args.user || '未知用户')}</Td><Td>{source(item)}</Td><Td><span className={severityRank[severity(item)] >= 3 ? 'font-semibold tabular-nums text-danger' : 'font-semibold tabular-nums text-warning'}>{remainingTime(item.operatorDeadlineAt, now) || '待回传'}</span></Td><Td>{fmtTime(item.timestamp)}</Td>
-    <Td><span className="inline-flex items-center gap-2"><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('allow') }} className="rounded-[4px] bg-primary px-2.5 py-1 text-white disabled:cursor-not-allowed disabled:opacity-50">{deciding ? '提交中' : '允许'}</button><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('refuse') }} className="rounded-[4px] border border-border px-2.5 py-1 text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">拒绝</button></span></Td>
+    <Td><div className="flex items-center gap-1.5"><Risk level={severity(item)} />{item.escalated && <span title="审批 SLA 到期已升级" className="rounded bg-warning-light px-1 py-0.5 text-[9px] font-semibold text-signal-amber">升级</span>}</div></Td><Td mono>{command(item)}</Td><Td>{item.hostName || item.hostId || '—'}</Td><Td>{hostGroup(item)}</Td><Td>{item.agentId || item.principal || String(args.user || '未知用户')}</Td><Td>{source(item)}</Td><Td><span className={severityRank[severity(item)] >= 3 ? 'font-semibold tabular-nums text-danger' : 'font-semibold tabular-nums text-warning'}>{remainingTime(item.operatorDeadlineAt, now) || '待回传'}</span></Td><Td>{fmtTime(item.timestamp)}</Td>
+    <Td><span className="inline-flex items-center gap-2">
+      {canApprove ? <><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('allow') }} className="rounded-[4px] bg-primary px-2.5 py-1 text-white disabled:cursor-not-allowed disabled:opacity-50">{deciding ? '提交中' : '允许'}</button><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('refuse') }} className="rounded-[4px] border border-border px-2.5 py-1 text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">拒绝</button></> : <span className="text-[10px] text-text-muted">只读</span>}
+      <button type="button" onClick={(event) => { event.stopPropagation(); onExtend() }} className="rounded-[4px] border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary" title="延长人工窗口 30 秒">延长</button>
+    </span></Td>
   </tr>
 }
 
@@ -440,7 +506,7 @@ function deciderName(item: ToolEvent) {
   return names[item.decidedBy || ''] || item.decidedBy || '—'
 }
 
-function Inspector({ item, connected, decisionEnabled, deciding = false, onClose, onDecision }: { item?: EventItem; connected: boolean; decisionEnabled: boolean; deciding?: boolean; onClose: () => void; onDecision: (decision: 'allow' | 'refuse') => void }) {
+function Inspector({ item, connected, canApprove, decisionEnabled, deciding = false, onClose, onDecision, onExtend }: { item?: EventItem; connected: boolean; canApprove: boolean; decisionEnabled: boolean; deciding?: boolean; onClose: () => void; onDecision: (decision: 'allow' | 'refuse') => void; onExtend: () => void }) {
   const [moreOpen, setMoreOpen] = useState(false)
   const itemKey = item ? eventKey(item) : ''
   useEffect(() => setMoreOpen(false), [itemKey])
@@ -453,7 +519,8 @@ function Inspector({ item, connected, decisionEnabled, deciding = false, onClose
   return <div className="min-h-full pb-20">
     <div className="sticky top-0 z-10 flex h-14 items-center justify-between border-b border-border bg-card px-4"><h2 className="font-semibold">事件详情</h2><button type="button" onClick={onClose} className="text-xs text-primary">收起</button></div>
     <div className="px-4 py-3"><div className="mb-4 flex items-center gap-2"><span className={`rounded-[4px] px-2 py-1 text-xs font-medium ${riskClass}`}>{severityText[level] || level}</span><span className="text-xs text-text-secondary">{status(item)}</span></div>
-      {item.kind === 'tool' && awaitsOperator(item) && <div className="mb-4 flex items-center justify-between rounded-md border border-primary/25 bg-primary-pale px-3 py-2.5"><div><div className="text-[11px] font-medium text-primary">人工审批窗口</div><div className="mt-0.5 text-[10px] text-text-secondary">超时后将自动阻断</div></div><span className="font-mono text-base font-semibold tabular-nums text-primary">{remainingTime(item.operatorDeadlineAt)}</span></div>}
+    {item.kind === 'tool' && awaitsOperator(item) && <div className="mb-4 flex items-center justify-between rounded-md border border-primary/25 bg-primary-pale px-3 py-2.5"><div><div className="text-[11px] font-medium text-primary">人工审批窗口</div><div className="mt-0.5 text-[10px] text-text-secondary">超时后将自动阻断</div></div><span className="font-mono text-base font-semibold tabular-nums text-primary">{remainingTime(item.operatorDeadlineAt)}</span></div>}
+      {item.kind === 'tool' && item.escalated && <div className="mb-4 rounded-md border border-signal-amber/30 bg-warning-light px-3 py-2 text-[11px] text-signal-amber">审批 SLA 到期，已升级并再次通知处理人。</div>}
       <DetailRows rows={[
         ['事件类型', item.kind === 'tool' ? `工具调用 · ${item.toolName}` : '模型调用'], ['时间', new Date(item.timestamp).toLocaleString('zh-CN')], ['主机', item.hostName || item.hostId || '—'], ['主机组', hostGroup(item)],
         ['发起人', item.kind === 'tool' ? item.agentId || item.principal || String(args.user || '未知用户') : item.principal || '未知用户'], ['命令 / 工具', command(item)], ['工作目录 / 路径', item.kind === 'tool' ? String(args.cwd || args.path || '—') : '—'],
@@ -465,7 +532,11 @@ function Inspector({ item, connected, decisionEnabled, deciding = false, onClose
     {item.kind === 'tool' && item.status === 'resolved' && <InspectorSection title="裁决结果"><DetailRows rows={[[ '结果', status(item) ], ['裁决方', deciderName(item) ], ['理由', item.decisionReason || '—'], ['Pointer 应用', item.deliveryApplied === true ? '已确认应用' : item.deliveryAcknowledged === true ? '已确认未应用' : item.deliveryAcknowledged === false ? '未收到确认' : '—'], ['交付说明', item.deliveryReason || '—'], ['耗时', durationText(item)]]} /></InspectorSection>}
     {item.kind === 'api' && <InspectorSection title="模型运行"><DetailRows rows={[[ '运行结果', status(item) ], ['意图', item.intent || '—'], ['耗时', durationText(item) ], ['Token', item.usage?.total != null ? String(item.usage.total) : '—']]} /></InspectorSection>}
     {item.kind === 'tool' && <InspectorSection title="审计上下文"><DetailRows rows={[[ '系统配置', versions.system ? `v${versions.system}` : '—' ], ['主机组配置', versions.group ? `${hostGroup(item)} · v${versions.group}` : '—' ], ['生效规则', item.ruleVersions?.length ? <div key="effective-rules" className="flex flex-wrap gap-1">{item.ruleVersions.map((value) => { const ruleVersion = splitRuleVersion(value); return <span key={value} className="rounded bg-bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">#{ruleVersion.id}{ruleVersion.version ? ` · v${ruleVersion.version}` : ''}</span> })}</div> : '无生效规则' ], ['会话关联', item.sessionReliable === true ? '可靠' : item.sessionReliable === false ? '回退关联' : item.sessionSource || '—' ]]}/></InspectorSection>}
-    {awaitsOperator(item) && <div className="sticky bottom-0 flex gap-2 border-t border-border bg-card p-4"><button type="button" disabled={!connected || !decisionEnabled || deciding} onClick={() => onDecision('allow')} className="flex-1 rounded-md bg-primary px-3 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50">{deciding ? '提交中' : '允许'}</button><button type="button" disabled={!connected || !decisionEnabled || deciding} onClick={() => onDecision('refuse')} className="flex-1 rounded-md border border-border px-3 py-2.5 text-sm text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">拒绝</button><div className="relative"><button type="button" onClick={() => setMoreOpen((value) => !value)} className="rounded-md border border-border px-3 py-2.5 text-sm text-text-secondary">更多</button>{moreOpen && <div className="absolute bottom-11 right-0 w-36 rounded-md border border-border bg-card p-1 text-xs shadow-lg">{item.sessionId && <a href={`/audit/sessions/${encodeURIComponent(item.sessionId)}`} className="block rounded px-3 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary">查看会话</a>}<button type="button" onClick={() => { void navigator.clipboard?.writeText(item.toolCallId); toast('事件 ID 已复制', 'ok') }} className="block w-full rounded px-3 py-2 text-left text-text-secondary hover:bg-primary-pale hover:text-primary">复制事件 ID</button></div>}</div></div>}
+    {awaitsOperator(item) && <div className="sticky bottom-0 flex gap-2 border-t border-border bg-card p-4">
+      {canApprove ? <><button type="button" disabled={!connected || !decisionEnabled || deciding} onClick={() => onDecision('allow')} className="flex-1 rounded-md bg-primary px-3 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50">{deciding ? '提交中' : '允许'}</button><button type="button" disabled={!connected || !decisionEnabled || deciding} onClick={() => onDecision('refuse')} className="flex-1 rounded-md border border-border px-3 py-2.5 text-sm text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">拒绝</button></> : <div className="flex flex-1 items-center justify-center rounded-md border border-border px-3 py-2.5 text-xs text-text-muted">当前角色只读</div>}
+      <button type="button" onClick={onExtend} className="rounded-md border border-border px-3 py-2.5 text-sm text-text-secondary hover:border-primary hover:text-primary">延长</button>
+      <div className="relative"><button type="button" onClick={() => setMoreOpen((value) => !value)} className="rounded-md border border-border px-3 py-2.5 text-sm text-text-secondary">更多</button>{moreOpen && <div className="absolute bottom-11 right-0 w-36 rounded-md border border-border bg-card p-1 text-xs shadow-lg">{item.sessionId && <a href={`/audit/sessions/${encodeURIComponent(item.sessionId)}`} className="block rounded px-3 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary">查看会话</a>}<button type="button" onClick={() => { void navigator.clipboard?.writeText(item.toolCallId); toast('事件 ID 已复制', 'ok') }} className="block w-full rounded px-3 py-2 text-left text-text-secondary hover:bg-primary-pale hover:text-primary">复制事件 ID</button></div>}</div>
+    </div>}
   </div>
 }
 

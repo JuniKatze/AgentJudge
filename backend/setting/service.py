@@ -141,6 +141,9 @@ DEFAULT_CONFIG: dict = {
     },
     "ops": {
         "noViewerGraceSeconds": 20,
+        "approvalWindowSeconds": 60,
+        "approvalSlaSeconds": 45,
+        "allowlist": [],
     },
     "notify": {
         "enabled": False,
@@ -456,14 +459,43 @@ class ConfigStore:
                             if str(host).strip()
                         ][:500]
                 ops = body.get("ops")
-                if isinstance(ops, dict) and "noViewerGraceSeconds" in ops:
-                    try:
-                        grace = max(0, min(300, int(ops["noViewerGraceSeconds"])))
-                        self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))[
-                            "noViewerGraceSeconds"
-                        ] = grace
-                    except (TypeError, ValueError):
-                        pass
+                if isinstance(ops, dict):
+                    cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
+                    if "noViewerGraceSeconds" in ops:
+                        try:
+                            cur_ops["noViewerGraceSeconds"] = max(
+                                0, min(300, int(ops["noViewerGraceSeconds"]))
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                    if "approvalWindowSeconds" in ops:
+                        try:
+                            cur_ops["approvalWindowSeconds"] = max(
+                                15, min(300, int(ops["approvalWindowSeconds"]))
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                    if "approvalSlaSeconds" in ops:
+                        try:
+                            cur_ops["approvalSlaSeconds"] = max(
+                                10, min(295, int(ops["approvalSlaSeconds"]))
+                            )
+                        except (TypeError, ValueError):
+                            pass
+                    if "allowlist" in ops and isinstance(ops["allowlist"], list):
+                        cleaned = []
+                        for entry in ops["allowlist"]:
+                            if not isinstance(entry, dict):
+                                continue
+                            pattern = str(entry.get("pattern") or "")
+                            if not pattern:
+                                continue
+                            cleaned.append({
+                                "tool": str(entry.get("tool") or "*"),
+                                "pattern": pattern,
+                                "reason": str(entry.get("reason") or "")[:200],
+                            })
+                        cur_ops["allowlist"] = cleaned[:100]
                 notify = body.get("notify")
                 if isinstance(notify, dict):
                     self._apply_notify(notify)

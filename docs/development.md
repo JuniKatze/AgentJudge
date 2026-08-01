@@ -105,6 +105,12 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   不同终态报 conflict）。
 - **对账**：`pipeline.reconcile_pointer_state()` 在 Backend 重启后恢复有效审批、
   幂等重放未确认裁决、关闭孤儿事件（两端互相找不到的 fail-closed）。
+- **运营参数**：人工窗口时长（`ops.approvalWindowSeconds`，15–300s）、审批 SLA
+  （`ops.approvalSlaSeconds`，到期广播 `approval_escalated` 并再次通知）、窗口续期
+  （`extend_operator_window`，累计上限 300s）与免审白名单（`ops.allowlist`，仅对
+  确定性门全部放行后的 ask/allow 生效，不豁免规则/合约/DLP）。
+- **角色与留痕**：admin/approver/auditor 三角色（`AuthStore` + 服务端会话身份）；
+  放行必填理由（WS 与签名入口均校验）；通知尝试写入 `notification_attempts`。
 
 ### 4.3 规则生命周期与质量（`engine/repository.py` + `engine/learning.py`）
 
@@ -175,6 +181,9 @@ Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约�
 | `POST /api/trial-run` | 单事件策略试运行 |
 | `GET /api/skills` `GET /api/skills/{name}` `GET /api/skills/{name}/versions` `GET /api/skills/scans/{id}/diff/{other}` `GET /api/skills/deployments` `GET /api/skills/revisions` `POST /api/skills/revisions/{skill}/approve\|reject` | Skill 报告、diff、重定级 |
 | `GET /api/audit/sessions` `GET /api/audit/sessions/{id}` `GET /api/audit/sessions/{id}/trace` `GET /api/audit/verify` `GET /api/audit/export` `GET /api/audit/rule-hits` `GET /api/audit/blocks` `GET /api/audit/timeseries` | 审计查询与导出 |
+| `POST /api/approvals/{tool_call_id}/extend` | 延长人工窗口（审批人/管理员） |
+| `GET /api/notifications?tool_call_id=` | 审批通知发送留痕（含重试） |
+| `GET/POST /api/users` `PATCH /api/users/{id}` `POST /api/users/{id}/reset-password` | 审批人/用户管理（管理员） |
 | `GET /api/watcher/diagnostics` | Watcher 诊断 |
 | `POST /api/system/self-check` | 系统自检 |
 | `GET /config` `PUT /config` `POST /config/test` `POST /config/models` | 全局配置 |
@@ -198,6 +207,7 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 | Skill | `skill_info` `skill_contract` `skill_scans` `skill_deployments` |
 | 凭据 | `system_credentials` `credential_changes` |
 | 认证 | `admin_user` `admin_sessions` `auth_events` |
+| 通知留痕 | `notification_attempts` |
 | 迁移 | `schema_migrations` |
 
 ## 7. 配置体系
@@ -216,7 +226,7 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 | `watcher` | enabled / baseUrl / apiFormat / model / concurrency / timeout / fallback_models / credential |
 | `policy` | maxAutoAllowSeverity / minAllowConfidence / fallbackAction / denyDowngrade 等 |
 | `dlp` | enabled / trustedHosts |
-| `ops` | noViewerGraceSeconds |
+| `ops` | noViewerGraceSeconds / approvalWindowSeconds / approvalSlaSeconds / allowlist |
 | `notify` | enabled / publicBaseUrl / email / feishu |
 | `masking` | enabled / broadcast / logs / export |
 
@@ -296,7 +306,7 @@ make test-fast   # 跳过 22 个 slow 标记测试（开发时用）
 | 加新通知通道（钉钉/企微等） | `adapters/notify.py` 增加 `_send_<通道>`，在
   `send_approval_notification` 注册；pipeline 侧无需改动（`set_notifier` 注入） |
 | 对接企业 SSO | 替换 `setting/auth.py` 的登录校验与 `admin_sessions` 会话颁发；
-  `PUT /api/auth/profile` 等保留 | 
+  `PUT /api/auth/profile` 等保留；已有 admin/approver/auditor 三角色模型 | 
 | 数据脱敏策略 | `setting/redact.py` 扩展敏感键/模式；`masking` 配置逐通道开关 |
 | 审计字段扩展 | 改 `audit/store.py` 的写入/查询并同步 `export.py` 与前端详情 |
 | 离线/内网 | 见部署文档 §8；Watcher 指向内网模型网关即可 |

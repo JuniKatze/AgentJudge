@@ -297,6 +297,36 @@ class AuditStore:
                 ts, session_id, host_id, host_name, source, kind, (detail or "")[:500],
             )
 
+    async def note_notification(self, tool_call_id: str, channel: str,
+                                status: str, error: str = "",
+                                attempt: int = 1) -> None:
+        """Record one notification attempt (delivery trail for approvals)."""
+        if not tool_call_id:
+            return
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO notification_attempts "
+                "(tool_call_id, channel, status, error, attempt) "
+                "VALUES ($1,$2,$3,$4,$5)",
+                tool_call_id, channel, status, (error or "")[:400], int(attempt),
+            )
+
+    async def notification_attempts(self, tool_call_id: str) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id,channel,status,error,attempt,created_at "
+                "FROM notification_attempts WHERE tool_call_id=$1 ORDER BY id",
+                tool_call_id,
+            )
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["created_at"] = item["created_at"].isoformat()
+            out.append(item)
+        return out
+
     async def note_model_run(self, session_id: str, host_id: str = "",
                               run_id: str = "", ts: str = "", phase: str = "start",
                               intent: str = "", group_id: str = "",

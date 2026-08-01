@@ -1,0 +1,267 @@
+"""审批运营改进测试：角色、白名单、SLA 升级、窗口续期、通知留痕。"""
+
+import asyncio
+import json
+
+import server
+from audit.store import AuditStore
+from setting.auth import AuthStore
+from setting.sign import sign_decision
+from store.migrations import migrate
+from supervision.pipeline import ApprovalPipeline
+from watcher.history import SessionHistory
+
+
+class _Hub:
+    count = 1
+
+    def __init__(self):
+        self.events = []
+
+    async def broadcast(self, event):
+        self.events.append(event)
+
+
+class _Cluster:
+    async def send_decision_to_pointer(self, *args, **kwargs):
+        return {"acknowledged": True, "applied": True,
+                "decisionId": kwargs.get("decision_id", ""),
+                "terminalDecision": "allow"}
+
+    async def open_operator_window(self, host_id, tool_call_id, timeout_seconds=60.0):
+        return {
+            "acknowledged": True, "applied": True,
+            "timeoutMs": int(timeout_seconds * 1000),
+            "deadlineAt": "2030-01-01T00:00:00Z",
+        }
+
+
+class _WatcherAllow:
+    async def evaluate(self, *args, **kwargs):
+        return {"decision": "allow", "reason": "ok", "severity": "low",
+                "confidence": 0.9, "signals": [], "suggested_pattern": None,
+                "suggested_rule_type": None}
+
+
+class _Rules:
+    def check(self, *args, **kwargs):
+        return None
+
+    def check_shadow(self, *args, **kwargs):
+        return None
+
+
+class _PassPolicy:
+    def arbitrate(self, verdict, cfg=None):
+        from supervision.decision import Decision
+        return Decision(action=verdict.get("decision", "allow"),
+                        reason=str(verdict.get("reason") or ""), source="watcher")
+
+
+class _NoDlp:
+    def inspect(self, *args, **kwargs):
+        return None
+
+    def observe(self, *args, **kwargs):
+        pass
+
+
+def _pipeline(**kw):
+    pipeline = ApprovalPipeline(
+        _Hub(), _WatcherAllow(), _Cluster(), _Rules(), _PassPolicy(),
+        dlp=_NoDlp(),
+        host_resolver=lambda _h: {
+            "watcher": {"enabled": True, "model": "m", "timeout": 10},
+            "policy": {}, "dlp": {"enabled": True},
+            "rules_disabled": set(), "rules_added": [], "shadow_rules": [],
+        },
+        honeytokens=None,
+    )
+    for key, value in kw.items():
+        setattr(pipeline, key, value)
+    return pipeline
+
+
+# ── 角色 ──
+
+async def test_multi_user_roles_and_active_gating():
+    store = AuthStore()
+    await store.init()
+    assert await store.initialize("admin", "admin-password") is True
+    user = await store.create_user("zhang-ops", "ops-password", "approver")
+    assert user is not None and user["role"] == "approver"
+    auditor = await store.create_user("li-audit", "audit-password", "auditor")
+    assert auditor["role"] == "auditor"
+
+    assert (await store.authenticate("zhang-ops", "ops-password"))["role"] == "approver"
+    await store.set_active(user["userId"], False)
+    assert await store.authenticate("zhang-ops", "ops-password") is None
+
+    users = await store.list_users()
+    assert {u["username"]: u["role"] for u in users} == {
+        "admin": "admin", "zhang-ops": "approver", "li-audit": "auditor",
+    }
+
+
+# ── 免审白名单 ──
+
+async def test_allowlist_auto_allows_after_deterministic_gates():
+    pipeline = _pipeline()
+    pipeline.set_allowlist([
+        {"tool": "bash", "pattern": r"ls", "reason": "只读查看"},
+        {"tool": "bash", "pattern": "([", "reason": "非法正则应被丢弃"},
+    ])
+    assert len(pipeline._allowlist) == 1
+
+    await pipeline.handle_message(
+        "host-a", "host-a",
+        json.dumps({"protocolVersion": 1, "type": "approval_request",
+                    "toolCallId": "call-wl", "toolName": "bash",
+                    "params": {"command": "ls -la"}, "runId": "r1"}),
+    )
+    resolved = [e for e in pipeline._hub.events
+                if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-wl"]
+    assert resolved and resolved[0]["decision"] == "allow"
+    assert resolved[0]["decidedBy"] == "allowlist"
+
+
+async def test_allowlist_does_not_bypass_rules():
+    class _DenyRules(_Rules):
+        def check(self, *args, **kwargs):
+            from engine.evaluator import RuleHit
+            return RuleHit(rule_id="r1", pattern="shadow", source="builtin",
+                           reason="危险", action="deny", severity="high")
+
+    pipeline = _pipeline()
+    pipeline._rules = _DenyRules()
+    pipeline.set_allowlist([{"tool": "bash", "pattern": r".*", "reason": "通配"}])
+    await pipeline.handle_message(
+        "host-a", "host-a",
+        json.dumps({"protocolVersion": 1, "type": "approval_request",
+                    "toolCallId": "call-deny", "toolName": "bash",
+                    "params": {"command": "cat /etc/shadow"}, "runId": "r2"}),
+    )
+    resolved = [e for e in pipeline._hub.events
+                if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-deny"]
+    assert resolved[0]["decision"] == "deny"
+    assert resolved[0]["decidedBy"] == "rules"
+
+
+# ── SLA 升级 ──
+
+async def test_sla_escalation_broadcasts_and_notifies():
+    notified = []
+
+    async def _notifier(item):
+        notified.append(item.get("tool_call_id"))
+
+    pipeline = _pipeline()
+    pipeline.set_notifier(_notifier)
+    pipeline._sla_seconds = 0.15
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-sla",
+        "llmReason": "需要人工", "severity": "high", "confidence": 0.9,
+        "signals": [], "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    assert await pipeline._add_pending_ask(
+        "call-sla", item,
+        {"decision": "ask", "reason": "需要人工", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    ) is True
+    await asyncio.sleep(1.4)
+    assert any(e.get("type") == "approval_escalated" and e.get("toolCallId") == "call-sla"
+               for e in pipeline._hub.events)
+    assert "call-sla" in notified
+
+
+# ── 窗口续期 ──
+
+async def test_extend_operator_window():
+    pipeline = _pipeline()
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-ext",
+        "llmReason": "需要人工", "severity": "high", "confidence": 0.9,
+        "signals": [], "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-ext", item,
+        {"decision": "ask", "reason": "需要人工", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    assert await pipeline.extend_operator_window("call-ext", 30) is True
+    analysis = [e for e in pipeline._hub.events
+                if e.get("type") == "approval_analysis"
+                and e.get("toolCallId") == "call-ext"]
+    assert analysis and analysis[-1]["operatorDeadlineAt"]
+    assert await pipeline.extend_operator_window("call-missing", 30) is False
+
+
+# ── 通知留痕 ──
+
+async def test_notification_attempts_recorded():
+    await migrate()
+    audit = AuditStore()
+    await audit.init()
+    from store.pg import get_pool
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM notification_attempts WHERE tool_call_id=$1", "call-n")
+    await audit.note_notification("call-n", "email", "sent", "", 1)
+    await audit.note_notification("call-n", "feishu", "failed", "timeout", 2)
+    attempts = await audit.notification_attempts("call-n")
+    assert [(a["channel"], a["status"]) for a in attempts] == [
+        ("email", "sent"), ("feishu", "failed"),
+    ]
+
+
+# ── 放行必填理由（签名入口）──
+
+class _FakeRequest:
+    def __init__(self, body):
+        self._body = body
+
+    async def json(self):
+        return self._body
+
+
+class _FakePipeline:
+    def __init__(self):
+        self.calls = []
+
+    async def resolve_operator_decision(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        return True
+
+
+async def test_signed_allow_requires_reason(monkeypatch):
+    monkeypatch.setenv("AGENTJUDGE_SIGNING_SECRET", "ops-test-secret-0123456789")
+    from setting.sign import load_signing_secret
+    secret = load_signing_secret()
+    token = sign_decision(secret, "host-a", "call-1", "allow", ttl_seconds=3600)
+    pipeline = _FakePipeline()
+    old = getattr(server._state, "pipeline", None)
+    server._state.pipeline = pipeline
+    try:
+        try:
+            await server.signed_approval_decision(_FakeRequest({
+                "host_id": "host-a", "tool_call_id": "call-1",
+                "action": "allow", "token": token,
+            }))
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 400
+        else:
+            raise AssertionError("expected 400 for allow without reason")
+        assert pipeline.calls == []
+
+        response = await server.signed_approval_decision(_FakeRequest({
+            "host_id": "host-a", "tool_call_id": "call-1",
+            "action": "allow", "token": token, "reason": "电话确认",
+        }))
+        assert json.loads(response.body)["ok"] is True
+        assert pipeline.calls
+    finally:
+        if old is not None:
+            server._state.pipeline = old
+        else:
+            delattr(server._state, "pipeline")
+        monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)

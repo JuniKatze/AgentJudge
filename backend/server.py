@@ -220,6 +220,10 @@ async def lifespan(app: FastAPI):
     pipeline.configure_dlp(config_store.dlp())
     pipeline.set_drain_grace(config_store.ops().get("noViewerGraceSeconds", 20))
     pipeline.set_masking(config_store.masking().get("broadcast", True))
+    ops_cfg = config_store.ops()
+    pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
+    pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
+    pipeline.set_allowlist(ops_cfg.get("allowlist", []))
 
     def _resolver(host_id):
         group_id = (registry.get(host_id) or {}).get("group_id", "")
@@ -240,6 +244,41 @@ async def lifespan(app: FastAPI):
     pipeline.set_host_resolver(_resolver)
 
     # ── 待审批通知（邮件/飞书，DESIGN §15 第 8 项）───────────────────────────
+    async def _notify_with_retry(
+        cfg: dict, message: dict, tool_call_id: str,
+        channels: list[str], attempt: int,
+    ) -> None:
+        """对失败通道重试（最多 3 次）并把每次尝试写入审计留痕。"""
+        partial = dict(cfg)
+        if "email" not in channels:
+            partial["email"] = {**cfg.get("email", {}), "enabled": False}
+        if "feishu" not in channels:
+            partial["feishu"] = {**cfg.get("feishu", {}), "enabled": False}
+        result = await send_approval_notification(partial, message)
+        audit_store = getattr(_state, "audit", None)
+        still_failed = []
+        for channel in channels:
+            ok = result.get(channel) is True
+            error = next(
+                (entry for entry in result["errors"]
+                 if entry.startswith(f"{channel}:")), ""
+            )
+            if audit_store is not None:
+                try:
+                    await audit_store.note_notification(
+                        tool_call_id, channel,
+                        "sent" if ok else "failed", error, attempt,
+                    )
+                except Exception:
+                    pass
+            if not ok:
+                still_failed.append(channel)
+        if still_failed and attempt < 3:
+            delay = 3.0 if attempt == 2 else 10.0
+            _asyncio.ensure_future(_notify_with_retry(
+                cfg, message, tool_call_id, still_failed, attempt + 1,
+            ))
+
     async def _approval_notifier(item: dict) -> None:
         notify_cfg = normalize_notify_config(config_store.notify())
         if not notify_cfg.get("enabled"):
@@ -261,9 +300,30 @@ async def lifespan(app: FastAPI):
         )
         message = build_approval_message(item, allow_url, deny_url)
         result = await send_approval_notification(notify_cfg, message)
-        if result["errors"]:
-            _log.warning("approval notification partial failure: %s",
-                         "; ".join(result["errors"]))
+        audit_store = getattr(_state, "audit", None)
+        failed = []
+        for channel in ("email", "feishu"):
+            ok = result.get(channel) is True
+            error = next(
+                (entry for entry in result["errors"]
+                 if entry.startswith(f"{channel}:")), ""
+            )
+            if audit_store is not None:
+                try:
+                    await audit_store.note_notification(
+                        tool_call_id, channel,
+                        "sent" if ok else "failed", error, 1,
+                    )
+                except Exception:
+                    pass
+            if not ok:
+                failed.append(channel)
+        if failed:
+            _log.warning("approval notification retry %s for %s",
+                         failed, tool_call_id[:8])
+            _asyncio.ensure_future(_notify_with_retry(
+                notify_cfg, message, tool_call_id, failed, 2,
+            ))
 
     pipeline.set_notifier(_approval_notifier)
 
@@ -384,7 +444,7 @@ async def auth_login(request: Request):
         )
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     _login_failures.pop(remote, None)
-    token, session_meta = await _state.auth_store.create_session()
+    token, session_meta = await _state.auth_store.create_session(user["userId"])
     await _state.auth_store.record_event(
         "login_succeeded", username=user["username"], remote_addr=remote,
         detail=session_meta["sessionId"],
@@ -444,6 +504,20 @@ async def require_auth(request: Request):
     request.state.session_token = request.cookies.get(_SESSION_COOKIE, "")
 
 
+async def require_admin(request: Request):
+    """仅系统管理员可执行配置、用户与规则治理变更。"""
+    role = (request.state.admin or {}).get("role")
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+
+
+async def require_approver(request: Request):
+    """审批动作需要管理员或审批人角色。"""
+    role = (request.state.admin or {}).get("role")
+    if role not in ("admin", "approver"):
+        raise HTTPException(status_code=403, detail="需要审批权限")
+
+
 router = APIRouter(dependencies=[Depends(require_auth)])
 
 
@@ -470,6 +544,7 @@ async def auth_update_profile(request: Request):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
         user = await _state.auth_store.update_profile(
+            request.state.admin["userId"],
             str(body.get("username") or ""), avatar_data, avatar_mime,
             remove_avatar=bool(body.get("removeAvatar")),
         )
@@ -514,7 +589,7 @@ async def auth_change_password(request: Request):
 
 @router.get("/api/auth/avatar", tags=["Auth"])
 async def auth_avatar(request: Request):
-    avatar = await _state.auth_store.avatar()
+    avatar = await _state.auth_store.avatar(request.state.admin["userId"])
     if avatar is None:
         raise HTTPException(status_code=404, detail="avatar not set")
     data, mime, version = avatar
@@ -522,6 +597,79 @@ async def auth_avatar(request: Request):
         content=data, media_type=mime,
         headers={"Cache-Control": "private, max-age=3600", "ETag": f'"{version}"'},
     )
+
+
+# ── 审批人/用户管理（仅管理员）────────────────────────────────────────────────
+
+@router.get("/api/users", tags=["Auth"], dependencies=[Depends(require_admin)])
+async def list_users():
+    users = await _state.auth_store.list_users()
+    return JSONResponse({"users": users})
+
+
+@router.post("/api/users", tags=["Auth"], dependencies=[Depends(require_admin)])
+async def create_user(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    try:
+        user = await _state.auth_store.create_user(
+            str(body.get("username") or ""),
+            str(body.get("password") or ""),
+            str(body.get("role") or "approver"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if user is None:
+        raise HTTPException(status_code=409, detail="用户名已存在")
+    await _state.auth_store.record_event(
+        "user_created", username=user["username"],
+        remote_addr=_remote_addr(request), detail=f"by {request.state.admin['username']}",
+    )
+    return JSONResponse(user, status_code=201)
+
+
+@router.patch("/api/users/{user_id}", tags=["Auth"], dependencies=[Depends(require_admin)])
+async def update_user(user_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    if "active" in body:
+        ok = await _state.auth_store.set_active(int(user_id), bool(body["active"]))
+        if not ok:
+            raise HTTPException(status_code=404, detail="User not found")
+    users = await _state.auth_store.list_users()
+    target = next((u for u in users if str(u["userId"]) == str(user_id)), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    return JSONResponse(target)
+
+
+@router.post("/api/users/{user_id}/reset-password", tags=["Auth"],
+             dependencies=[Depends(require_admin)])
+async def reset_user_password(user_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    try:
+        ok = await _state.auth_store.reset_password(
+            int(user_id), str(body.get("password") or "")
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not ok:
+        raise HTTPException(status_code=404, detail="User not found")
+    await _state.auth_store.record_event(
+        "password_reset", username=f"user#{user_id}",
+        remote_addr=_remote_addr(request), detail=f"by {request.state.admin['username']}",
+    )
+    return JSONResponse({"ok": True})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -541,7 +689,7 @@ async def get_hosts():
     return JSONResponse(result)
 
 
-@router.post("/hosts", tags=["Hosts"], status_code=201)
+@router.post("/hosts", tags=["Hosts"], status_code=201, dependencies=[Depends(require_admin)])
 async def post_hosts(request: Request):
     try:
         body = await request.json()
@@ -569,7 +717,7 @@ async def post_hosts(request: Request):
     return JSONResponse(_mask_host(host))
 
 
-@router.post("/hosts/{host_id}/connect", tags=["Hosts"])
+@router.post("/hosts/{host_id}/connect", tags=["Hosts"], dependencies=[Depends(require_admin)])
 async def connect_host(host_id: str):
     host = _state.registry.get(host_id)
     if not host:
@@ -579,7 +727,7 @@ async def connect_host(host_id: str):
     return JSONResponse({**_mask_host(host), "status": "connecting"})
 
 
-@router.post("/hosts/{host_id}/disconnect", tags=["Hosts"])
+@router.post("/hosts/{host_id}/disconnect", tags=["Hosts"], dependencies=[Depends(require_admin)])
 async def disconnect_host(host_id: str):
     host = _state.registry.get(host_id)
     if not host:
@@ -590,7 +738,7 @@ async def disconnect_host(host_id: str):
     return JSONResponse({**_mask_host(host), "status": "disconnected"})
 
 
-@router.delete("/hosts/{host_id}", tags=["Hosts"], status_code=204)
+@router.delete("/hosts/{host_id}", tags=["Hosts"], status_code=204, dependencies=[Depends(require_admin)])
 async def delete_host(host_id: str):
     target = _state.registry.get(host_id)
     if not target:
@@ -636,7 +784,7 @@ async def get_host_rules(host_id: str):
     })
 
 
-@router.put("/hosts/{host_id}", tags=["Hosts"])
+@router.put("/hosts/{host_id}", tags=["Hosts"], dependencies=[Depends(require_admin)])
 async def update_host(host_id: str, request: Request):
     try:
         body = await request.json()
@@ -663,7 +811,7 @@ async def list_groups():
     return JSONResponse(_state.registry.groups())
 
 
-@router.post("/groups", tags=["Groups"], status_code=201)
+@router.post("/groups", tags=["Groups"], status_code=201, dependencies=[Depends(require_admin)])
 async def create_group(request: Request):
     try:
         body = await request.json()
@@ -690,7 +838,7 @@ async def get_group(group_id: str):
     return JSONResponse(group)
 
 
-@router.put("/groups/{group_id}", tags=["Groups"])
+@router.put("/groups/{group_id}", tags=["Groups"], dependencies=[Depends(require_admin)])
 async def update_group(group_id: str, request: Request):
     try:
         body = await request.json()
@@ -707,7 +855,7 @@ async def update_group(group_id: str, request: Request):
     return JSONResponse(group)
 
 
-@router.delete("/groups/{group_id}", tags=["Groups"], status_code=204)
+@router.delete("/groups/{group_id}", tags=["Groups"], status_code=204, dependencies=[Depends(require_admin)])
 async def delete_group(group_id: str):
     try:
         group = await _state.registry.remove_group(group_id)
@@ -719,7 +867,7 @@ async def delete_group(group_id: str):
         raise HTTPException(status_code=404, detail="Group not found")
 
 
-@router.put("/groups/{group_id}/config", tags=["Groups"], status_code=204)
+@router.put("/groups/{group_id}/config", tags=["Groups"], status_code=204, dependencies=[Depends(require_admin)])
 async def put_group_config(group_id: str, request: Request):
     try:
         body = await request.json()
@@ -752,7 +900,7 @@ async def get_config():
     })
 
 
-@router.put("/config", tags=["Config"], status_code=204)
+@router.put("/config", tags=["Config"], status_code=204, dependencies=[Depends(require_admin)])
 async def put_config(request: Request):
     from setting.credentials import is_masked
     try:
@@ -785,10 +933,14 @@ async def put_config(request: Request):
     _state.policy.configure(_state.config_store.policy())
     _state.pipeline.configure_dlp(_state.config_store.dlp())
     _state.pipeline.set_drain_grace(_state.config_store.ops().get("noViewerGraceSeconds", 20))
+    ops_cfg = _state.config_store.ops()
+    _state.pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
+    _state.pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
+    _state.pipeline.set_allowlist(ops_cfg.get("allowlist", []))
     _log.info("config updated and watcher re-initialized")
 
 
-@router.post("/config/test", tags=["Config"])
+@router.post("/config/test", tags=["Config"], dependencies=[Depends(require_admin)])
 async def test_connection(request: Request):
     from watcher.watcher import AnthropicClient, OpenAIClient
     from setting.credentials import is_masked
@@ -843,7 +995,7 @@ async def test_connection(request: Request):
         return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=400)
 
 
-@router.delete("/config/watcher-credential", tags=["Config"])
+@router.delete("/config/watcher-credential", tags=["Config"], dependencies=[Depends(require_admin)])
 async def revoke_watcher_credential(request: Request):
     actor = request.state.admin["username"]
     metadata = await _state.credential_store.revoke("watcher_api_key", actor=actor)
@@ -853,14 +1005,14 @@ async def revoke_watcher_credential(request: Request):
     return JSONResponse(metadata)
 
 
-@router.get("/api/credentials", tags=["Config"])
+@router.get("/api/credentials", tags=["Config"], dependencies=[Depends(require_admin)])
 async def list_credentials():
     """列出全部加密凭据的元数据（不含明文）。"""
     items = await _state.credential_store.list_metadata()
     return JSONResponse({"credentials": items})
 
 
-@router.delete("/api/credentials/{name}", tags=["Config"])
+@router.delete("/api/credentials/{name}", tags=["Config"], dependencies=[Depends(require_admin)])
 async def revoke_credential(name: str, request: Request):
     actor = request.state.admin["username"]
     metadata = await _state.credential_store.revoke(name, actor=actor)
@@ -875,7 +1027,7 @@ async def revoke_credential(name: str, request: Request):
     return JSONResponse(metadata)
 
 
-@router.post("/config/models", tags=["Config"])
+@router.post("/config/models", tags=["Config"], dependencies=[Depends(require_admin)])
 async def list_models(request: Request):
     from watcher.watcher import AnthropicClient, OpenAIClient
     from setting.credentials import is_masked
@@ -955,8 +1107,11 @@ async def signed_approval_decision(request: Request):
     tool_call_id = str(body.get("tool_call_id") or "").strip()
     action = str(body.get("action") or "").strip()
     token = str(body.get("token") or "").strip()
+    reason = str(body.get("reason") or "").strip()
     if action not in ("allow", "deny"):
         raise HTTPException(status_code=400, detail="action must be allow or deny")
+    if action == "allow" and not reason:
+        raise HTTPException(status_code=400, detail="放行必须填写理由")
     secret = load_signing_secret()
     if not secret:
         raise HTTPException(status_code=503, detail="签名密钥不可用（未初始化）")
@@ -964,11 +1119,39 @@ async def signed_approval_decision(request: Request):
     if not ok:
         raise HTTPException(status_code=403, detail=reason)
     resolved = await _state.pipeline.resolve_operator_decision(
-        tool_call_id, action, operator=f"signed:{host_id[:8]}"
+        tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason
     )
     if not resolved:
         raise HTTPException(status_code=409, detail="该事件已被处理或不存在")
     return JSONResponse({"ok": True, "decision": action, "tool_call_id": tool_call_id})
+
+
+@router.post("/api/approvals/{tool_call_id}/extend", tags=["Approvals"],
+             dependencies=[Depends(require_approver)])
+async def extend_approval_window(tool_call_id: str, request: Request):
+    """给待审批事件延长人工窗口（有上限，默认 +30s）。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    try:
+        extra = max(5, min(300, int(body.get("seconds") or 30)))
+    except (TypeError, ValueError):
+        extra = 30
+    ok = await _state.pipeline.extend_operator_window(tool_call_id, extra)
+    if not ok:
+        raise HTTPException(status_code=404, detail="待审批事件不存在或已处理")
+    return JSONResponse({"ok": True, "extended_seconds": extra})
+
+
+@router.get("/api/notifications", tags=["Approvals"])
+async def notification_attempts(tool_call_id: str = ""):
+    """审批通知发送留痕（含重试）。"""
+    if not tool_call_id:
+        return JSONResponse({"attempts": []})
+    rows = await _state.audit.notification_attempts(tool_call_id)
+    return JSONResponse({"attempts": rows})
 
 
 @router.get("/api/audit/sessions", tags=["Audit"])
@@ -1147,7 +1330,7 @@ async def get_rules(group_id: str = ""):
     return JSONResponse(rules)
 
 
-@router.post("/api/rules/candidates/{candidate_id}/shadow", tags=["Rules"])
+@router.post("/api/rules/candidates/{candidate_id}/shadow", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def shadow_candidate(candidate_id: str, request: Request):
     try:
         body = await request.json()
@@ -1193,7 +1376,7 @@ async def _replay_for_rule(pattern: str, tool_selector: str) -> dict:
                 "sampled": 0, "matched": 0, "ratio": 0.0, "by_tool": {}}
 
 
-@router.post("/api/rules/pending/{candidate_id}/approve", tags=["Rules"])
+@router.post("/api/rules/pending/{candidate_id}/approve", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def approve_candidate(candidate_id: str, request: Request):
     try:
         body = await request.json()
@@ -1224,12 +1407,12 @@ async def approve_candidate(candidate_id: str, request: Request):
     return JSONResponse(result)
 
 
-@router.post("/api/rules/candidates/{candidate_id}/activate", tags=["Rules"])
+@router.post("/api/rules/candidates/{candidate_id}/activate", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def activate_candidate(candidate_id: str, request: Request):
     return await approve_candidate(candidate_id, request)
 
 
-@router.post("/api/rules/pending/{candidate_id}/reject", tags=["Rules"], status_code=204)
+@router.post("/api/rules/pending/{candidate_id}/reject", tags=["Rules"], status_code=204, dependencies=[Depends(require_admin)])
 async def reject_candidate(candidate_id: str, request: Request):
     try:
         body = await request.json()
@@ -1241,7 +1424,7 @@ async def reject_candidate(candidate_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Candidate not found")
 
 
-@router.post("/api/rules/{rule_id}/false-positive", tags=["Rules"])
+@router.post("/api/rules/{rule_id}/false-positive", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def mark_false_positive(rule_id: str, request: Request):
     try:
         body = await request.json()
@@ -1261,7 +1444,7 @@ async def mark_false_positive(rule_id: str, request: Request):
     return JSONResponse(result)
 
 
-@router.post("/api/rules/{rule_id}/retire", tags=["Rules"], status_code=204)
+@router.post("/api/rules/{rule_id}/retire", tags=["Rules"], status_code=204, dependencies=[Depends(require_admin)])
 async def retire_rule(rule_id: str, request: Request):
     try:
         body = await request.json()
@@ -1283,7 +1466,7 @@ async def list_rule_exceptions(rule_id: str = ""):
     return JSONResponse({"exceptions": rows})
 
 
-@router.post("/api/rules/{rule_id}/exceptions", tags=["Rules"])
+@router.post("/api/rules/{rule_id}/exceptions", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def create_rule_exception(rule_id: str, request: Request):
     try:
         body = await request.json()
@@ -1304,7 +1487,7 @@ async def create_rule_exception(rule_id: str, request: Request):
     return JSONResponse(row)
 
 
-@router.post("/api/rules/exceptions/{exception_id}/revoke", tags=["Rules"], status_code=204)
+@router.post("/api/rules/exceptions/{exception_id}/revoke", tags=["Rules"], status_code=204, dependencies=[Depends(require_admin)])
 async def revoke_rule_exception(exception_id: str, request: Request):
     ok = await _state.rules_store.revoke_exception(
         exception_id, request.state.admin["username"]
@@ -1320,7 +1503,7 @@ async def list_rule_versions(rule_id: str):
     return JSONResponse({"versions": rows})
 
 
-@router.post("/api/rules/{rule_id}/rollback", tags=["Rules"])
+@router.post("/api/rules/{rule_id}/rollback", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def rollback_rule(rule_id: str, request: Request):
     try:
         body = await request.json()
@@ -1405,7 +1588,7 @@ async def system_self_check():
 # Skills
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/api/skills/scan", tags=["Skills"])
+@router.post("/api/skills/scan", tags=["Skills"], dependencies=[Depends(require_admin)])
 async def skill_scan(request: Request):
     try:
         body = await request.json()
@@ -1494,7 +1677,7 @@ async def skill_revisions(host_id: str = None):
     return JSONResponse({"revisions": revisions})
 
 
-@router.post("/api/skills/revisions/{skill}/approve", tags=["Skills"])
+@router.post("/api/skills/revisions/{skill}/approve", tags=["Skills"], dependencies=[Depends(require_admin)])
 async def approve_skill_revision(skill: str):
     from urllib.parse import unquote
     from skill.reback import apply_revision, compute_revisions
@@ -1519,7 +1702,7 @@ async def approve_skill_revision(skill: str):
     return JSONResponse({"ok": True, "skill": skill_name, "risk": to_band})
 
 
-@router.post("/api/skills/revisions/{skill}/reject", tags=["Skills"], status_code=204)
+@router.post("/api/skills/revisions/{skill}/reject", tags=["Skills"], status_code=204, dependencies=[Depends(require_admin)])
 async def reject_skill_revision(skill: str):
     from urllib.parse import unquote
     skill_name = unquote(skill)
@@ -1620,10 +1803,25 @@ async def viewer_ws(websocket: WebSocket):
                 if not live_session:
                     await websocket.close(code=4001)
                     break
+                if live_session.get("role") not in ("admin", "approver"):
+                    await websocket.send_text(json.dumps({
+                        "type": "approval_error",
+                        "toolCallId": tool_call_id,
+                        "message": "需要审批权限",
+                    }))
+                    continue
+                reason = str(msg.get("reason") or "")
+                if decision == "allow" and not reason.strip():
+                    await websocket.send_text(json.dumps({
+                        "type": "approval_error",
+                        "toolCallId": tool_call_id,
+                        "message": "放行必须填写理由",
+                    }))
+                    continue
                 operator = live_session["username"]
                 _log.info(f"approval_decision: {decision} {tool_call_id[:8]} by {operator}")
                 await pipeline.resolve_operator_decision(
-                    tool_call_id, decision, operator
+                    tool_call_id, decision, operator, reason
                 )
     except _asyncio.TimeoutError:
         try:

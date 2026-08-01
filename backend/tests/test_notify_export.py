@@ -91,8 +91,8 @@ class _FakePipeline:
         self.resolved = resolved
         self.calls = []
 
-    async def resolve_operator_decision(self, tool_call_id, action, operator=""):
-        self.calls.append((tool_call_id, action, operator))
+    async def resolve_operator_decision(self, tool_call_id, action, operator="", reason=""):
+        self.calls.append((tool_call_id, action, operator, reason))
         return self.resolved
 
 
@@ -126,11 +126,13 @@ async def test_signed_decision_endpoint(monkeypatch):
     try:
         response = await server.signed_approval_decision(_FakeRequest({
             "host_id": "host-a", "tool_call_id": "call-1",
-            "action": "allow", "token": token,
+            "action": "allow", "token": token, "reason": "操作员电话确认",
         }))
         payload = json.loads(response.body)
         assert payload["ok"] is True
-        assert pipeline.calls == [("call-1", "allow", "signed:host-a")]
+        assert pipeline.calls and pipeline.calls[0][:3] == (
+            "call-1", "allow", "signed:host-a"
+        )
     finally:
         _restore_state(old)
         monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)
@@ -145,6 +147,7 @@ async def test_signed_decision_rejects_bad_token(monkeypatch):
             await server.signed_approval_decision(_FakeRequest({
                 "host_id": "host-a", "tool_call_id": "call-1",
                 "action": "allow", "token": "bad.token",
+                "reason": "x",
             }))
         except Exception as exc:
             assert getattr(exc, "status_code", None) == 403

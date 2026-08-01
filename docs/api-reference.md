@@ -84,12 +84,29 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
   "host_id": "host-a",
   "tool_call_id": "call_01",
   "action": "allow",
+  "reason": "电话确认的放行理由（allow 必填，写入审计）",
   "token": "<HMAC 令牌，生成规则见 backend/setting/sign.py>"
 }
 ```
 
 响应：`{"ok": true, "decision": "allow", "tool_call_id": "call_01"}`。
-错误：403 令牌无效/过期/不匹配；409 事件已处理或不存在；503 签名密钥未初始化。
+错误：400 allow 未填理由；403 令牌无效/过期/不匹配；409 事件已处理或不存在；
+503 签名密钥未初始化。
+
+### POST /api/approvals/{tool_call_id}/extend
+延长人工窗口（`{seconds}` 默认 30，累计上限 300s）；需要 `admin`/`approver` 角色。
+
+### GET /api/notifications?tool_call_id=
+审批通知发送留痕（通道、状态、错误、第几次尝试）。登录即可查看。
+
+## 用户管理（仅管理员）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/users` | 用户清单（角色/启用状态） |
+| `POST /api/users` body `{username, password, role: "approver"|"auditor"}` | 创建审批人/审计只读 |
+| `PATCH /api/users/{id}` body `{active}` | 停用/启用（停用即撤销会话） |
+| `POST /api/users/{id}/reset-password` body `{password}` | 重置密码 |
 
 ## 规则
 
@@ -301,4 +318,6 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 
 - 时间字段为 ISO 8601（UTC，`+00:00`）。
 - `limit` 类参数有上限（如 2000），超限按上限截断。
+- 角色：配置/主机组/凭据/规则治理/用户管理仅 `admin`；审批与延长窗口需
+  `admin`/`approver`；`auditor` 只读。
 - 接口变更会同步更新本文与测试；发现不一致以代码为准并向项目提交 issue。

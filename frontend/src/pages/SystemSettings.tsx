@@ -1,5 +1,6 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { Navigate, NavLink, Outlet } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import { useAuth } from '../lib/auth-context'
 
 const TABS = [
   {
@@ -20,6 +21,10 @@ const TABS = [
 ]
 
 export default function SystemSettings() {
+  const { user } = useAuth()
+  if (user && user.role && user.role !== 'admin') {
+    return <Navigate to="/supervision/approvals" replace />
+  }
   return (
     <div className="p-5 md:p-7" data-testid="page-system-settings">
       <PageHeader title="系统">
