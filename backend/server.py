@@ -10,6 +10,7 @@ import asyncio as _asyncio
 import base64
 import os
 import platform as _platform
+import secrets
 import sys as _sys
 import time
 from contextlib import asynccontextmanager
@@ -30,7 +31,7 @@ except ImportError:
     load_dotenv = None
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from log import get_logger, setup_logging
@@ -64,6 +65,10 @@ class AppState:
 
 
 _state = AppState()
+
+# OIDC 授权状态（进程内，10 分钟过期；单实例可接受，多实例需换共享存储）。
+_OIDC_STATE_TTL = 10 * 60
+_oidc_states: dict[str, float] = {}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -224,6 +229,8 @@ async def lifespan(app: FastAPI):
     pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
     pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
     pipeline.set_allowlist(ops_cfg.get("allowlist", []))
+    pipeline.set_dual_review(ops_cfg.get("dualReviewSeverities", ["high", "critical"]))
+    pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
 
     def _resolver(host_id):
         group_id = (registry.get(host_id) or {}).get("group_id", "")
@@ -240,6 +247,7 @@ async def lifespan(app: FastAPI):
             "rules_disabled": set(),
             "rules_added": rules_store.effective_rules(group_id),
             "shadow_rules": rules_store.shadow_rules(group_id),
+            "approvers": (group_cfg or {}).get("approvers") or [],
         }
     pipeline.set_host_resolver(_resolver)
 
@@ -404,7 +412,7 @@ async def _disconnect_session_viewers(
             await websocket.close(code=4000 if intentional else 4001)
         except Exception:
             pass
-    if intentional and _state.hub.count == 0 and _state.pipeline.has_pending:
+    if intentional and _state.hub.count == 0 and await _state.pipeline.has_pending():
         await _state.pipeline.drain_on_no_viewers(
             reason=reason or "管理员主动退出 — 无人审核，fail-closed 自动拒绝",
             decided_by="operator_logout",
@@ -467,6 +475,85 @@ async def auth_logout(request: Request):
         await _disconnect_session_viewers(session_id, intentional=True)
     response = JSONResponse({"ok": True})
     _clear_session_cookie(response)
+    return response
+
+
+async def _provision_sso_user(username: str, role: str) -> dict | None:
+    """SSO 登录后按用户名开立/复用本地账户。"""
+    store = _state.auth_store
+    user = await store.find_user(username)
+    if user is None:
+        try:
+            await store.create_user(username, secrets.token_urlsafe(24), role)
+        except ValueError:
+            return None
+        user = await store.find_user(username)
+    return user
+
+
+@app.get("/api/auth/sso-status", tags=["Auth"])
+async def sso_status():
+    from setting.sso import ldap_enabled, oidc_enabled
+    return JSONResponse({"oidc": oidc_enabled(), "ldap": ldap_enabled()})
+
+
+@app.get("/api/auth/oidc/authorize", tags=["Auth"])
+async def oidc_authorize():
+    from setting.sso import build_authorize_url, oidc_enabled
+    if not oidc_enabled():
+        raise HTTPException(status_code=404, detail="OIDC 未启用")
+    state = secrets.token_urlsafe(24)
+    url = build_authorize_url(state)
+    if not url:
+        raise HTTPException(status_code=503, detail="无法解析 OIDC 配置")
+    _oidc_states[state] = time.monotonic()
+    if len(_oidc_states) > 500:
+        now = time.monotonic()
+        _oidc_states.clear()
+        _oidc_states[state] = now
+    return RedirectResponse(url)
+
+
+@app.get("/api/auth/oidc/callback", tags=["Auth"])
+async def oidc_callback(request: Request, code: str = "", state: str = ""):
+    from setting.sso import exchange_and_verify, oidc_role_for
+    issued_at = _oidc_states.pop(state, None)
+    if issued_at is None or time.monotonic() - issued_at > _OIDC_STATE_TTL:
+        raise HTTPException(status_code=403, detail="OIDC 状态无效或过期")
+    result = await exchange_and_verify(code, state, state)
+    if result is None:
+        raise HTTPException(status_code=403, detail="OIDC 校验失败")
+    _, claims = result
+    username = str(claims.get("preferred_username")
+                   or claims.get("email") or claims.get("sub"))[:40]
+    user = await _provision_sso_user(username, oidc_role_for(claims))
+    if user is None or not user.get("active", True):
+        raise HTTPException(status_code=403, detail="SSO 账户不可用")
+    token, meta = await _state.auth_store.create_session(user["userId"])
+    response = RedirectResponse("/", status_code=303)
+    _set_session_cookie(response, request, token)
+    return response
+
+
+@app.post("/api/auth/ldap", tags=["Auth"])
+async def ldap_login(request: Request):
+    from setting.sso import authenticate_ldap
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    result = authenticate_ldap(
+        str(body.get("username") or ""), str(body.get("password") or "")
+    )
+    if result is None:
+        raise HTTPException(status_code=401, detail="LDAP 认证失败")
+    user = await _provision_sso_user(result["username"], result["role"])
+    if user is None or not user.get("active", True):
+        raise HTTPException(status_code=403, detail="SSO 账户不可用")
+    token, meta = await _state.auth_store.create_session(user["userId"])
+    response = JSONResponse({"user": user, **meta})
+    _set_session_cookie(response, request, token)
     return response
 
 
@@ -937,6 +1024,8 @@ async def put_config(request: Request):
     _state.pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
     _state.pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
     _state.pipeline.set_allowlist(ops_cfg.get("allowlist", []))
+    _state.pipeline.set_dual_review(ops_cfg.get("dualReviewSeverities", ["high", "critical"]))
+    _state.pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
     _log.info("config updated and watcher re-initialized")
 
 
@@ -1119,7 +1208,8 @@ async def signed_approval_decision(request: Request):
     if not ok:
         raise HTTPException(status_code=403, detail=reason)
     resolved = await _state.pipeline.resolve_operator_decision(
-        tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason
+        tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason,
+        role="approver", allow_session=False,
     )
     if not resolved:
         raise HTTPException(status_code=409, detail="该事件已被处理或不存在")
@@ -1139,7 +1229,12 @@ async def extend_approval_window(tool_call_id: str, request: Request):
         extra = max(5, min(300, int(body.get("seconds") or 30)))
     except (TypeError, ValueError):
         extra = 30
-    ok = await _state.pipeline.extend_operator_window(tool_call_id, extra)
+    admin = request.state.admin
+    ok = await _state.pipeline.extend_operator_window(
+        tool_call_id, extra,
+        operator=admin.get("username", ""),
+        role=admin.get("role", ""),
+    )
     if not ok:
         raise HTTPException(status_code=404, detail="待审批事件不存在或已处理")
     return JSONResponse({"ok": True, "extended_seconds": extra})
@@ -1821,7 +1916,9 @@ async def viewer_ws(websocket: WebSocket):
                 operator = live_session["username"]
                 _log.info(f"approval_decision: {decision} {tool_call_id[:8]} by {operator}")
                 await pipeline.resolve_operator_decision(
-                    tool_call_id, decision, operator, reason
+                    tool_call_id, decision, operator, reason,
+                    role=live_session.get("role", ""),
+                    allow_session=bool(msg.get("allowSession")),
                 )
     except _asyncio.TimeoutError:
         try:
@@ -1838,8 +1935,8 @@ async def viewer_ws(websocket: WebSocket):
         if not session_viewers:
             _state.viewer_sessions.pop(session_id, None)
     _log.info(f"viewer disconnected ({hub.count})")
-    if hub.count == 0 and pipeline.has_pending:
-        pipeline.schedule_drain_on_no_viewers()
+    if hub.count == 0 and await pipeline.has_pending():
+        await pipeline.schedule_drain_on_no_viewers()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

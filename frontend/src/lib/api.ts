@@ -82,6 +82,17 @@ export function login(username: string, password: string): Promise<{ user: Admin
   })
 }
 
+export function getSsoStatus(): Promise<{ oidc: boolean; ldap: boolean }> {
+  return request('/api/auth/sso-status')
+}
+
+export function ldapLogin(username: string, password: string): Promise<{ user: AdminUser; sessionId: string; expiresAt: string }> {
+  return request('/api/auth/ldap', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+}
+
 export function logout(): Promise<{ ok: boolean }> {
   return request('/api/auth/logout', { method: 'POST' })
 }

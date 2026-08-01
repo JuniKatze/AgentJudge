@@ -121,7 +121,7 @@ async def test_pipeline_recovers_pending_operator_from_pointer_snapshot():
         "pending": [{"toolCallId": "call-r", "deadlineAt": deadline.isoformat()}],
         "terminal": [],
     })
-    assert pipeline.has_pending is True
+    assert await pipeline.has_pending() is True
     assert [event["type"] for event in hub.events] == [
         "approval_request", "approval_analysis",
     ]

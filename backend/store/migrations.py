@@ -107,6 +107,21 @@ MIGRATIONS: list[tuple[str, str]] = [
             ON notification_attempts(tool_call_id, id);
         """,
     ),
+    (
+        "2026-08-01-pending-asks",
+        """
+        CREATE TABLE IF NOT EXISTS pending_asks (
+            tool_call_id TEXT PRIMARY KEY,
+            host_id      TEXT NOT NULL DEFAULT '',
+            item         JSONB NOT NULL DEFAULT '{}'::jsonb,
+            claimed_by   TEXT NOT NULL DEFAULT '',
+            created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS idx_pending_asks_claimed
+            ON pending_asks(claimed_by, created_at);
+        """,
+    ),
 ]
 
 

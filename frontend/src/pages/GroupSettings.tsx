@@ -3,14 +3,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Btn from '../components/Btn'
 import GroupManager from '../components/GroupManager'
-import { getConfig, getGroups, updateGroupConfig } from '../lib/api'
+import { getConfig, getGroups, listUsers, updateGroupConfig } from '../lib/api'
+import { useAuth } from '../lib/auth-context'
 import type { Severity } from '../lib/types'
 
 type OverrideMode = 'inherit' | 'on' | 'off'
 
 export default function GroupSettings() {
   const queryClient = useQueryClient()
+  const { user } = useAuth()
+  const isAdmin = !user?.role || user.role === 'admin'
   const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups, refetchInterval: 5000 })
+  const { data: users = [] } = useQuery({ queryKey: ['users'], queryFn: () => listUsers().then((r) => r.users), enabled: isAdmin })
   const { data: systemConfig } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
   const [selected, setSelected] = useState('')
   const [model, setModel] = useState('')
@@ -19,6 +23,7 @@ export default function GroupSettings() {
   const [fallback, setFallback] = useState('inherit')
   const [maxSeverity, setMaxSeverity] = useState('inherit')
   const [minConfidence, setMinConfidence] = useState('')
+  const [approvers, setApprovers] = useState<string[]>([])
   const group = groups.find((item) => item.id === selected)
 
   useEffect(() => {
@@ -26,13 +31,14 @@ export default function GroupSettings() {
   }, [groups, selected])
 
   useEffect(() => {
-    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown> } | undefined
+    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown>; approvers?: string[] } | undefined
     setModel(String(cfg?.watcher?.model || ''))
     setTimeoutValue(cfg?.watcher?.timeout == null ? '' : String(cfg.watcher.timeout))
     setEnabled(cfg?.watcher?.enabled == null ? 'inherit' : cfg.watcher.enabled ? 'on' : 'off')
     setFallback(cfg?.policy?.fallbackAction == null ? 'inherit' : String(cfg.policy.fallbackAction))
     setMaxSeverity(cfg?.policy?.maxAutoAllowSeverity == null ? 'inherit' : String(cfg.policy.maxAutoAllowSeverity))
     setMinConfidence(cfg?.policy?.minAllowConfidence == null ? '' : String(cfg.policy.minAllowConfidence))
+    setApprovers(Array.isArray(cfg?.approvers) ? (cfg.approvers as string[]) : [])
   }, [group])
 
   const save = async () => {
@@ -56,6 +62,8 @@ export default function GroupSettings() {
     if (minConfidence) policy.minAllowConfidence = Number(minConfidence)
     if (Object.keys(policy).length) next.policy = policy
     else delete next.policy
+    if (approvers.length) next.approvers = approvers
+    else delete next.approvers
 
     await updateGroupConfig(group.id, next)
     await queryClient.invalidateQueries({ queryKey: ['groups'] })
@@ -80,6 +88,20 @@ export default function GroupSettings() {
           </div>
           {group ? (
             <div>
+              {isAdmin && (
+                <div className="mb-5">
+                  <h4 className="mb-3 text-xs font-semibold text-text-secondary">审批人（可处理本组待审批）</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {users.filter((u) => u.role === 'approver' || u.role === 'admin').map((u) => (
+                      <label key={u.userId} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${approvers.includes(u.username) ? 'border-primary/40 bg-primary-pale text-primary' : 'border-border text-text-secondary'}`}>
+                        <input type="checkbox" className="accent-primary" checked={approvers.includes(u.username)} onChange={(event) => setApprovers((current) => event.target.checked ? [...current, u.username] : current.filter((name) => name !== u.username))} />
+                        {u.username}{u.role === 'admin' ? '（管理员）' : ''}
+                      </label>
+                    ))}
+                    {!users.filter((u) => u.role === 'approver' || u.role === 'admin').length && <span className="text-xs text-text-muted">暂无审批人，请先到"系统 → 管理员账户"创建。</span>}
+                  </div>
+                </div>
+              )}
               <h4 className="mb-4 text-xs font-semibold text-text-secondary">审批参数覆盖</h4>
               <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-text-secondary">
                 <div className="font-medium text-text">

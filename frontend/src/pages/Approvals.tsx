@@ -171,6 +171,11 @@ export default function Approvals() {
   const { user } = useAuth()
   const demoMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
   const canApprove = !user?.role || user.role === 'admin' || user.role === 'approver'
+  const canApproveThis = (item: ToolEvent) => canApprove && (
+    !user?.role || user.role === 'admin'
+    || !item.approvers || item.approvers.length === 0
+    || item.approvers.includes(user.username)
+  )
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [autoRefresh, setAutoRefresh] = useState(true)
@@ -185,6 +190,7 @@ export default function Approvals() {
   const [inspectorOpen, setInspectorOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1280)
   const [reasonFor, setReasonFor] = useState<ToolEvent | null>(null)
   const [reasonText, setReasonText] = useState('')
+  const [allowSession, setAllowSession] = useState(false)
 
   const { data: persistedItems = [], isError: historyError, refetch } = useQuery({
     queryKey: ['runtime-events', filters.time],
@@ -291,7 +297,7 @@ export default function Approvals() {
     setInspectorOpen(true)
   }
   const hostIsConnected = (item: ToolEvent) => state.statuses[item.hostId] === 'connected'
-  const decide = (item: ToolEvent, decision: 'allow' | 'refuse', reason = '') => {
+  const decide = (item: ToolEvent, decision: 'allow' | 'refuse', reason = '', sessionAllow = false) => {
     if (!connected) {
       toast('实时通道未连接，无法提交审批', 'error')
       return
@@ -302,13 +308,14 @@ export default function Approvals() {
     }
     if (!awaitsOperator(item) || deciding.has(item.toolCallId)) return
     setDeciding((current) => new Set(current).add(item.toolCallId))
-    sendDecision(item.toolCallId, decision, reason)
+    sendDecision(item.toolCallId, decision, reason, sessionAllow)
     toast(`已提交${decision === 'allow' ? '允许' : '拒绝'}，等待 OpenClaw 确认`, 'info')
   }
 
   const requestDecision = (item: ToolEvent, decision: 'allow' | 'refuse') => {
     if (decision === 'allow') {
       setReasonText('')
+      setAllowSession(false)
       setReasonFor(item)
       return
     }
@@ -317,9 +324,11 @@ export default function Approvals() {
 
   const submitAllowWithReason = () => {
     if (!reasonFor || !reasonText.trim()) return
-    decide(reasonFor, 'allow', reasonText.trim())
+    decide(reasonFor, 'allow', reasonText.trim(), allowSession)
     setReasonFor(null)
   }
+
+  const selectedCanApprove = selected?.kind === 'tool' ? canApproveThis(selected) : false
 
   const extend = async (item: ToolEvent) => {
     try {
@@ -386,7 +395,7 @@ export default function Approvals() {
                 <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
                   <thead className="bg-bg-subtle text-text-secondary"><tr><Th>风险等级</Th><Th>命令 / 工具</Th><Th>主机</Th><Th>主机组</Th><Th>发起人</Th><Th>策略来源</Th><Th>剩余时间</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
                   <tbody>
-                    {pendingHigh.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApprove} decisionDisabled={!canApprove || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
+                    {pendingHigh.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApproveThis(item)} decisionDisabled={!canApproveThis(item) || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
                   </tbody>
                 </table>
               </div>
@@ -399,7 +408,7 @@ export default function Approvals() {
                 <table className="w-full min-w-[820px] border-collapse text-left text-[11px]">
                   <thead className="bg-bg-subtle text-text-secondary"><tr><Th>风险等级</Th><Th>命令 / 工具</Th><Th>主机</Th><Th>主机组</Th><Th>发起人</Th><Th>策略来源</Th><Th>剩余时间</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
                   <tbody>
-                    {pendingLow.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApprove} decisionDisabled={!canApprove || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
+                    {pendingLow.map((item) => <PendingRows key={item.toolCallId} item={item} now={now} canApprove={canApproveThis(item)} decisionDisabled={!canApproveThis(item) || !connected || !hostIsConnected(item) || deciding.has(item.toolCallId)} deciding={deciding.has(item.toolCallId)} selected={selected && eventKey(selected) === eventKey(item)} onSelect={() => select(item)} onDecision={(decision) => requestDecision(item, decision)} onExtend={() => void extend(item)} />)}
                   </tbody>
                 </table>
               </div>
@@ -438,7 +447,7 @@ export default function Approvals() {
       <AnimatePresence>
         {inspectorOpen && (
           <motion.aside initial={{ x: 24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 24, opacity: 0 }} transition={{ duration: .16 }} className="fixed bottom-0 right-0 top-[52px] z-30 w-[310px] overflow-y-auto border-l border-border bg-card shadow-xl xl:sticky xl:top-0 xl:z-auto xl:h-[calc(100vh-52px)] xl:self-start xl:shadow-none">
-            <Inspector item={selected} connected={connected} canApprove={canApprove} decisionEnabled={selected?.kind === 'tool' ? hostIsConnected(selected) : false} deciding={selected?.kind === 'tool' && deciding.has(selected.toolCallId)} onClose={() => setInspectorOpen(false)} onDecision={(decision) => selected?.kind === 'tool' && requestDecision(selected, decision)} onExtend={() => selected?.kind === 'tool' && void extend(selected)} />
+            <Inspector item={selected} connected={connected} canApprove={selectedCanApprove} decisionEnabled={selected?.kind === 'tool' ? hostIsConnected(selected) : false} deciding={selected?.kind === 'tool' && deciding.has(selected.toolCallId)} onClose={() => setInspectorOpen(false)} onDecision={(decision) => selected?.kind === 'tool' && requestDecision(selected, decision)} onExtend={() => selected?.kind === 'tool' && void extend(selected)} />
           </motion.aside>
         )}
       </AnimatePresence>
@@ -449,6 +458,10 @@ export default function Approvals() {
             <h3 className="text-sm font-semibold text-text">放行理由（必填）</h3>
             <p className="mt-1 break-all font-mono text-[11px] text-text-muted">{reasonFor.toolCallId}</p>
             <textarea autoFocus value={reasonText} onChange={(event) => setReasonText(event.target.value)} rows={3} className="field mt-3" placeholder="说明为什么允许这次操作，将写入审计" />
+            <label className="mt-3 flex items-center gap-2 text-[11px] text-text-secondary">
+              <input type="checkbox" checked={allowSession} onChange={(event) => setAllowSession(event.target.checked)} />
+              同时允许本会话相同操作（需系统开启会话免审）
+            </label>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" onClick={() => setReasonFor(null)} className="rounded-md border border-border px-3 py-2 text-xs text-text-secondary">取消</button>
               <button type="button" disabled={!reasonText.trim()} onClick={submitAllowWithReason} className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">确认放行</button>
@@ -483,7 +496,7 @@ function Result({ value }: { value: string }) {
 function PendingRows({ item, now, selected, canApprove, decisionDisabled, deciding, onSelect, onDecision, onExtend }: { item: ToolEvent; now: number; selected: boolean; canApprove: boolean; decisionDisabled: boolean; deciding: boolean; onSelect: () => void; onDecision: (decision: 'allow' | 'refuse') => void; onExtend: () => void }) {
   const args = record(item.params)
   return <tr onClick={onSelect} className={`cursor-pointer border-t border-border hover:bg-bg-subtle ${selected ? 'bg-primary-pale outline outline-1 -outline-offset-1 outline-primary' : 'bg-card'}`}>
-    <Td><div className="flex items-center gap-1.5"><Risk level={severity(item)} />{item.escalated && <span title="审批 SLA 到期已升级" className="rounded bg-warning-light px-1 py-0.5 text-[9px] font-semibold text-signal-amber">升级</span>}</div></Td><Td mono>{command(item)}</Td><Td>{item.hostName || item.hostId || '—'}</Td><Td>{hostGroup(item)}</Td><Td>{item.agentId || item.principal || String(args.user || '未知用户')}</Td><Td>{source(item)}</Td><Td><span className={severityRank[severity(item)] >= 3 ? 'font-semibold tabular-nums text-danger' : 'font-semibold tabular-nums text-warning'}>{remainingTime(item.operatorDeadlineAt, now) || '待回传'}</span></Td><Td>{fmtTime(item.timestamp)}</Td>
+    <Td><div className="flex items-center gap-1.5"><Risk level={severity(item)} />{item.reviewedBy && <span title="已预审，等待第二人确认" className="rounded bg-primary-pale px-1 py-0.5 text-[9px] font-semibold text-primary">已预审</span>}{item.escalated && <span title="审批 SLA 到期已升级" className="rounded bg-warning-light px-1 py-0.5 text-[9px] font-semibold text-signal-amber">升级</span>}</div></Td><Td mono>{command(item)}</Td><Td>{item.hostName || item.hostId || '—'}</Td><Td>{hostGroup(item)}</Td><Td>{item.agentId || item.principal || String(args.user || '未知用户')}</Td><Td>{source(item)}</Td><Td><span className={severityRank[severity(item)] >= 3 ? 'font-semibold tabular-nums text-danger' : 'font-semibold tabular-nums text-warning'}>{remainingTime(item.operatorDeadlineAt, now) || '待回传'}</span></Td><Td>{fmtTime(item.timestamp)}</Td>
     <Td><span className="inline-flex items-center gap-2">
       {canApprove ? <><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('allow') }} className="rounded-[4px] bg-primary px-2.5 py-1 text-white disabled:cursor-not-allowed disabled:opacity-50">{deciding ? '提交中' : '允许'}</button><button type="button" disabled={decisionDisabled} onClick={(event) => { event.stopPropagation(); onDecision('refuse') }} className="rounded-[4px] border border-border px-2.5 py-1 text-text-secondary disabled:cursor-not-allowed disabled:opacity-50">拒绝</button></> : <span className="text-[10px] text-text-muted">只读</span>}
       <button type="button" onClick={(event) => { event.stopPropagation(); onExtend() }} className="rounded-[4px] border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary" title="延长人工窗口 30 秒">延长</button>
@@ -521,6 +534,7 @@ function Inspector({ item, connected, canApprove, decisionEnabled, deciding = fa
     <div className="px-4 py-3"><div className="mb-4 flex items-center gap-2"><span className={`rounded-[4px] px-2 py-1 text-xs font-medium ${riskClass}`}>{severityText[level] || level}</span><span className="text-xs text-text-secondary">{status(item)}</span></div>
     {item.kind === 'tool' && awaitsOperator(item) && <div className="mb-4 flex items-center justify-between rounded-md border border-primary/25 bg-primary-pale px-3 py-2.5"><div><div className="text-[11px] font-medium text-primary">人工审批窗口</div><div className="mt-0.5 text-[10px] text-text-secondary">超时后将自动阻断</div></div><span className="font-mono text-base font-semibold tabular-nums text-primary">{remainingTime(item.operatorDeadlineAt)}</span></div>}
       {item.kind === 'tool' && item.escalated && <div className="mb-4 rounded-md border border-signal-amber/30 bg-warning-light px-3 py-2 text-[11px] text-signal-amber">审批 SLA 到期，已升级并再次通知处理人。</div>}
+      {item.kind === 'tool' && item.reviewedBy && <div className="mb-4 rounded-md border border-primary/25 bg-primary-pale px-3 py-2 text-[11px] text-primary">高危事件已由 {item.reviewedBy} 预审，需要第二位审批人确认。</div>}
       <DetailRows rows={[
         ['事件类型', item.kind === 'tool' ? `工具调用 · ${item.toolName}` : '模型调用'], ['时间', new Date(item.timestamp).toLocaleString('zh-CN')], ['主机', item.hostName || item.hostId || '—'], ['主机组', hostGroup(item)],
         ['发起人', item.kind === 'tool' ? item.agentId || item.principal || String(args.user || '未知用户') : item.principal || '未知用户'], ['命令 / 工具', command(item)], ['工作目录 / 路径', item.kind === 'tool' ? String(args.cwd || args.path || '—') : '—'],

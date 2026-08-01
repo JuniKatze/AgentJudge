@@ -144,6 +144,8 @@ DEFAULT_CONFIG: dict = {
         "approvalWindowSeconds": 60,
         "approvalSlaSeconds": 45,
         "allowlist": [],
+        "dualReviewSeverities": ["high", "critical"],
+        "sessionAllow": False,
     },
     "notify": {
         "enabled": False,
@@ -496,6 +498,15 @@ class ConfigStore:
                                 "reason": str(entry.get("reason") or "")[:200],
                             })
                         cur_ops["allowlist"] = cleaned[:100]
+                    if "sessionAllow" in ops:
+                        cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
+                    if "dualReviewSeverities" in ops and isinstance(
+                        ops["dualReviewSeverities"], list
+                    ):
+                        cur_ops["dualReviewSeverities"] = [
+                            str(level).lower() for level in ops["dualReviewSeverities"]
+                            if str(level).lower() in ("low", "medium", "high", "critical")
+                        ]
                 notify = body.get("notify")
                 if isinstance(notify, dict):
                     self._apply_notify(notify)

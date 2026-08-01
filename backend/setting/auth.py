@@ -166,6 +166,21 @@ class AuthStore:
         public["userId"] = int(row["id"])
         return public
 
+    async def find_user(self, username: str) -> dict | None:
+        """按用户名查找用户（不校验密码），供 SSO 预置/角色映射。"""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM admin_user WHERE username=$1",
+                str(username or "").strip(),
+            )
+        if row is None:
+            return None
+        public = self._public_user(dict(row))
+        public["userId"] = int(row["id"])
+        public["active"] = bool(row.get("active", True))
+        return public
+
     async def create_session(self, user_id: int = 1) -> tuple[str, dict]:
         token = secrets.token_urlsafe(32)
         expires = datetime.now(timezone.utc) + timedelta(seconds=self._session_ttl)

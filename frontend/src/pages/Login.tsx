@@ -2,10 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import Icon from '../components/Icon'
 import brandLogo from '../assets/brand-logo.jpg'
+import { getSsoStatus, ldapLogin } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 
 export default function Login() {
-  const { loading, initialized, user, login } = useAuth()
+  const { loading, initialized, user, login, refresh } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('admin')
@@ -13,10 +14,19 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [sso, setSso] = useState<{ oidc: boolean; ldap: boolean }>({ oidc: false, ldap: false })
+  const [ldapMode, setLdapMode] = useState(false)
+  const [ldapUsername, setLdapUsername] = useState('')
+  const [ldapPassword, setLdapPassword] = useState('')
+  const [ssoSubmitting, setSsoSubmitting] = useState(false)
 
   useEffect(() => {
     document.title = '登录 · AgentJudge'
     return () => { document.title = 'AgentJudge' }
+  }, [])
+
+  useEffect(() => {
+    getSsoStatus().then(setSso).catch(() => {})
   }, [])
 
   if (!loading && user) {
@@ -37,6 +47,23 @@ export default function Login() {
       setError(cause instanceof Error ? cause.message : '登录失败')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const submitLdap = async (event: FormEvent) => {
+    event.preventDefault()
+    if (ssoSubmitting) return
+    setSsoSubmitting(true)
+    setError('')
+    try {
+      await ldapLogin(ldapUsername, ldapPassword)
+      await refresh()
+      const from = (location.state as { from?: string } | null)?.from || '/supervision/approvals'
+      navigate(from, { replace: true })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'LDAP 登录失败')
+    } finally {
+      setSsoSubmitting(false)
     }
   }
 
@@ -84,12 +111,19 @@ export default function Login() {
               <div className="flex items-start gap-3"><Icon name="warning" size={17} className="mt-0.5 shrink-0 text-warning" /><div><div className="text-sm font-semibold text-text">管理员尚未初始化</div><p className="mt-1 text-xs leading-5 text-text-secondary">请在 AgentJudge 服务器执行：</p><code className="mt-3 block rounded-md border border-warning/20 bg-card px-3 py-2 font-mono text-xs text-text">make admin-init</code></div></div>
             </div>
           ) : (
-            <form onSubmit={submit} className="space-y-5">
-              <label className="block"><span className="mb-2 block text-xs font-medium text-text-secondary">用户名</span><input autoFocus autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} className="field h-11" /></label>
-              <label className="block"><span className="mb-2 block text-xs font-medium text-text-secondary">密码</span><div className="relative"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className="field h-11 pr-11" /><button type="button" onClick={() => setShowPassword((value) => !value)} className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-subtle hover:text-primary" aria-label={showPassword ? '隐藏密码' : '显示密码'}><Icon name={showPassword ? 'eye-off' : 'eye'} size={15} /></button></div></label>
-              {error && <div role="alert" className="rounded-md border border-danger/20 bg-danger-light px-3 py-2.5 text-xs leading-5 text-danger">{error}</div>}
-              <button type="submit" disabled={loading || submitting || !username.trim() || !password} className="flex h-11 w-full items-center justify-center rounded-md bg-primary text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50">{submitting ? '正在登录…' : '登录'}</button>
-            </form>
+            <>
+              <form onSubmit={ldapMode ? submitLdap : submit} className="space-y-5">
+                <label className="block"><span className="mb-2 block text-xs font-medium text-text-secondary">用户名</span><input autoFocus autoComplete="username" value={ldapMode ? ldapUsername : username} onChange={(event) => ldapMode ? setLdapUsername(event.target.value) : setUsername(event.target.value)} className="field h-11" /></label>
+                <label className="block"><span className="mb-2 block text-xs font-medium text-text-secondary">密码</span><div className="relative"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={ldapMode ? ldapPassword : password} onChange={(event) => ldapMode ? setLdapPassword(event.target.value) : setPassword(event.target.value)} className="field h-11 pr-11" /><button type="button" onClick={() => setShowPassword((value) => !value)} className="absolute right-1 top-1 flex h-9 w-9 items-center justify-center rounded-md text-text-muted hover:bg-bg-subtle hover:text-primary" aria-label={showPassword ? '隐藏密码' : '显示密码'}><Icon name={showPassword ? 'eye-off' : 'eye'} size={15} /></button></div></label>
+                {error && <div role="alert" className="rounded-md border border-danger/20 bg-danger-light px-3 py-2.5 text-xs leading-5 text-danger">{error}</div>}
+                <button type="submit" disabled={loading || submitting || ssoSubmitting || !((ldapMode ? ldapUsername : username).trim()) || !(ldapMode ? ldapPassword : password)} className="flex h-11 w-full items-center justify-center rounded-md bg-primary text-sm font-semibold text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50">{ssoSubmitting ? '正在登录…' : (ldapMode ? 'LDAP 登录' : '登录')}</button>
+              </form>
+              <div className="mt-4 space-y-2">
+                {sso.oidc && <a href="/api/auth/oidc/authorize" className="flex h-11 w-full items-center justify-center rounded-md border border-border text-sm text-text-secondary transition-colors hover:border-primary hover:text-primary">使用企业 SSO 登录</a>}
+                {sso.ldap && !ldapMode && <button type="button" onClick={() => setLdapMode(true)} className="flex h-11 w-full items-center justify-center rounded-md border border-border text-sm text-text-secondary transition-colors hover:border-primary hover:text-primary">使用 LDAP 登录</button>}
+                {sso.ldap && ldapMode && <button type="button" onClick={() => setLdapMode(false)} className="flex h-9 w-full items-center justify-center rounded-md text-xs text-text-muted hover:text-primary">返回本地登录</button>}
+              </div>
+            </>
           )}
           <p className="mt-8 border-t border-border pt-5 text-[11px] leading-5 text-text-muted">短暂断网会保留 20 秒重连宽限；主动退出会立即撤销会话。</p>
         </div>

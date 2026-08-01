@@ -8,6 +8,7 @@ from audit.store import AuditStore
 from setting.auth import AuthStore
 from setting.sign import sign_decision
 from store.migrations import migrate
+from supervision.pending_registry import PendingRegistry
 from supervision.pipeline import ApprovalPipeline
 from watcher.history import SessionHistory
 
@@ -265,3 +266,137 @@ async def test_signed_allow_requires_reason(monkeypatch):
         else:
             delattr(server._state, "pipeline")
         monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)
+
+
+# ── PG pending 注册表（多实例安全）──
+
+async def test_pending_registry_db_first_writer_wins():
+    await migrate()
+    registry = PendingRegistry(use_db=True)
+    await registry.clear()
+    await registry.add("call-db", {"host_id": "h1", "tool_call_id": "call-db"})
+    assert await registry.has() is True
+    item, winner = await registry.claim("call-db", "alice")
+    assert item and winner == "alice"
+    again, winner2 = await registry.claim("call-db", "bob")
+    assert again is None and winner2 == "alice"
+    await registry.clear()
+    assert await registry.has() is False
+
+
+# ── 分组审批权限 ──
+
+async def test_group_approver_enforced_on_resolve():
+    pipeline = _pipeline()
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-g",
+        "_approvers": ["alice"], "severity": "high",
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-g", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    # 未分配审批人 → 拒绝
+    assert await pipeline.resolve_operator_decision(
+        "call-g", "allow", "bob", role="approver", reason="x"
+    ) is False
+    assert any(e.get("type") == "approval_error" for e in pipeline._hub.events)
+    # 分配到的审批人 → 成功
+    assert await pipeline.resolve_operator_decision(
+        "call-g", "allow", "alice", role="approver", reason="x"
+    ) is True
+
+
+# ── 高危双人复核 ──
+
+async def test_dual_review_requires_second_approver():
+    pipeline = _pipeline()
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-dual",
+        "_dual": True, "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-dual", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    # 第一人预审：不终结，广播 approval_reviewed
+    assert await pipeline.resolve_operator_decision(
+        "call-dual", "allow", "alice", role="approver", reason="x"
+    ) is True
+    assert any(e.get("type") == "approval_reviewed" for e in pipeline._hub.events)
+    assert await pipeline._pending_asks.get("call-dual") is not None
+    # 同一人不能二次复核
+    assert await pipeline.resolve_operator_decision(
+        "call-dual", "allow", "alice", role="approver", reason="x"
+    ) is False
+    # 第二人确认 → 终结
+    assert await pipeline.resolve_operator_decision(
+        "call-dual", "allow", "bob", role="approver", reason="x"
+    ) is True
+    assert await pipeline._pending_asks.get("call-dual") is None
+
+
+# ── 会话级免审 ──
+
+async def test_session_allow_auto_allows_same_call():
+    pipeline = _pipeline()
+    pipeline.set_session_allow(True)
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-s",
+        "session_id": "sess-1", "tool_name": "bash", "args": '{"command": "ls"}',
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-s", item,
+        {"decision": "ask", "reason": "r", "severity": "low",
+         "confidence": 0.9, "signals": []},
+    )
+    assert await pipeline.resolve_operator_decision(
+        "call-s", "allow", "alice", role="approver", reason="x", allow_session=True
+    ) is True
+    # 相同会话相同调用 → 自动放行
+    await pipeline.handle_message(
+        "host-a", "host-a",
+        json.dumps({"protocolVersion": 1, "type": "approval_request",
+                    "toolCallId": "call-s2", "toolName": "bash",
+                    "params": {"command": "ls"}, "runId": "r-s2",
+                    "sessionId": "sess-1"}),
+    )
+    resolved = [e for e in pipeline._hub.events
+                if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-s2"]
+    assert resolved and resolved[0]["decidedBy"] == "session_allow"
+    # 不同调用不豁免
+    await pipeline.handle_message(
+        "host-a", "host-a",
+        json.dumps({"protocolVersion": 1, "type": "approval_request",
+                    "toolCallId": "call-s3", "toolName": "bash",
+                    "params": {"command": "rm -rf /"}, "runId": "r-s3",
+                    "sessionId": "sess-1"}),
+    )
+    resolved3 = [e for e in pipeline._hub.events
+                 if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-s3"]
+    assert not any(e.get("decidedBy") == "session_allow" for e in resolved3)
+
+
+# ── 延长窗口的分组权限 ──
+
+async def test_extend_requires_assignment():
+    pipeline = _pipeline()
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-e2",
+        "_approvers": ["alice"], "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-e2", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    assert await pipeline.extend_operator_window(
+        "call-e2", 30, operator="bob", role="approver"
+    ) is False
+    assert await pipeline.extend_operator_window(
+        "call-e2", 30, operator="alice", role="approver"
+    ) is True

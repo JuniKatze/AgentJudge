@@ -111,6 +111,10 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   确定性门全部放行后的 ask/allow 生效，不豁免规则/合约/DLP）。
 - **角色与留痕**：admin/approver/auditor 三角色（`AuthStore` + 服务端会话身份）；
   放行必填理由（WS 与签名入口均校验）；通知尝试写入 `notification_attempts`。
+- **多实例与复核**：pending 注册表落 PG（`pending_asks`，原子 first-writer-wins）；
+  按主机组分配审批人（`agent_groups.config.approvers`）；高危事件双人复核
+  （`ops.dualReviewSeverities`，首次放行记预审广播 `approval_reviewed`）；
+  会话级免审（`ops.sessionAllow`，放行勾选后本会话相同调用自动放行）。
 
 ### 4.3 规则生命周期与质量（`engine/repository.py` + `engine/learning.py`）
 
@@ -184,6 +188,7 @@ Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约�
 | `POST /api/approvals/{tool_call_id}/extend` | 延长人工窗口（审批人/管理员） |
 | `GET /api/notifications?tool_call_id=` | 审批通知发送留痕（含重试） |
 | `GET/POST /api/users` `PATCH /api/users/{id}` `POST /api/users/{id}/reset-password` | 审批人/用户管理（管理员） |
+| `GET /api/auth/sso-status` `GET /api/auth/oidc/authorize` `GET /api/auth/oidc/callback` `POST /api/auth/ldap` | 企业 SSO（OIDC 授权码 / LDAP 绑定） |
 | `GET /api/watcher/diagnostics` | Watcher 诊断 |
 | `POST /api/system/self-check` | 系统自检 |
 | `GET /config` `PUT /config` `POST /config/test` `POST /config/models` | 全局配置 |
@@ -208,6 +213,7 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 | 凭据 | `system_credentials` `credential_changes` |
 | 认证 | `admin_user` `admin_sessions` `auth_events` |
 | 通知留痕 | `notification_attempts` |
+| 在途审批 | `pending_asks`（多实例共享，first-writer-wins） |
 | 迁移 | `schema_migrations` |
 
 ## 7. 配置体系
@@ -219,6 +225,10 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 `AGENTJUDGE_AUDIT_HMAC_KEY`（直给值）、`AGENTJUDGE_WATCHER_API_KEY`（一次性迁移）、
 `AGENTJUDGE_SIGNING_SECRET`、`AGENTJUDGE_VAULT_ADDR/TOKEN/PATH`。
 
+企业 SSO（可选）：`AGENTJUDGE_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI/
+SCOPES/ADMIN_EMAILS/APPROVER_EMAILS`（OIDC 授权码）与 `AGENTJUDGE_LDAP_URL/
+BASE_DN/BIND_TEMPLATE/ADMIN_DNS/APPROVER_DNS`（LDAP 绑定，DN 列表用分号分隔）。
+
 ### 7.2 运行配置（PostgreSQL `config_global` JSONB，管理端可改）
 
 | 段 | 关键字段 |
@@ -227,6 +237,8 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 | `policy` | maxAutoAllowSeverity / minAllowConfidence / fallbackAction / denyDowngrade 等 |
 | `dlp` | enabled / trustedHosts |
 | `ops` | noViewerGraceSeconds / approvalWindowSeconds / approvalSlaSeconds / allowlist |
+| `ops`（增强） | dualReviewSeverities / sessionAllow |
+| `agent_groups.config` | approvers（该组可处理的审批人用户名） |
 | `notify` | enabled / publicBaseUrl / email / feishu |
 | `masking` | enabled / broadcast / logs / export |
 
@@ -305,8 +317,8 @@ make test-fast   # 跳过 22 个 slow 标记测试（开发时用）
 | 加确定性规则 | 直接入库（候选→生效），或扩展 `engine/builtin_rules.json` 内置基线 |
 | 加新通知通道（钉钉/企微等） | `adapters/notify.py` 增加 `_send_<通道>`，在
   `send_approval_notification` 注册；pipeline 侧无需改动（`set_notifier` 注入） |
-| 对接企业 SSO | 替换 `setting/auth.py` 的登录校验与 `admin_sessions` 会话颁发；
-  `PUT /api/auth/profile` 等保留；已有 admin/approver/auditor 三角色模型 | 
+| 对接企业 SSO | 已内置 OIDC 授权码 + LDAP 绑定适配（`setting/sso.py`）；扩展时替换
+  角色映射或增加 SAML 渠道即可 | 
 | 数据脱敏策略 | `setting/redact.py` 扩展敏感键/模式；`masking` 配置逐通道开关 |
 | 审计字段扩展 | 改 `audit/store.py` 的写入/查询并同步 `export.py` 与前端详情 |
 | 离线/内网 | 见部署文档 §8；Watcher 指向内网模型网关即可 |

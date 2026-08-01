@@ -91,7 +91,7 @@ class _FakePipeline:
         self.resolved = resolved
         self.calls = []
 
-    async def resolve_operator_decision(self, tool_call_id, action, operator="", reason=""):
+    async def resolve_operator_decision(self, tool_call_id, action, operator="", reason="", **kwargs):
         self.calls.append((tool_call_id, action, operator, reason))
         return self.resolved
 

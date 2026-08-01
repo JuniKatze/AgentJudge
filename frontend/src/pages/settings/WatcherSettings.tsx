@@ -236,6 +236,12 @@ export default function WatcherSettings() {
               <Field label="审批 SLA（秒，到期升级并再次通知）">
                 <input type="number" min={10} max={295} value={ops.approvalSlaSeconds ?? 45} onChange={(event) => setOps({ ...ops, approvalSlaSeconds: Number(event.target.value) })} className="field" />
               </Field>
+              <Field label="高危双人复核（严重度，逗号分隔）">
+                <input value={(ops.dualReviewSeverities || ['high', 'critical']).join(', ')} onChange={(event) => {
+                  const list = event.target.value.split(/[,，]/).map((item) => item.trim().toLowerCase()).filter(Boolean)
+                  setOps({ ...ops, dualReviewSeverities: list })
+                }} className="field" placeholder="high, critical（留空关闭）" />
+              </Field>
               <Field label="数据流保护">
                 <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
                   <option value="on">启用</option>
@@ -244,6 +250,12 @@ export default function WatcherSettings() {
               </Field>
             </div>
             <div className="mt-6">
+              <div className="mb-4 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
+                <div><div className="text-xs font-medium text-text">会话级免审</div><div className="mt-0.5 text-[11px] text-text-muted">放行时勾选"允许本会话相同操作"后，本会话相同调用自动放行（不豁免安全门）。</div></div>
+                <button type="button" role="switch" aria-checked={ops.sessionAllow === true} onClick={() => setOps({ ...ops, sessionAllow: !(ops.sessionAllow === true) })} className={`relative h-5 w-9 rounded-full transition-colors ${ops.sessionAllow === true ? 'bg-primary' : 'bg-border-strong'}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${ops.sessionAllow === true ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
+                </button>
+              </div>
               <div className="mb-2 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold text-text">免审白名单</div>

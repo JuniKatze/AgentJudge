@@ -15,6 +15,7 @@ import json
 import re
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from log import get_logger
 
@@ -30,7 +31,7 @@ from .dataflow import DataFlowGuard, DataflowEdge
 from engine.honeytokens import HoneytokenRegistry
 from .policy import Policy
 from .decision import Decision
-from .pending import PendingApprovals
+from .pending_registry import PendingRegistry
 from watcher.prompts import FAIL_SAFE_DECISION
 from engine.evaluator import RulesEngine
 from .session import SessionResolver
@@ -94,7 +95,8 @@ class ApprovalPipeline:
         self._rules_store = rules_store
         self._scanner = HiddenAsciiScanner()
         self._dlp = dlp or DataFlowGuard()
-        self._pending_asks = PendingApprovals()
+        # 多实例安全：生产（有审批状态机）用 PG 注册表，测试环境降级为进程内。
+        self._pending_asks = PendingRegistry(use_db=approval_store is not None)
         self._drain_grace = 20.0
         self._drain_task: asyncio.Task | None = None
         self._expiry_tasks: dict[str, asyncio.Task] = {}
@@ -131,6 +133,9 @@ class ApprovalPipeline:
         self._operator_window_seconds = _OPERATOR_WINDOW_SECONDS
         self._sla_seconds = 45.0
         self._allowlist: list[dict] = []
+        self._dual_review_severities: set[str] = {"high", "critical"}
+        self._session_allow_enabled = False
+        self._session_allows: "OrderedDict[tuple, None]" = OrderedDict()
         # 事件级版本号(统一事件权威状态):每次状态迁移单调递增,广播消息携带它,
         # 前端据「旧 version 不覆盖新状态」做乱序/回放防护。无 DB 额外往返——
         # 只缓存 _state_transition 已返回行里的 version。
@@ -207,6 +212,27 @@ class ApprovalPipeline:
                 "reason": str(entry.get("reason") or "")[:200],
             })
         self._allowlist = cleaned
+
+    def set_dual_review(self, severities: list[str]) -> None:
+        self._dual_review_severities = {
+            str(level).lower() for level in (severities or [])
+            if str(level).lower() in ("low", "medium", "high", "critical")
+        }
+
+    def set_session_allow(self, enabled: bool) -> None:
+        self._session_allow_enabled = bool(enabled)
+
+    def _remember_session_allow(self, session_id: str, tool_name: str,
+                                args_text: str) -> None:
+        if not session_id:
+            return
+        key = (session_id, tool_name, args_text)
+        if key in self._session_allows:
+            self._session_allows.move_to_end(key)
+            return
+        self._session_allows[key] = None
+        if len(self._session_allows) > 5000:
+            self._session_allows.popitem(last=False)
 
     def _match_allowlist(self, tool_name: str, args_text: str) -> dict | None:
         """免审白名单：确定性门全部放行后，命中即自动放行（不豁免规则/合约/DLP）。"""
@@ -402,10 +428,10 @@ class ApprovalPipeline:
             self._drain_task.cancel()
         self._drain_task = None
 
-    def schedule_drain_on_no_viewers(self) -> None:
+    async def schedule_drain_on_no_viewers(self) -> None:
         """Last viewer left: drain pending asks AFTER a grace period (so briefly
         closing a tab doesn't auto-deny everything), unless a viewer returns."""
-        if not self._pending_asks:
+        if not await self._pending_asks.has():
             return
         if self._drain_task and not self._drain_task.done():
             return
@@ -436,7 +462,7 @@ class ApprovalPipeline:
             )
             if saved is None:
                 return False
-        self._register_pending_memory(tool_call_id, item)
+        await self._register_pending_memory(tool_call_id, item)
         if self._notifier is not None:
             asyncio.ensure_future(self._notify_pending(tool_call_id, item))
         return True
@@ -448,8 +474,8 @@ class ApprovalPipeline:
             _log.warning("approval notification failed call=%s: %r",
                          tool_call_id[:8], exc)
 
-    def _register_pending_memory(self, tool_call_id: str, item: dict) -> None:
-        self._pending_asks.add(tool_call_id, item)
+    async def _register_pending_memory(self, tool_call_id: str, item: dict) -> None:
+        await self._pending_asks.add(tool_call_id, item)
         sla_seconds = max(1.0, self._sla_seconds)
         old_sla = self._sla_tasks.pop(tool_call_id, None)
         if old_sla and not old_sla.done():
@@ -466,12 +492,12 @@ class ApprovalPipeline:
                 self._expire_pending(tool_call_id, max(0.0, float(deadline) - time.monotonic()))
             )
         if self._hub.count == 0:
-            self.schedule_drain_on_no_viewers()
+            await self.schedule_drain_on_no_viewers()
 
     async def _expire_pending(self, tool_call_id: str, delay: float) -> None:
         try:
             await asyncio.sleep(delay)
-            item = self._pending_asks.pop(tool_call_id)
+            item = await self._pending_asks.pop(tool_call_id)
             if item is not None:
                 reason = "审批总时限已到 — fail-closed 自动拒绝"
                 host_id = item.get("host_id", "")
@@ -506,7 +532,7 @@ class ApprovalPipeline:
         """SLA 升级：窗口内无人认领时广播升级并再次通知（仍无人则按硬时限 fail-closed）。"""
         try:
             await asyncio.sleep(delay)
-            item = self._pending_asks.get(tool_call_id)
+            item = await self._pending_asks.get(tool_call_id)
             if item is None or item.get("_escalated"):
                 return
             item["_escalated"] = True
@@ -547,7 +573,7 @@ class ApprovalPipeline:
             await asyncio.sleep(self._drain_grace)
         except asyncio.CancelledError:
             return
-        if self._hub.count == 0 and self._pending_asks:
+        if self._hub.count == 0 and await self._pending_asks.has():
             _log.info(f" no viewers for {self._drain_grace:.0f}s — draining pending asks (fail-closed)")
             await self.drain_on_no_viewers()
 
@@ -668,6 +694,10 @@ class ApprovalPipeline:
         analysis: dict, rule: dict | None = None,
     ) -> bool:
         """Open a confirmed human window, register it, and update viewers."""
+        ask_context["_dual"] = (
+            str(ask_context.get("severity") or "medium").lower()
+            in self._dual_review_severities
+        )
         window = await self._open_operator_window(host_id, tool_call_id)
         window_applied = window.get("applied")
         operator_deadline_at = str(window.get("deadlineAt") or "")
@@ -740,17 +770,23 @@ class ApprovalPipeline:
             ),
             "operatorDeadlineAt": operator_deadline_at or None,
             "llm_analysis": analysis,
+            "approvers": ask_context.get("_approvers") or [],
+            "dualReview": bool(ask_context.get("_dual")),
             **({"rule": rule} if rule else {}),
             **self._version_field(host_id, tool_call_id),
         })
         return True
 
     async def extend_operator_window(
-        self, tool_call_id: str, extra_seconds: int = 30
+        self, tool_call_id: str, extra_seconds: int = 30,
+        operator: str = "", role: str = "",
     ) -> bool:
         """给待审批事件延长人工窗口（有上限），并广播新截止时间。"""
-        ask_info = self._pending_asks.get(tool_call_id)
+        ask_info = await self._pending_asks.get(tool_call_id)
         if ask_info is None:
+            return False
+        approvers = ask_info.get("_approvers") or []
+        if role != "admin" and approvers and operator not in approvers:
             return False
         host_id = str(ask_info.get("host_id") or "")
         remaining = max(0.0, float(ask_info.get("_deadline_mono") or 0) - time.monotonic())
@@ -966,7 +1002,7 @@ class ApprovalPipeline:
             if terminal:
                 outcome = "allow" if terminal.get("decision") == "allow" else "deny"
                 reason = str(terminal.get("reason") or "Pointer 已在 Backend 断开期间完成裁决")
-                self._pending_asks.pop(tool_call_id)
+                await self._pending_asks.pop(tool_call_id)
                 self._cancel_expiry(tool_call_id)
                 await self._state_transition(
                     host_id, tool_call_id, "closed", outcome=outcome,
@@ -998,8 +1034,8 @@ class ApprovalPipeline:
                     remaining = 0.0
                 context["_deadline_at"] = deadline_text
                 context["_deadline_mono"] = time.monotonic() + max(0.0, remaining - _TRANSPORT_RESERVE_SECONDS)
-                if self._pending_asks.get(tool_call_id) is None:
-                    self._register_pending_memory(tool_call_id, context)
+                if await self._pending_asks.get(tool_call_id) is None:
+                    await self._register_pending_memory(tool_call_id, context)
                 request_event = row.get("request_event") or {}
                 analysis_event = row.get("analysis_event") or {}
                 if request_event:
@@ -1101,6 +1137,7 @@ class ApprovalPipeline:
             "session_reliable": resolution.reliable and bool(resolution.session_id),
             "_t0": t0, "_deadline_mono": deadline_mono,
             "approval_timeout_ms": approval_timeout_ms,
+            "_approvers": list(eff.get("approvers") or []),
         }
 
         # 1) Show card immediately — viewers see the tool call without waiting.
@@ -1375,17 +1412,26 @@ class ApprovalPipeline:
             )
             return
 
-        # 2.8) 免审白名单（管理员配置）：确定性门全部放行后，命中即自动放行。
-        #      不豁免规则/合约/DLP；放行记审计，可随时在配置中撤回。
+        # 2.8) 会话级免审 + 免审白名单（管理员配置）：确定性门全部放行后自动放行。
+        #      不豁免规则/合约/DLP；放行记审计。
+        session_key = (session_id, tool_name, args_text)
+        session_allowed = (
+            self._session_allow_enabled and session_key in self._session_allows
+        )
         allow_entry = self._match_allowlist(tool_name, args_text)
-        if allow_entry is not None:
-            reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
+        if session_allowed or allow_entry is not None:
+            if session_allowed:
+                reason = "会话免审：操作员在本会话放行过相同操作"
+                decided_by = "session_allow"
+            else:
+                reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
+                decided_by = "allowlist"
             await self._audit_record({
                 **actx, "rule_hit": None,
                 "watcher_decision": None, "severity": "low", "confidence": None,
                 "watcher_reason": None, "watcher_reasoning": None,
                 "final_action": "allow", "final_reason": reason,
-                "decided_by": "allowlist",
+                "decided_by": decided_by,
             })
             receipt = await self._deliver_decision(
                 host_id, tool_call_id, "allow", reason
@@ -1395,7 +1441,7 @@ class ApprovalPipeline:
             await self._hub.broadcast({
                 "type": "approval_resolved", "toolCallId": tool_call_id,
                 "hostId": host_id, "decision": "allow", "reason": reason,
-                "auto": True, "decidedBy": "allowlist",
+                "auto": True, "decidedBy": decided_by,
                 "deliveryAcknowledged": bool(receipt.get("acknowledged")),
                 "deliveryApplied": bool(receipt.get("applied")),
                 "deliveryReason": str(receipt.get("reason") or ""),
@@ -1817,7 +1863,7 @@ class ApprovalPipeline:
         """
         if not tool_call_id:
             return False
-        ask_info = self._pending_asks.pop(tool_call_id)
+        ask_info = await self._pending_asks.pop(tool_call_id)
         self._cancel_expiry(tool_call_id)
         if ask_info is None:
             return False
@@ -1847,9 +1893,52 @@ class ApprovalPipeline:
     # ── Operator decision arriving from a browser viewer ──
     async def resolve_operator_decision(
         self, tool_call_id: str, decision: str, operator: str = "operator",
-        reason: str = "",
+        reason: str = "", role: str = "", allow_session: bool = False,
     ) -> bool:
-        ask_info, winner = self._pending_asks.claim(tool_call_id, operator)
+        pending = await self._pending_asks.get(tool_call_id)
+        if pending is None:
+            await self._hub.broadcast({
+                "type": "approval_conflict",
+                "toolCallId": tool_call_id,
+                "hostId": "",
+                "resolvedBy": "",
+                "reason": "该调用已经被处理",
+            })
+            return False
+
+        # 分组审批权限：未分配给你所在分组的审批人不能处理（管理员除外）。
+        approvers = pending.get("_approvers") or []
+        if role != "admin" and approvers and operator not in approvers:
+            await self._hub.broadcast({
+                "type": "approval_error",
+                "toolCallId": tool_call_id,
+                "message": "该事件未分配给你所在主机组",
+            })
+            return False
+
+        # 双人复核：高危事件首次放行只记预审，等待第二人确认。
+        dual = bool(pending.get("_dual"))
+        if dual and decision == "allow" and pending.get("_first_reviewer") is None:
+            pending["_first_reviewer"] = operator
+            await self._pending_asks.add(tool_call_id, pending)
+            await self._hub.broadcast({
+                "type": "approval_reviewed",
+                "toolCallId": tool_call_id,
+                "hostId": str(pending.get("host_id") or ""),
+                "reviewer": operator,
+                "message": f"高危事件已由 {operator} 预审，需要第二人确认",
+                **self._version_field(str(pending.get("host_id") or ""), tool_call_id),
+            })
+            return True
+        if dual and decision == "allow" and pending.get("_first_reviewer") == operator:
+            await self._hub.broadcast({
+                "type": "approval_error",
+                "toolCallId": tool_call_id,
+                "message": "同一人不能完成二次复核",
+            })
+            return False
+
+        ask_info, winner = await self._pending_asks.claim(tool_call_id, operator)
         self._cancel_expiry(tool_call_id)
         if ask_info is None:
             await self._hub.broadcast({
@@ -1907,6 +1996,12 @@ class ApprovalPipeline:
             self._dlp.observe(ask_info.get("session_id", ""), ask_info.get("tool_name", ""),
                               ask_info.get("args", ""), tool_call_id,
                               cfg=ask_info.get("_dlp_config", {}))
+            if allow_session and self._session_allow_enabled:
+                self._remember_session_allow(
+                    ask_info.get("session_id", ""),
+                    ask_info.get("tool_name", ""),
+                    ask_info.get("args", ""),
+                )
         return True
 
     # ── All viewers gone: auto-deny anything still pending ──
@@ -1914,9 +2009,9 @@ class ApprovalPipeline:
         self, reason: str = "操作员全部断开 — 无人审核，fail-closed 自动拒绝",
         decided_by: str = "policy",
     ) -> None:
-        if not self._pending_asks:
+        if not await self._pending_asks.has():
             return
-        for tool_call_id, ask_info in list(self._pending_asks.items()):
+        for tool_call_id, ask_info in await self._pending_asks.items():
             self._cancel_expiry(tool_call_id)
             host_id = ask_info["host_id"]
             _log.info(f" no viewers left, auto-denying pending ask {tool_call_id[:8]}")
@@ -1935,7 +2030,7 @@ class ApprovalPipeline:
                 **self._version_field(host_id, tool_call_id),
             })
             await self._audit_resolve_ask(ask_info, "deny", reason, decided_by)
-        self._pending_asks.clear()
+        await self._pending_asks.clear()
 
     async def _audit_resolve_ask(
         self, ask_info: dict, final_action: str, final_reason: str, decided_by: str
@@ -1958,6 +2053,5 @@ class ApprovalPipeline:
             "_t0": ask_info.get("_t0"),
         })
 
-    @property
-    def has_pending(self) -> bool:
-        return bool(self._pending_asks)
+    async def has_pending(self) -> bool:
+        return await self._pending_asks.has()

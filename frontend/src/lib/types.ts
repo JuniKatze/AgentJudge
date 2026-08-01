@@ -77,6 +77,8 @@ export interface ApprovalAnalysisMsg {
   operatorWindowExtended?: boolean
   operatorTimeoutSeconds?: number
   operatorDeadlineAt?: string
+  approvers?: string[]
+  dualReview?: boolean
   llm_analysis: {
     decision: string
     reason: string
@@ -89,6 +91,14 @@ export interface ApprovalAnalysisMsg {
     reasoning?: string
   }
   rule?: EventRuleMeta
+}
+
+export interface ApprovalReviewedMsg {
+  type: 'approval_reviewed'
+  toolCallId: string
+  hostId: string
+  reviewer: string
+  message?: string
 }
 
 export interface ApprovalResolvedMsg {
@@ -263,6 +273,7 @@ export type WsMessage =
   | ApprovalConflictMsg
   | ApprovalEscalatedMsg
   | ApprovalErrorMsg
+  | ApprovalReviewedMsg
   | RuleShadowMatchMsg
   | SkillSyncedMsg
   | SkillRemovedMsg
@@ -401,6 +412,8 @@ export interface OpsConfig {
   approvalWindowSeconds?: number
   approvalSlaSeconds?: number
   allowlist?: Array<{ tool: string; pattern: string; reason: string }>
+  dualReviewSeverities?: string[]
+  sessionAllow?: boolean
 }
 
 export interface DlpConfig {

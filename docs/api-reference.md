@@ -108,6 +108,18 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 | `PATCH /api/users/{id}` body `{active}` | 停用/启用（停用即撤销会话） |
 | `POST /api/users/{id}/reset-password` body `{password}` | 重置密码 |
 
+## 企业 SSO
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/auth/sso-status` | 返回 `{oidc, ldap}` 是否启用 |
+| `GET /api/auth/oidc/authorize` | 跳转企业 IdP（302） |
+| `GET /api/auth/oidc/callback` | 换 code、验签、自动开立账户、颁发会话并回跳 `/` |
+| `POST /api/auth/ldap` body `{username, password}` | LDAP 绑定登录，返回与 `login` 相同结构 |
+
+SSO 开立账户的默认角色：邮箱在 `AGENTJUDGE_OIDC_ADMIN_EMAILS` → admin；
+`APPROVER_EMAILS` → approver；其余 → auditor（LDAP 同理按 DN 名单）。
+
 ## 规则
 
 ### GET /api/rules?group_id=
@@ -310,7 +322,10 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 - 事件：`snapshot`（连接时权威重建）与 `host_status / approval_request /
   approval_analysis / approval_resolved / approval_conflict / llm_input /
   llm_output / model_call_ended / rule_shadow_match / skill_violation /
-  skill_synced / skill_removed / dataflow_edge / coexist_warning`。
+  skill_synced / skill_removed / dataflow_edge / coexist_warning /
+  approval_escalated / approval_reviewed / approval_error`。
+- `approval_analysis` 额外携带 `approvers`（本事件可处理人）与 `dualReview`；
+  前端据此禁用未分配审批人的按钮，并展示"已预审，待第二人确认"。
 - 审批生命周期消息携带 `version`；**客户端必须按 version 丢弃过期消息**
   （见 `frontend/src/lib/store.ts`）。
 

@@ -81,7 +81,7 @@ def test_policy_adjusted_ask_broadcasts_final_action_not_raw_watcher_action():
         assert analysis["decision"] == "ask"
         assert analysis["watcherDecision"] == "allow"
         assert analysis["policyAdjusted"] is True
-        assert pipeline.has_pending
+        assert await pipeline.has_pending()
 
     asyncio.run(go())
 
@@ -121,7 +121,7 @@ def test_final_ask_opens_a_separate_operator_window():
         assert analysis["operatorWindowExtended"] is True
         assert analysis["operatorTimeoutSeconds"] == 60
         assert analysis["operatorDeadlineAt"] == "2026-07-28T13:00:00Z"
-        pending = pipeline._pending_asks.get("windowed")
+        pending = await pipeline._pending_asks.get("windowed")
         assert 58 <= pending["_deadline_mono"] - asyncio.get_running_loop().time() <= 60
 
     asyncio.run(go())
@@ -196,7 +196,7 @@ def test_ask_created_without_viewer_starts_fail_closed_grace_timer():
         assert cluster.sent[-1][0] == "host-A"
         assert cluster.sent[-1][1] == "no-viewer"
         assert cluster.sent[-1][2] == "deny"
-        assert not pipeline.has_pending
+        assert not await pipeline.has_pending()
 
     asyncio.run(go())
 
@@ -238,7 +238,7 @@ def test_intentional_logout_uses_distinct_immediate_fail_closed_reason():
         assert resolved["decidedBy"] == "operator_logout"
         assert "主动退出" in resolved["reason"]
         assert cluster.sent[-1][2] == "deny"
-        assert not pipeline.has_pending
+        assert not await pipeline.has_pending()
 
     asyncio.run(go())
 
@@ -271,14 +271,14 @@ def test_pointer_timeout_resolves_backend_pending_state():
             "toolName": "bash", "params": {"command": "ls"},
         })
         await pipeline.handle_message("host-A", "A", request)
-        assert pipeline.has_pending
+        assert await pipeline.has_pending()
 
         timeout = json.dumps({
             "type": "approval_timeout", "toolCallId": "expires", "reason": "timed out",
         })
         await pipeline.handle_message("host-A", "A", timeout)
 
-        assert not pipeline.has_pending
+        assert not await pipeline.has_pending()
         resolved = [event for event in hub.events if event.get("type") == "approval_resolved"]
         assert resolved[-1]["decision"] == "deny"
         assert resolved[-1]["decidedBy"] == "pointer_timeout"
@@ -373,7 +373,7 @@ def test_backend_deadline_delivers_terminal_deny_to_pointer():
             "toolName": "bash", "params": {"command": "ls"},
         }))
         await asyncio.sleep(0.2)
-        assert not pipeline.has_pending
+        assert not await pipeline.has_pending()
         assert cluster.sent[-1][0:3] == ("host-A", "deadline", "deny")
 
     asyncio.run(go())
