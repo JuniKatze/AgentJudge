@@ -107,9 +107,9 @@ vi .env
 | `AGENTJUDGE_WATCHER_API_KEY` | 一次性迁移用 Watcher Key；首次启动导入凭据库后即可清空。推荐改为在管理端"系统 → Watcher 服务"配置 |
 | `AGENTJUDGE_VAULT_ADDR` / `AGENTJUDGE_VAULT_TOKEN` / `AGENTJUDGE_VAULT_PATH` | 可选：Vault KV v2 只读解析凭据 |
 
-管理员引导（二选一）：
+初始管理员引导（二选一）：
 
-- 推荐：跳过 env，部署后执行 `make admin-init` 交互式创建唯一管理员。
+- 推荐：跳过 env，部署后执行 `make admin-init` 交互式创建初始管理员。
 - 无人值守：`AGENTJUDGE_ADMIN_USERNAME` / `AGENTJUDGE_ADMIN_PASSWORD`（仅当库中尚无管理员时导入一次）。
 
 ### 3.4 安装依赖并构建
@@ -119,13 +119,15 @@ make install    # 后端 uv sync + 前端 npm install + Pointer 依赖
 make build      # 构建前端到 frontend/dist（Backend 直接托管）
 ```
 
-### 3.5 初始化管理员
+### 3.5 初始化管理员账户
 
 ```bash
 make admin-init
 ```
 
 按提示输入用户名与密码（至少 8 位）。密码以 scrypt 哈希存储，不写入任何文件。
+首次登录后可在“系统 → 管理员账户”创建审批人和审计只读账户；企业 SSO 的 OIDC/LDAP
+配置见 `example/.env.example`，不启用时不影响本地账户登录。
 
 ### 3.6 启动 Backend
 

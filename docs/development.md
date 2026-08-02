@@ -57,7 +57,7 @@ supervision → engine / watcher / skill / audit / setting
 make pg-up        # 本地 PG（仅 127.0.0.1:5432）
 cp example/.env.example .env
 make install
-make admin-init   # 交互式创建唯一管理员
+make admin-init   # 交互式创建初始管理员
 make build
 cd backend && uv run python -m server   # Backend: http://localhost:3001
 cd frontend && npm run dev              # 开发热更新: http://localhost:5173（代理到 3001）
@@ -115,6 +115,9 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   按主机组分配审批人（`agent_groups.config.approvers`）；高危事件双人复核
   （`ops.dualReviewSeverities`，首次放行记预审广播 `approval_reviewed`）；
   会话级免审（`ops.sessionAllow`，放行勾选后本会话相同调用自动放行）。
+- **无人值守判断**：Server 按认证会话维护在线身份，pipeline 对每条 pending 结合角色与
+  `_approvers` 判断是否存在合格审批人；审计只读不计入。普通断连使用宽限期，主动退出、
+  停用或凭据撤销只立即拒绝因此失去最后审批人的事件。
 
 ### 4.3 规则生命周期与质量（`engine/repository.py` + `engine/learning.py`）
 
@@ -201,7 +204,7 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 ## 6. 数据库
 
 全部在 PostgreSQL，启动时各 store 幂等建表，`store/migrations.py` 负责版本化迁移
-（`schema_migrations` 记账）。当前 28 张表：
+（`schema_migrations` 记账）。当前 30 张表：
 
 | 域 | 表 |
 |---|---|

@@ -231,6 +231,14 @@ async def lifespan(app: FastAPI):
     pipeline.set_allowlist(ops_cfg.get("allowlist", []))
     pipeline.set_dual_review(ops_cfg.get("dualReviewSeverities", ["high", "critical"]))
     pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
+    viewer_sessions: dict[str, set] = {}
+    viewer_identities: dict[str, dict] = {}
+    pipeline.set_operator_presence_provider(
+        lambda: list(viewer_identities.values())
+    )
+    # A restarted instance may inherit unclaimed PG pending rows before any
+    # browser reconnects. Start the grace now; an eligible reconnect cancels it.
+    await pipeline.operator_presence_changed()
 
     def _resolver(host_id):
         group_id = (registry.get(host_id) or {}).get("group_id", "")
@@ -359,7 +367,8 @@ async def lifespan(app: FastAPI):
     _state.cluster = cluster
     _state.pipeline = pipeline
     _state.approval_store = approval_store
-    _state.viewer_sessions = {}
+    _state.viewer_sessions = viewer_sessions
+    _state.viewer_identities = viewer_identities
 
     # Read SPA shell once
     _state.html = (DIST_DIR / "index.html").read_bytes()
@@ -404,7 +413,9 @@ app.add_middleware(SPANavigationMiddleware)
 
 async def _disconnect_session_viewers(
     session_id: str, *, intentional: bool = False, reason: str = "",
+    decided_by: str = "",
 ) -> None:
+    identity = getattr(_state, "viewer_identities", {}).pop(session_id, None)
     viewers = list(getattr(_state, "viewer_sessions", {}).pop(session_id, set()))
     for websocket in viewers:
         _state.hub.discard(websocket)
@@ -412,10 +423,27 @@ async def _disconnect_session_viewers(
             await websocket.close(code=4000 if intentional else 4001)
         except Exception:
             pass
-    if intentional and _state.hub.count == 0 and await _state.pipeline.has_pending():
-        await _state.pipeline.drain_on_no_viewers(
-            reason=reason or "管理员主动退出 — 无人审核，fail-closed 自动拒绝",
-            decided_by="operator_logout",
+    await _state.pipeline.operator_presence_changed(
+        immediate=intentional,
+        reason=reason or "审批人主动退出 — 无合格审批人在线，fail-closed 自动拒绝",
+        decided_by=decided_by or ("operator_logout" if intentional else "policy"),
+        departed_operator=identity,
+    )
+
+
+async def _disconnect_user_viewers(
+    user_id: int, *, reason: str, decided_by: str,
+    exclude_session_id: str = "",
+) -> None:
+    identities = getattr(_state, "viewer_identities", {})
+    session_ids = [
+        session_id for session_id, identity in list(identities.items())
+        if int(identity.get("userId") or 0) == int(user_id)
+        and session_id != exclude_session_id
+    ]
+    for session_id in session_ids:
+        await _disconnect_session_viewers(
+            session_id, intentional=True, reason=reason, decided_by=decided_by,
         )
 
 
@@ -664,9 +692,12 @@ async def auth_change_password(request: Request):
     if not changed:
         raise HTTPException(status_code=400, detail="当前密码错误")
     current_session_id = request.state.admin["sessionId"]
-    for session_id in list(getattr(_state, "viewer_sessions", {})):
-        if session_id != current_session_id:
-            await _disconnect_session_viewers(session_id)
+    await _disconnect_user_viewers(
+        int(request.state.admin["userId"]),
+        reason="审批账户凭据已变更 — 无合格审批人在线，fail-closed 自动拒绝",
+        decided_by="operator_revoked",
+        exclude_session_id=current_session_id,
+    )
     await _state.auth_store.record_event(
         "password_changed", username=request.state.admin["username"],
         remote_addr=_remote_addr(request),
@@ -726,9 +757,16 @@ async def update_user(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail="Invalid JSON")
     body = body if isinstance(body, dict) else {}
     if "active" in body:
-        ok = await _state.auth_store.set_active(int(user_id), bool(body["active"]))
+        active = bool(body["active"])
+        ok = await _state.auth_store.set_active(int(user_id), active)
         if not ok:
             raise HTTPException(status_code=404, detail="User not found")
+        if not active:
+            await _disconnect_user_viewers(
+                int(user_id),
+                reason="审批账户已停用 — 无合格审批人在线，fail-closed 自动拒绝",
+                decided_by="operator_disabled",
+            )
     users = await _state.auth_store.list_users()
     target = next((u for u in users if str(u["userId"]) == str(user_id)), None)
     if target is None:
@@ -752,6 +790,11 @@ async def reset_user_password(user_id: str, request: Request):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not ok:
         raise HTTPException(status_code=404, detail="User not found")
+    await _disconnect_user_viewers(
+        int(user_id),
+        reason="审批账户凭据已重置 — 无合格审批人在线，fail-closed 自动拒绝",
+        decided_by="operator_revoked",
+    )
     await _state.auth_store.record_event(
         "password_reset", username=f"user#{user_id}",
         remote_addr=_remote_addr(request), detail=f"by {request.state.admin['username']}",
@@ -1859,7 +1902,12 @@ async def viewer_ws(websocket: WebSocket):
 
     hub.add(websocket)
     _state.viewer_sessions.setdefault(session_id, set()).add(websocket)
-    pipeline.note_viewer_connected()
+    _state.viewer_identities[session_id] = {
+        "userId": int(session.get("userId") or 0),
+        "username": str(session.get("username") or ""),
+        "role": str(session.get("role") or ""),
+    }
+    await pipeline.operator_presence_changed()
     _log.info(f"viewer connected ({hub.count})")
 
     for h in registry.all():
@@ -1934,9 +1982,9 @@ async def viewer_ws(websocket: WebSocket):
         session_viewers.discard(websocket)
         if not session_viewers:
             _state.viewer_sessions.pop(session_id, None)
+            _state.viewer_identities.pop(session_id, None)
     _log.info(f"viewer disconnected ({hub.count})")
-    if hub.count == 0 and await pipeline.has_pending():
-        await pipeline.schedule_drain_on_no_viewers()
+    await pipeline.operator_presence_changed()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -1,8 +1,0 @@
-{
-  "name": "agentjudge-docs",
-  "private": true,
-  "scripts": {},
-  "dependencies": {
-    "@mermaid-js/mermaid-cli": "^11.16.0"
-  }
-}

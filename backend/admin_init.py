@@ -1,4 +1,4 @@
-"""Interactive first-run initializer for the single AgentJudge administrator."""
+"""Interactive first-run initializer for the initial AgentJudge administrator."""
 
 from __future__ import annotations
 

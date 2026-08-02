@@ -135,7 +135,8 @@ class PendingRegistry:
         pool = await self._db()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT tool_call_id, item FROM pending_asks ORDER BY created_at"
+                "SELECT tool_call_id, item FROM pending_asks "
+                "WHERE claimed_by='' ORDER BY created_at"
             )
         return [(str(r["tool_call_id"]), _loads(r["item"])) for r in rows]
 
@@ -153,5 +154,5 @@ class PendingRegistry:
         pool = await self._db()
         async with pool.acquire() as conn:
             return bool(await conn.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM pending_asks)"
+                "SELECT EXISTS(SELECT 1 FROM pending_asks WHERE claimed_by='')"
             ))

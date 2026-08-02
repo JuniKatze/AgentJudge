@@ -99,6 +99,9 @@ class ApprovalPipeline:
         self._pending_asks = PendingRegistry(use_db=approval_store is not None)
         self._drain_grace = 20.0
         self._drain_task: asyncio.Task | None = None
+        # Server 注入当前实例的在线认证身份。Pipeline 只根据角色、分组分派和
+        # 待审批上下文判断是否真的有人能处理，不再把任意 Viewer 当审批人。
+        self._operator_presence_provider = None
         self._expiry_tasks: dict[str, asyncio.Task] = {}
         self._sla_tasks: dict[str, asyncio.Task] = {}
         self._resolve = host_resolver or (lambda _hid: {
@@ -173,6 +176,14 @@ class ApprovalPipeline:
     def set_notifier(self, fn) -> None:
         """注入异步通知函数：``await fn(item_context_dict)``。"""
         self._notifier = fn
+
+    def set_operator_presence_provider(self, fn) -> None:
+        """注入在线身份快照提供器，返回 ``[{username, role}, ...]``。
+
+        身份按认证会话产生；传输层不参与分组授权，事件级授权仍由 Pipeline
+        使用待审批记录中的 ``_approvers`` 判断。
+        """
+        self._operator_presence_provider = fn
 
     def set_masking(self, enabled: bool) -> None:
         self._mask_broadcast = bool(enabled)
@@ -421,21 +432,101 @@ class ApprovalPipeline:
             except Exception as e:
                 _log.info(f" dataflow_edge persist failed: {e!r}")
 
-    # ── No-viewer fail-closed, with a grace period ──
+    # ── No-eligible-operator fail-closed, with a grace period ──
     def note_viewer_connected(self) -> None:
-        """A viewer (re)connected — cancel any pending fail-closed drain."""
+        """Legacy hook kept for transport-compatible tests.
+
+        Production uses :meth:`operator_presence_changed`, because an auditor
+        connection must not cancel fail-closed protection.
+        """
         if self._drain_task and not self._drain_task.done():
             self._drain_task.cancel()
         self._drain_task = None
 
     async def schedule_drain_on_no_viewers(self) -> None:
-        """Last viewer left: drain pending asks AFTER a grace period (so briefly
-        closing a tab doesn't auto-deny everything), unless a viewer returns."""
-        if not await self._pending_asks.has():
+        """Compatibility name for recalculating event-level approval capacity."""
+        await self.operator_presence_changed()
+
+    async def _online_operators(self) -> list[dict]:
+        if self._operator_presence_provider is None:
+            # Isolated pipeline tests historically expose only hub.count. Keep
+            # that fallback without weakening production, where Server always
+            # installs the authenticated identity provider.
+            if self._hub.count > 0:
+                return [{"username": "legacy-viewer", "role": "admin"}]
+            return []
+        try:
+            operators = self._operator_presence_provider()
+            if inspect.isawaitable(operators):
+                operators = await operators
+        except Exception as exc:
+            _log.warning("operator presence unavailable; treating as unattended: %r", exc)
+            return []
+        unique: dict[str, dict] = {}
+        for operator in operators or []:
+            if not isinstance(operator, dict):
+                continue
+            username = str(operator.get("username") or "").strip()
+            role = str(operator.get("role") or "").strip()
+            if username and role in ("admin", "approver"):
+                unique[username] = {"username": username, "role": role}
+        return list(unique.values())
+
+    @staticmethod
+    def _operator_can_handle(ask_info: dict, operator: dict) -> bool:
+        role = str(operator.get("role") or "")
+        username = str(operator.get("username") or "")
+        if role == "admin":
+            return True
+        if role != "approver" or not username:
+            return False
+        approvers = ask_info.get("_approvers") or []
+        return not approvers or username in approvers
+
+    async def _unattended_pending(self) -> list[tuple[str, dict]]:
+        operators = await self._online_operators()
+        return [
+            (tool_call_id, ask_info)
+            for tool_call_id, ask_info in await self._pending_asks.items()
+            if not any(self._operator_can_handle(ask_info, op) for op in operators)
+        ]
+
+    async def operator_presence_changed(
+        self, *, immediate: bool = False, reason: str = "",
+        decided_by: str = "policy", departed_operator: dict | None = None,
+    ) -> None:
+        """Re-evaluate every pending event after a login/logout/disconnect.
+
+        A single online approver may cover one host group but not another, so
+        the decision is event-specific. Intentional session revocation drains
+        newly unattended events immediately; network loss uses the grace.
+        """
+        unattended = await self._unattended_pending()
+        if not unattended:
+            if self._drain_task and not self._drain_task.done():
+                self._drain_task.cancel()
+            self._drain_task = None
             return
+        if immediate and departed_operator:
+            newly_unattended = [
+                item for item in unattended
+                if self._operator_can_handle(item[1], departed_operator)
+            ]
+            if newly_unattended:
+                await self._deny_pending(
+                    newly_unattended,
+                    reason or "无合格审批人在线 — fail-closed 自动拒绝",
+                    decided_by,
+                )
+                unattended = await self._unattended_pending()
+                if not unattended:
+                    if self._drain_task and not self._drain_task.done():
+                        self._drain_task.cancel()
+                    self._drain_task = None
+                    return
         if self._drain_task and not self._drain_task.done():
             return
-        self._drain_task = asyncio.ensure_future(self._delayed_drain())
+        self._drain_task = asyncio.create_task(self._delayed_drain())
 
     async def _add_pending_ask(self, tool_call_id: str, item: dict,
                                analysis: dict, rule: dict | None = None) -> bool:
@@ -491,8 +582,7 @@ class ApprovalPipeline:
             self._expiry_tasks[tool_call_id] = asyncio.create_task(
                 self._expire_pending(tool_call_id, max(0.0, float(deadline) - time.monotonic()))
             )
-        if self._hub.count == 0:
-            await self.schedule_drain_on_no_viewers()
+        await self.operator_presence_changed()
 
     async def _expire_pending(self, tool_call_id: str, delay: float) -> None:
         try:
@@ -573,9 +663,20 @@ class ApprovalPipeline:
             await asyncio.sleep(self._drain_grace)
         except asyncio.CancelledError:
             return
-        if self._hub.count == 0 and await self._pending_asks.has():
-            _log.info(f" no viewers for {self._drain_grace:.0f}s — draining pending asks (fail-closed)")
-            await self.drain_on_no_viewers()
+        finally:
+            if self._drain_task is asyncio.current_task():
+                self._drain_task = None
+        unattended = await self._unattended_pending()
+        if unattended:
+            _log.info(
+                " no eligible operators for %.0fs — denying %d unattended ask(s)",
+                self._drain_grace, len(unattended),
+            )
+            await self._deny_pending(
+                unattended,
+                "无合格审批人在线 — fail-closed 自动拒绝",
+                "policy",
+            )
 
     async def _audit_record(self, rec: dict) -> bool:
         """Persist one decision row and report whether the write committed."""
@@ -2004,18 +2105,25 @@ class ApprovalPipeline:
                 )
         return True
 
-    # ── All viewers gone: auto-deny anything still pending ──
-    async def drain_on_no_viewers(
-        self, reason: str = "操作员全部断开 — 无人审核，fail-closed 自动拒绝",
-        decided_by: str = "policy",
+    async def _deny_pending(
+        self, pending: list[tuple[str, dict]], reason: str, decided_by: str,
     ) -> None:
-        if not await self._pending_asks.has():
-            return
-        for tool_call_id, ask_info in await self._pending_asks.items():
+        """Atomically deny the selected still-unclaimed events."""
+        for tool_call_id, _snapshot in pending:
+            ask_info, _winner = await self._pending_asks.claim(
+                tool_call_id, decided_by
+            )
+            if ask_info is None:
+                continue
             self._cancel_expiry(tool_call_id)
-            host_id = ask_info["host_id"]
-            _log.info(f" no viewers left, auto-denying pending ask {tool_call_id[:8]}")
-            receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
+            host_id = str(ask_info.get("host_id") or "")
+            _log.info(
+                " no eligible operator, auto-denying pending ask %s",
+                tool_call_id[:8],
+            )
+            receipt = await self._deliver_decision(
+                host_id, tool_call_id, "deny", reason, actor=decided_by,
+            )
             await self._hub.broadcast({
                 "type": "approval_resolved",
                 "toolCallId": tool_call_id,
@@ -2030,7 +2138,13 @@ class ApprovalPipeline:
                 **self._version_field(host_id, tool_call_id),
             })
             await self._audit_resolve_ask(ask_info, "deny", reason, decided_by)
-        await self._pending_asks.clear()
+
+    # ── Compatibility: explicitly deny every still-pending event ──
+    async def drain_on_no_viewers(
+        self, reason: str = "操作员全部断开 — 无人审核，fail-closed 自动拒绝",
+        decided_by: str = "policy",
+    ) -> None:
+        await self._deny_pending(await self._pending_asks.items(), reason, decided_by)
 
     async def _audit_resolve_ask(
         self, ask_info: dict, final_action: str, final_reason: str, decided_by: str

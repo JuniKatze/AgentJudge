@@ -400,3 +400,229 @@ async def test_extend_requires_assignment():
     assert await pipeline.extend_operator_window(
         "call-e2", 30, operator="alice", role="approver"
     ) is True
+
+
+# ── 无人值守按真实审批能力判断 ──
+
+async def test_auditor_viewer_does_not_suppress_fail_closed():
+    pipeline = _pipeline()
+    pipeline.set_drain_grace(0.01)
+    pipeline.set_operator_presence_provider(
+        lambda: [{"username": "audit-only", "role": "auditor"}]
+    )
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-unattended-auditor",
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-unattended-auditor", item,
+        {"decision": "ask", "reason": "r", "severity": "medium",
+         "confidence": 0.9, "signals": []},
+    )
+    task = pipeline._drain_task
+    assert task is not None
+    await asyncio.wait_for(task, timeout=1)
+    assert await pipeline._pending_asks.get("call-unattended-auditor") is None
+    resolved = [
+        event for event in pipeline._hub.events
+        if event.get("type") == "approval_resolved"
+        and event.get("toolCallId") == "call-unattended-auditor"
+    ]
+    assert resolved and resolved[-1]["decidedBy"] == "policy"
+    assert "无合格审批人在线" in resolved[-1]["reason"]
+
+
+async def test_group_assignment_drains_only_uncovered_events():
+    online = [{"username": "alice", "role": "approver"}]
+    pipeline = _pipeline()
+    pipeline.set_drain_grace(0.01)
+    pipeline.set_operator_presence_provider(lambda: list(online))
+
+    covered = {
+        "host_id": "host-a", "tool_call_id": "call-covered",
+        "_approvers": ["alice"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    uncovered = {
+        "host_id": "host-b", "tool_call_id": "call-uncovered",
+        "_approvers": ["bob"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    analysis = {
+        "decision": "ask", "reason": "r", "severity": "high",
+        "confidence": 0.9, "signals": [],
+    }
+    await pipeline._add_pending_ask("call-covered", covered, analysis)
+    assert pipeline._drain_task is None
+    await pipeline._add_pending_ask("call-uncovered", uncovered, analysis)
+    task = pipeline._drain_task
+    assert task is not None
+    await asyncio.wait_for(task, timeout=1)
+
+    assert await pipeline._pending_asks.get("call-covered") is not None
+    assert await pipeline._pending_asks.get("call-uncovered") is None
+    assert not any(
+        event.get("type") == "approval_resolved"
+        and event.get("toolCallId") == "call-covered"
+        for event in pipeline._hub.events
+    )
+    await pipeline.drain_on_no_viewers()
+
+
+async def test_assigned_approver_connection_cancels_unattended_grace():
+    online = []
+    pipeline = _pipeline()
+    pipeline.set_drain_grace(0.2)
+    pipeline.set_operator_presence_provider(lambda: list(online))
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-reconnected",
+        "_approvers": ["alice"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-reconnected", item,
+        {"decision": "ask", "reason": "r", "severity": "medium",
+         "confidence": 0.9, "signals": []},
+    )
+    drain = pipeline._drain_task
+    assert drain is not None
+    online.append({"username": "alice", "role": "approver"})
+    await pipeline.operator_presence_changed()
+    await asyncio.sleep(0)
+    assert drain.cancelled()
+    assert pipeline._drain_task is None
+    assert await pipeline._pending_asks.get("call-reconnected") is not None
+    await pipeline.drain_on_no_viewers()
+
+
+async def test_admin_can_cover_group_assigned_event():
+    pipeline = _pipeline()
+    pipeline.set_operator_presence_provider(
+        lambda: [{"username": "root-admin", "role": "admin"}]
+    )
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-admin-covered",
+        "_approvers": ["alice"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-admin-covered", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    assert pipeline._drain_task is None
+    assert await pipeline._pending_asks.get("call-admin-covered") is not None
+    await pipeline.drain_on_no_viewers()
+
+
+async def test_departing_last_eligible_operator_drains_immediately():
+    online = [{"username": "alice", "role": "approver"}]
+    pipeline = _pipeline()
+    pipeline.set_drain_grace(60)
+    pipeline.set_operator_presence_provider(lambda: list(online))
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-logout",
+        "_approvers": ["alice"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-logout", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+    online.clear()
+    await pipeline.operator_presence_changed(
+        immediate=True,
+        reason="审批人主动退出 — 无合格审批人在线，fail-closed 自动拒绝",
+        decided_by="operator_logout",
+        departed_operator={"username": "alice", "role": "approver"},
+    )
+    assert await pipeline._pending_asks.get("call-logout") is None
+    resolved = [
+        event for event in pipeline._hub.events
+        if event.get("type") == "approval_resolved"
+        and event.get("toolCallId") == "call-logout"
+    ]
+    assert resolved[-1]["decidedBy"] == "operator_logout"
+
+
+async def test_auditor_logout_does_not_shorten_existing_grace():
+    online = [{"username": "audit-only", "role": "auditor"}]
+    pipeline = _pipeline()
+    pipeline.set_drain_grace(60)
+    pipeline.set_operator_presence_provider(lambda: list(online))
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-auditor-logout",
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-auditor-logout", item,
+        {"decision": "ask", "reason": "r", "severity": "medium",
+         "confidence": 0.9, "signals": []},
+    )
+    grace_task = pipeline._drain_task
+    online.clear()
+    await pipeline.operator_presence_changed(
+        immediate=True,
+        reason="审计用户退出",
+        decided_by="operator_logout",
+        departed_operator={"username": "audit-only", "role": "auditor"},
+    )
+    assert pipeline._drain_task is grace_task
+    assert await pipeline._pending_asks.get("call-auditor-logout") is not None
+    grace_task.cancel()
+    await asyncio.sleep(0)
+    await pipeline.drain_on_no_viewers()
+
+
+async def test_disconnect_user_viewers_only_targets_same_user_sessions():
+    class _Socket:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self, code=0):
+            self.closed = True
+
+    class _PresencePipeline:
+        def __init__(self):
+            self.changes = []
+
+        async def operator_presence_changed(self, **kwargs):
+            self.changes.append(kwargs)
+
+    hub = _Hub()
+    hub.discard = lambda _ws: None
+    pipeline = _PresencePipeline()
+    current, revoked, unrelated = _Socket(), _Socket(), _Socket()
+    attrs = {
+        name: getattr(server._state, name, None)
+        for name in ("hub", "pipeline", "viewer_sessions", "viewer_identities")
+    }
+    server._state.hub = hub
+    server._state.pipeline = pipeline
+    server._state.viewer_sessions = {
+        "current": {current}, "revoked": {revoked}, "other-user": {unrelated},
+    }
+    server._state.viewer_identities = {
+        "current": {"userId": 1, "username": "alice", "role": "approver"},
+        "revoked": {"userId": 1, "username": "alice", "role": "approver"},
+        "other-user": {"userId": 2, "username": "bob", "role": "approver"},
+    }
+    try:
+        await server._disconnect_user_viewers(
+            1, reason="password changed", decided_by="operator_revoked",
+            exclude_session_id="current",
+        )
+        assert set(server._state.viewer_sessions) == {"current", "other-user"}
+        assert set(server._state.viewer_identities) == {"current", "other-user"}
+        assert revoked.closed is True
+        assert current.closed is False
+        assert unrelated.closed is False
+        assert pipeline.changes[-1]["departed_operator"]["username"] == "alice"
+        assert pipeline.changes[-1]["decided_by"] == "operator_revoked"
+    finally:
+        for name, value in attrs.items():
+            if value is None:
+                delattr(server._state, name)
+            else:
+                setattr(server._state, name, value)
