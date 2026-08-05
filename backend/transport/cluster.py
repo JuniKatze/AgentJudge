@@ -311,8 +311,9 @@ class ClusterManager:
         """Keep an enabled host connected without trapping connect_to_host in a loop.
 
         The single-attempt primitive remains independently testable.  This owner
-        task retries with bounded backoff so AgentJudge/OpenClaw startup order or
-        a brief Gateway restart cannot leave the host permanently disconnected.
+        task retries with bounded backoff so AgentJudge/Agent-Gateway startup
+        order or a brief Gateway restart cannot leave the host permanently
+        disconnected.
         """
         delay = self._reconnect_base_delay
         while True:

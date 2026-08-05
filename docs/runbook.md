@@ -46,7 +46,7 @@
 ### 3.2 主机全部"断开"
 
 1. 网络：Backend → Agent Gateway 的 WebSocket 是否可达。
-2. 插件：Agent 上 OpenClaw 是否运行、Pointer 插件是否加载、`/pointer` 端点是否返回。
+2. 插件：Agent 上适配插件（当前为 OpenClaw Pointer）是否加载、`/pointer` 端点是否返回。
 3. 协议：自检"协议版本"；版本不匹配时升级 Agent 侧 Pointer。
 4. 手动重连：管理端"主机"页可 `disconnect` 后 `connect`。
 

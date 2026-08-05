@@ -8,7 +8,7 @@ TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 install:
 	cd backend && uv sync
 	cd frontend && npm install
-	cd pointer && npm install --omit=peer
+	cd adapters/openclaw && npm install --omit=peer
 
 build:
 	cd frontend && npm run build
@@ -21,12 +21,12 @@ dev:
 test: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q --durations=8
 	cd frontend && npm test && npm run build && npm run lint
-	cd pointer && npm test
+	cd adapters/openclaw && npm test
 
 test-fast: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q -m 'not slow' --durations=8
 	cd frontend && npm test && npm run build && npm run lint
-	cd pointer && npm test
+	cd adapters/openclaw && npm test
 
 test-db-up: pg-up
 	@docker exec agentjudge-pg psql -U agentjudge -d postgres -tAc \

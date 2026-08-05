@@ -7,7 +7,7 @@ AgentJudge 的设计事实源是根目录 [DESIGN.md](../DESIGN.md)；本文目�
 
 | 文档 | 读者 | 回答什么问题 |
 |---|---|---|
-| [deployment.md](./deployment.md) | 运维/实施 | 怎么从公开仓库把系统部署到企业服务器、接入 OpenClaw |
+| [deployment.md](./deployment.md) | 运维/实施 | 怎么从公开仓库把系统部署到企业服务器、接入 Agent 集群（当前为 OpenClaw） |
 | [user-guide.md](./user-guide.md) | 监控人员（零基础） | 每个页面有什么、怎么用、异常怎么理解 |
 | [development.md](./development.md) | 甲方开发者/AI agent | 系统怎么实现的、怎么安全地私有化改造 |
 | [api-reference.md](./api-reference.md) | 集成开发者 | 每个 API 怎么调、请求/响应长什么样 |

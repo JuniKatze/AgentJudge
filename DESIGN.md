@@ -2,13 +2,14 @@
 
 ## 1. 系统定位
 
-AgentJudge 是面向企业 OpenClaw Agent 集群的实时监督、规则治理、Skill
-体检与审计系统。系统需要在不改变 Agent 主要工作方式的前提下，对工具调用进行
-实时裁决，并为安全人员提供可解释、可回放、可追责的管理界面。
+AgentJudge 是面向企业全时助手型 Agent 集群（当前接入 OpenClaw）的实时监督、
+规则治理、Skill 体检与审计系统。系统需要在不改变 Agent 主要工作方式的前提下，
+对工具调用进行实时裁决，并为安全人员提供可解释、可回放、可追责的管理界面。
 
 系统由三部分组成：
 
-- **Pointer**：部署在 OpenClaw Agent 中的插件。拦截待执行的工具调用并等待
+- **Pointer**：部署在被监管 Agent 主机中的适配插件（当前适配 OpenClaw）。
+  拦截待执行的工具调用并等待
   AgentJudge 裁决；同时上报 LLM 输入输出、模型调用边界、Skill 文件和主机状态。
 - **Backend**：AgentJudge 的中心后端。负责连接 Agent、编排实时监督流程、执行
   规则和 LLM 研判、维护配置与规则、生成审计记录。
@@ -38,7 +39,7 @@ AgentJudge 的核心目标是回答三个问题：
 ## 3. 部署拓扑与通信关系
 
 ```text
-OpenClaw Agent
+Agent 主机（当前为 OpenClaw）
     │
     └── Pointer 插件
           ▲
@@ -55,9 +56,9 @@ Backend Transport
 Frontend Dashboard
 ```
 
-Pointer 在 OpenClaw Gateway 中提供 `/pointer` WebSocket 端点，Backend 主动连接
-已注册且启用的主机。Frontend 通过 HTTP API 管理系统，通过 `/ws` 接收实时事件
-并提交人工审批结果。
+Pointer 在 Agent 主机的 Gateway（当前为 OpenClaw）中提供 `/pointer` WebSocket
+端点，Backend 主动连接已注册且启用的主机。Frontend 通过 HTTP API 管理系统，
+通过 `/ws` 接收实时事件并提交人工审批结果。
 
 Pointer 只负责拦截、上报和执行裁决，不在本地复制完整的中心策略。Backend 是策略
 和审计的权威来源，PostgreSQL 是持久化状态的权威来源。

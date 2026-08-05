@@ -28,8 +28,8 @@ export function DashProvider({ children }: { children: ReactNode }) {
     }
     if (msg.type === 'approval_resolved' && [user?.username, 'operator', 'local-dashboard', 'dashboard-token'].includes(msg.decidedBy || '')) {
       const action = msg.decision === 'allow' ? '允许' : '拒绝'
-      if (msg.deliveryApplied === false) toast(`${action}已提交，但 OpenClaw 未确认应用`, 'error')
-      else toast(`${action}已由 OpenClaw 确认应用`, 'ok')
+      if (msg.deliveryApplied === false) toast(`${action}已提交，但宿主 Agent 未确认应用`, 'error')
+      else toast(`${action}已由宿主 Agent 确认应用`, 'ok')
     }
     if (msg.type === 'skill_synced' || msg.type === 'skill_removed') {
       void queryClient.invalidateQueries({ queryKey: ['skills'] })

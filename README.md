@@ -1,7 +1,7 @@
 # AgentJudge
 
-AgentJudge 是面向企业 OpenClaw Agent 集群的实时监督、规则治理、Skill
-体检与审计系统。Pointer 在 Agent 侧拦截工具调用；中心后端以确定性规则、
+AgentJudge 是面向企业全时助手型 Agent 集群（当前接入 OpenClaw）的实时监督、
+规则治理、Skill 体检与审计系统。Pointer 在 Agent 侧拦截工具调用；中心后端以确定性规则、
 Skill 合约、数据流分析和 LLM Watcher 作出裁决；管理端提供实时审批、规则治理、
 审计回放与分组配置。
 
@@ -10,7 +10,7 @@ Skill 合约、数据流分析和 LLM Watcher 作出裁决；管理端提供实�
 ## 架构
 
 ```text
-OpenClaw Agent
+Agent 主机（当前为 OpenClaw）
   └─ Pointer
        ⇅ WebSocket /pointer
 Backend
@@ -108,7 +108,7 @@ AgentJudge/
 │   ├── server.py          # FastAPI 组合入口
 │   └── tests/
 ├── frontend/              # React 管理端
-├── pointer/               # OpenClaw Pointer 插件
+├── adapters/openclaw/     # OpenClaw 适配插件（Pointer）
 ├── example/.env.example
 ├── DESIGN.md
 └── Makefile
@@ -146,12 +146,12 @@ make test
 # 分别运行
 cd backend && AGENTJUDGE_DB_DSN='postgresql://agentjudge@127.0.0.1:5432/agentjudge_test' uv run pytest -q
 cd frontend && npm run build
-cd pointer && npm test
+cd adapters/openclaw && npm test
 
 # Pointer JavaScript 语法检查
-node --check pointer/approval.js
-node --check pointer/dashboard-conn.js
-node --check pointer/observers.js
+node --check adapters/openclaw/approval.js
+node --check adapters/openclaw/dashboard-conn.js
+node --check adapters/openclaw/observers.js
 ```
 
 ## 配置约定

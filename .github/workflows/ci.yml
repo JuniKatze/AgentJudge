@@ -34,7 +34,7 @@ jobs:
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
-            pointer/package-lock.json
+            adapters/openclaw/package-lock.json
       - run: uv sync --locked
         working-directory: backend
       - run: uv run pytest -q
@@ -44,6 +44,6 @@ jobs:
       - run: npm test && npm run build && npm run lint
         working-directory: frontend
       - run: npm ci --omit=peer
-        working-directory: pointer
+        working-directory: adapters/openclaw
       - run: npm test
-        working-directory: pointer
+        working-directory: adapters/openclaw

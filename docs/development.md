@@ -7,8 +7,8 @@ agent。目标：让一个没参与过本项目的人，只凭本仓库和本文
 
 ## 1. 定位与设计原则
 
-AgentJudge 是面向企业 OpenClaw Agent 集群的实时监督、规则治理、Skill 体检与审计
-系统。核心设计原则（见 `DESIGN.md` §2）：
+AgentJudge 是面向企业全时助手型 Agent 集群（当前接入 OpenClaw）的实时监督、
+规则治理、Skill 体检与审计系统。核心设计原则（见 `DESIGN.md` §2）：
 
 1. **确定性优先**：能由确定性规则判断的行为不依赖 LLM。
 2. **地板原则**：确定性安全结论不能被 Watcher 放宽；LLM 只能补充判断或收紧。
@@ -37,7 +37,7 @@ AgentJudge/
 │   ├── server.py       # FastAPI 组合入口（所有组件在此接线）
 │   └── tests/
 ├── frontend/           # React 19 + Vite + Tailwind 4 管理端
-├── pointer/            # OpenClaw 插件（拦截/上报/ACK/快照/Skill 同步）
+├── adapters/openclaw/  # OpenClaw 适配插件（拦截/上报/ACK/快照/Skill 同步）
 ├── example/.env.example
 ├── DESIGN.md           # 设计事实源（模块、状态机、路线）
 └── Makefile
@@ -140,7 +140,7 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   `effective_rules` 对命中例外的规则跳过。
 - **版本回滚**：每次激活/回滚写 `rule_versions` 快照，`rollback_rule` 恢复并递增版本。
 
-### 4.4 Skill 管线（`skill/` + `pointer/skill-sync.js`）
+### 4.4 Skill 管线（`skill/` + `adapters/openclaw/skill-sync.js`）
 
 - Pointer 按元数据签名（文件+size+mtime）轮询（默认 2s），连接时全量同步，
   之后增量发送 `skill_sync` / `skill_removed`。
@@ -288,7 +288,7 @@ BASE_DN/BIND_TEMPLATE/ADMIN_DNS/APPROVER_DNS`（LDAP 绑定，DN 列表用分号
 
 ## 9. Pointer 插件开发
 
-`pointer/` 是 ES Module 插件，入口 `index.js` 注册四块：
+`adapters/openclaw/` 是 OpenClaw 适配插件（ES Module），入口 `index.js` 注册四块：
 
 | 文件 | 职责 |
 |---|---|
@@ -303,7 +303,7 @@ BASE_DN/BIND_TEMPLATE/ADMIN_DNS/APPROVER_DNS`（LDAP 绑定，DN 列表用分号
 `approval_analysis`、`approval_resolved`、`approval_window(+ack)`、
 `approval_decision(+ack)`、`approval_state_snapshot`、`skill_sync`、`skill_removed`。
 
-改动协议必须同步 Backend 解析与测试（`pointer/tests/` + 后端对应测试）。
+改动协议必须同步 Backend 解析与测试（`adapters/openclaw/tests/` + 后端对应测试）。
 
 ## 10. 测试
 

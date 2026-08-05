@@ -55,7 +55,7 @@
   },
   "plugins": {
     "load": {
-      "paths": ["/home/lab/pointer"]
+      "paths": ["/home/lab/agentjudge/adapters/openclaw"]
     },
     "entries": {
       "deepseek": {

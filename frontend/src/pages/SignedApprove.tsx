@@ -52,7 +52,7 @@ export default function SignedApprove() {
         ) : done === 'allow' || done === 'deny' ? (
           <div className="mt-4">
             <p className="text-sm leading-6 text-text-secondary">
-              已提交{done === 'allow' ? '允许' : '拒绝'}。该裁决将发送给 OpenClaw 并记录审计；结果以系统内的最终回执为准。
+              已提交{done === 'allow' ? '允许' : '拒绝'}。该裁决将发送给宿主 Agent 并记录审计；结果以系统内的最终回执为准。
             </p>
           </div>
         ) : (

@@ -1,7 +1,7 @@
 # AgentJudge 部署文档
 
 本文面向企业运维人员：根据公开 GitHub 仓库中的内容，将 AgentJudge 部署到企业自己的
-服务器上，并接入 OpenClaw Agent 集群。阅读对象假定熟悉 Linux、Docker 和基本网络概念，
+服务器上，并接入 Agent 集群（当前为 OpenClaw）。阅读对象假定熟悉 Linux、Docker 和基本网络概念，
 不要求了解 AgentJudge 内部实现。
 
 ## 1. 系统组成
@@ -13,13 +13,13 @@ AgentJudge 由三部分组成：
 | Backend | 中心后端：连接 Agent、执行实时监督编排、规则/Watcher/Skill 裁决、审计与配置存储 | 企业服务器（一台即可起步） |
 | Frontend | 管理端网页（构建产物由 Backend 直接托管） | 与 Backend 同一进程，无需单独部署 |
 | PostgreSQL | 配置、规则、审计、审批状态的权威存储 | 企业数据库（可复用现有 PG 16+） |
-| Pointer | 安装在每个 OpenClaw Agent 内的插件，拦截工具调用并上报 | 每个 OpenClaw 主机一份 |
+| Pointer | 安装在每个 Agent 主机内的适配插件（当前适配 OpenClaw），拦截工具调用并上报 | 每个 Agent 主机一份 |
 
 通信关系：
 
 ```text
 监控人员浏览器 ──HTTPS──▶ Backend(3001) ──HTTP/WS──▶ PostgreSQL
-OpenClaw Agent ──┘
+Agent 主机（当前为 OpenClaw）──┘
    └─ Pointer ──WebSocket(/pointer)──▶ Backend
 ```
 
@@ -48,7 +48,7 @@ OpenClaw Agent ──┘
 | Python | 3.10+（推荐 3.12） | Backend |
 | [uv](https://docs.astral.sh/uv/) | 最新 | Python 依赖管理 |
 | Node.js | 20.19+ | Frontend/Pointer 构建与运行 |
-| OpenClaw | 与 Pointer 兼容的版本 | Agent 运行时 |
+| Agent 运行时（当前为 OpenClaw） | 与 Pointer 兼容的版本 | Agent 运行时 |
 
 ## 3. 部署步骤
 
@@ -167,14 +167,15 @@ docker run --read-only --tmpfs /tmp --user 10001:10001 \
 镜像不内置 PostgreSQL，也不内置 `.env`/密钥；生产数据库、外部审计锚和 Secret
 应分别挂载或由平台提供。
 
-### 3.7 部署 OpenClaw 并安装 Pointer
+### 3.7 部署 Agent 主机（当前为 OpenClaw）并安装 Pointer
 
-1. 按 OpenClaw 官方文档部署 Agent 主机，确认其 Gateway（WebSocket 服务）可访问。
-2. 把仓库中的 `pointer/` 目录安装为该 OpenClaw 的插件（插件名 `openclaw-plugin-pointer`；
-   加载方式按所用 OpenClaw 版本的本地插件安装命令）。安装后 Gateway 会暴露
-   `ws://<agent-host>/pointer` 端点。生产在管理端登记完整的
+1. 按所选 Agent 运行时（当前为 OpenClaw）的官方文档部署 Agent 主机，确认其
+   Gateway（WebSocket 服务）可访问。
+2. 把仓库中的 `adapters/openclaw/` 目录安装为该 Agent 的适配插件（插件名
+   `openclaw-plugin-pointer`；加载方式按所用 Agent 运行时版本的本地插件安装命令）。
+   安装后 Gateway 会暴露 `ws://<agent-host>/pointer` 端点。生产在管理端登记完整的
    `wss://<agent-host>:<port>/pointer` URI；私有 PKI/mTLS 变量见 §3.3。
-3. 可选插件参数（在 OpenClaw 插件配置中设置）：
+3. 可选插件参数（在适配插件配置中设置）：
    - `approvalTimeoutMs`：初始自动研判时限，默认 20000ms（上限 20000）。
    - `skillsDir`：额外 Skill 根目录（最高优先级）。
    - `skillSyncIntervalMs`：Skill 增量发现间隔，默认 10000ms。
@@ -186,7 +187,7 @@ docker run --read-only --tmpfs /tmp --user 10001:10001 \
 1. 登录管理员。
 2. **设置 → 系统 → Watcher 服务**：填入 Provider API 地址、格式、模型、API Key，
    点右侧按钮测试连接；可配置备用模型与启用开关。
-3. **设置 → 主机**：注册每个 OpenClaw 主机（名称、地址、Token、所属主机组），
+3. **设置 → 主机**：注册每个 Agent 主机（当前为 OpenClaw；名称、地址、Token、所属主机组），
    状态应变为"已连接"。
 4. **设置 → 系统 → 通知与集成**：如需邮件/飞书待审批通知，填写并启用；
    "对外访问地址"填你的 HTTPS 域名（签名审批链接据此生成）。
@@ -221,7 +222,7 @@ Backend 的 HTTP API 与 `/ws` WebSocket 共用同一端口，上述代理对两
 - [ ] 登录页可访问，管理员可登录
 - [ ] 设置 → 系统自检 全绿
 - [ ] 主机列表全部"已连接"
-- [ ] 在 OpenClaw 中发起一次高风险工具调用，管理端出现待审批事件并可允许/拒绝
+- [ ] 在 Agent 主机（当前为 OpenClaw）中发起一次高风险工具调用，管理端出现待审批事件并可允许/拒绝
 - [ ] 会话审计能查到该事件，审计概览完整性校验通过
 - [ ] 策略试运行能对指定主机/工具输出分层结果
 - [ ] （如启用）邮件/飞书收到待审批通知，签名链接可完成一次免登录审批
@@ -283,6 +284,6 @@ Backend 的 HTTP API 与 `/ws` WebSocket 共用同一端口，上述代理对两
 企业内网无法访问公网镜像源时：
 
 - 在能联网的构建机执行 `make install && make build`，将 `backend/.venv`、
-  `frontend/node_modules`、`frontend/dist`、`pointer/node_modules` 一并打包进内网。
+  `frontend/node_modules`、`frontend/dist`、`adapters/openclaw/node_modules` 一并打包进内网。
 - Watcher 使用企业内网模型网关（`baseUrl` 指向内网 OpenAI 兼容/Anthropic 端点）。
 - 审计导出与签名审批链接使用内网域名即可。

@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth-context'
 import './Login.css'
 
 const PROCESS_STEPS = [
-  { number: '01', code: 'REQUEST', name: 'OpenClaw', detail: '发起工具调用' },
+  { number: '01', code: 'REQUEST', name: '宿主 Agent', detail: '发起工具调用' },
   { number: '02', code: 'GATE', name: 'Pointer', detail: '拦截并等待裁决' },
   { number: '03', code: 'DECISION', name: 'AgentJudge', detail: '返回并记录监管决策' },
 ]

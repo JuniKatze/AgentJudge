@@ -5,7 +5,7 @@
 
 ## 1. 这个系统是做什么的
 
-AgentJudge 监控企业里的一批"AI 助手"（OpenClaw Agent）。这些助手会执行命令、
+AgentJudge 监控企业里的一批"AI 助手"（当前接入 OpenClaw Agent）。这些助手会执行命令、
 读取文件、访问网络。AgentJudge 在它们每次动手前**把关**：
 
 - **直接放行**：安全的操作。
@@ -204,7 +204,7 @@ AgentJudge 监控企业里的一批"AI 助手"（OpenClaw Agent）。这些助�
 
 登记被监控的 AI 主机：
 
-- **注册主机**：填名称、地址、Token、所属主机组。Token 由 OpenClaw 侧配置。
+- **注册主机**：填名称、地址、Token、所属主机组。Token 由 Agent 侧（当前为 OpenClaw）配置。
 - **状态列**：已连接 / 连接中 / 断开，一眼看健康度。
 - 编辑 / 启停 / 删除主机。
 

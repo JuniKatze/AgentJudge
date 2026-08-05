@@ -310,7 +310,7 @@ export default function Approvals() {
     if (!awaitsOperator(item) || deciding.has(item.toolCallId)) return
     setDeciding((current) => new Set(current).add(item.toolCallId))
     sendDecision(item.toolCallId, decision, reason, sessionAllow)
-    toast(`已提交${decision === 'allow' ? '允许' : '拒绝'}，等待 OpenClaw 确认`, 'info')
+    toast(`已提交${decision === 'allow' ? '允许' : '拒绝'}，等待宿主 Agent 确认`, 'info')
   }
 
   const requestDecision = (item: ToolEvent, decision: 'allow' | 'refuse') => {

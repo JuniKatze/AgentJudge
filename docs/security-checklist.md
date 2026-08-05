@@ -70,7 +70,7 @@
 
 | # | 自查项 | 如何验证 |
 |---|---|---|
-| 7.1 | 依赖锁定 | `backend/uv.lock`、`frontend/package-lock.json`、`pointer/package-lock.json` 入库 |
+| 7.1 | 依赖锁定 | `backend/uv.lock`、`frontend/package-lock.json`、`adapters/openclaw/package-lock.json` 入库 |
 | 7.2 | 定期更新依赖并跑全量测试 | `make test` 全绿后发布 |
 | 7.3 | 内网部署镜像源受控 | 离线包在可信构建机产出（deployment §8） |
 
