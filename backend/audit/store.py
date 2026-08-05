@@ -50,6 +50,9 @@ _TOOL_COLS_V2 = _TOOL_COLS_V1 + (
     "tool_call_id", "session_source", "gate_latency_ms", "group_id",
     "config_version", "rule_versions",
 )
+_TOOL_COLS_V3 = _TOOL_COLS_V2 + (
+    "review_priority", "agent_trace",
+)
 
 # 4 类事件的时序排序键:同一时刻 model_run < tool_call < decision < dataflow_edge。
 _KIND_ORDER = {"model_run": 0, "tool_call": 1, "decision": 2, "delivery": 3, "dataflow_edge": 4}
@@ -145,11 +148,16 @@ class AuditStore:
 
     @staticmethod
     def _hmac_values(source, version: int) -> tuple:
-        columns = _TOOL_COLS_V2 if version >= 2 else _TOOL_COLS_V1
+        if version >= 3:
+            columns = _TOOL_COLS_V3
+        elif version >= 2:
+            columns = _TOOL_COLS_V2
+        else:
+            columns = _TOOL_COLS_V1
         values = []
         for column in columns:
             value = source.get(column)
-            if column == "rule_versions":
+            if column in ("rule_versions", "agent_trace"):
                 if isinstance(value, str):
                     try:
                         value = json.loads(value)
@@ -160,6 +168,16 @@ class AuditStore:
                                        separators=(",", ":"))
             values.append(value)
         return tuple(values)
+
+    @staticmethod
+    def _load_jsonb(value):
+        """asyncpg 可能把 jsonb 返回为字符串,统一解析为 list。"""
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return []
+        return value if isinstance(value, list) else []
 
     # ── Tip anchor helpers (per-session, in DB) ─────────────────────────────
 
@@ -325,14 +343,16 @@ class AuditStore:
                     )
                     session_seq = await self._get_next_session_seq(conn, session_id)
                     prev_hmac = await self._get_last_session_hmac(conn, session_id)
-                    hmac_version = 2
-                    # Hash the exact values that will be persisted. Several v2
+                    hmac_version = 3
+                    # Hash the exact values that will be persisted. Several
                     # columns are defaulted by the insert, so normalize them first.
                     hmac_source = dict(rec)
                     hmac_source.setdefault("tool_call_id", "")
                     hmac_source.setdefault("group_id", "")
                     hmac_source.setdefault("config_version", "")
                     hmac_source.setdefault("rule_versions", [])
+                    hmac_source.setdefault("review_priority", "")
+                    hmac_source.setdefault("agent_trace", [])
                     values = self._hmac_values(hmac_source, hmac_version)
                     h = self._row_hmac(prev_hmac, values)
 
@@ -347,7 +367,10 @@ class AuditStore:
                         rec.get("tool_call_id", ""), rec.get("session_source"),
                         rec.get("gate_latency_ms"), rec.get("group_id", ""),
                         rec.get("config_version", ""),
-                        json.dumps(rec.get("rule_versions") or [], ensure_ascii=False), h,
+                        json.dumps(rec.get("rule_versions") or [], ensure_ascii=False),
+                        rec.get("review_priority", ""),
+                        json.dumps(rec.get("agent_trace") or [], ensure_ascii=False),
+                        h,
                         hmac_version,
                     )
 
@@ -546,6 +569,8 @@ class AuditStore:
                                        "severity": c["severity"],
                                        "reason": c["final_reason"],
                                        "rule_hit": c["rule_hit"],
+                                       "review_priority": c["review_priority"] or "",
+                                       "agent_trace": self._load_jsonb(c["agent_trace"]),
                                        "tool_call_id": tcid}})
         for e in edges:
             events.append({"ts": e["ts"] or "", "kind": "dataflow_edge", "_id": e["id"],

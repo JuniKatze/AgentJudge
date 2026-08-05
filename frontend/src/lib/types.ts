@@ -450,7 +450,6 @@ export interface DlpConfig {
 }
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical'
-export type PolicyAction = 'allow' | 'ask' | 'deny'
 export type ReviewPriority = 'none' | 'routine' | 'urgent' | 'critical'
 
 export interface PolicyConfig {
@@ -731,7 +730,7 @@ export interface TrialEffectiveConfig {
 }
 
 export interface TrialFinalDecision {
-  action: 'allow' | 'deny' | 'ask' | null
+  action: 'allow' | 'deny' | null
   decided_by: string | null
   reason: string
   detail?: Record<string, unknown>

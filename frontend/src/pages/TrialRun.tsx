@@ -79,14 +79,12 @@ function LayerCard({ layer }: { layer: TrialLayer }) {
 
 function FinalBanner({ result }: { result: TrialRunResult }) {
   const action = result.final_decision.action
-  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : action === 'ask' ? '复核' : '未判定'
+  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : '未判定'
   const className = action === 'deny'
     ? 'border-signal-red/40 bg-danger-light/40 text-signal-red'
-    : action === 'ask'
-      ? 'border-signal-amber/40 bg-warning-light/40 text-signal-amber'
-      : action === 'allow'
-        ? 'border-signal-green/40 bg-success-light/40 text-signal-green'
-        : 'border-border bg-surface-1 text-text-muted'
+    : action === 'allow'
+      ? 'border-signal-green/40 bg-success-light/40 text-signal-green'
+      : 'border-border bg-surface-1 text-text-muted'
   return (
     <div className={`rounded-lg border px-4 py-3 ${className}`}>
       <div className="flex items-center gap-2">

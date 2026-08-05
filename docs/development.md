@@ -184,6 +184,8 @@ Watcher 输出 `deny` 时可能携带 `suggested_pattern`（由提示词约束�
 - 每次裁决写 `tool_calls`/`sessions`/`model_runs`/`dataflow_edges` 等表，
   HMAC-SHA256 链式签名（`_row_hmac(prev, values)`，v2 元数据覆盖）。
 - `verify_integrity()` 按会话重算链并校验 `audit_tips`，前端"审计概览"展示。
+- v2 后 `tool_calls` 持久化 `review_priority` 与 `agent_trace`（HMAC v3 覆盖，
+  旧 v2 行按旧列校验），审计页可按复核优先级过滤历史裁决。
 - 导出：`audit/export.py`（JSON 数据包 / 独立 HTML），默认按 `masking.export` 脱敏。
 - 完整性边界：HMAC 能发现保留会话中的改写，不能独立证明整段会话未从数据库删除；生产
   合规需要把定期导出写入外部只追加存储，并保留数据库访问审计。

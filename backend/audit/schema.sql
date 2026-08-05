@@ -32,12 +32,16 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     group_id          TEXT,
     config_version    TEXT,
     rule_versions     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    review_priority   TEXT NOT NULL DEFAULT '',
+    agent_trace       JSONB NOT NULL DEFAULT '[]'::jsonb,
     hmac             TEXT,
     hmac_version     INTEGER NOT NULL DEFAULT 1
 );
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS group_id TEXT;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS config_version TEXT;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS rule_versions JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS review_priority TEXT NOT NULL DEFAULT '';
+ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS agent_trace JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS hmac_version INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id);
 DROP INDEX IF EXISTS idx_tool_calls_session_seq;

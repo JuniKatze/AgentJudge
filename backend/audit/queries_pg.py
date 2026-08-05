@@ -93,9 +93,11 @@ INSERT INTO tool_calls (session_id, session_seq, host_id, host_name, ts,
        tool_name, args, rule_hit, watcher_decision, severity, confidence,
        watcher_reason, watcher_reasoning, final_action, final_reason,
        decided_by, tool_call_id, session_source, gate_latency_ms,
-       group_id, config_version, rule_versions, hmac, hmac_version)
+       group_id, config_version, rule_versions, review_priority,
+       agent_trace, hmac, hmac_version)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-        $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23, $24)
+        $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23,
+        $24::jsonb, $25, $26)
 """
 
 Q_TOOL_CALL_COUNT_BY_SESSION = (
@@ -177,7 +179,8 @@ Q_TOOL_CALLS_ALL_ORDERED_FOR_VERIFY = (
     "rule_hit, watcher_decision, severity, confidence, watcher_reason, "
     "watcher_reasoning, final_action, final_reason, decided_by, "
     "tool_call_id, session_source, gate_latency_ms, group_id, config_version, "
-    "rule_versions, hmac, hmac_version, id, session_seq "
+    "rule_versions, review_priority, agent_trace, hmac, hmac_version, "
+    "id, session_seq "
     "FROM tool_calls ORDER BY session_id ASC, session_seq ASC"
 )
 

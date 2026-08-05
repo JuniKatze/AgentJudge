@@ -125,6 +125,13 @@ MIGRATIONS: list[tuple[str, str]] = [
             ON pending_asks(claimed_by, created_at);
         """,
     ),
+    (
+        "2026-08-05-tool-calls-review-priority",
+        """
+        ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS review_priority TEXT NOT NULL DEFAULT '';
+        ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS agent_trace JSONB NOT NULL DEFAULT '[]'::jsonb;
+        """,
+    ),
 ]
 
 

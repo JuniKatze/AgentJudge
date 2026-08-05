@@ -168,8 +168,8 @@ DEFAULT_POLICY = {
   会话免审（session_allow）改为 PreContext 参考信号。
 - `watcher.fallbackMode`：未配置 watcher 时默认 fail-closed deny + critical
   （可在后续版本做成主机组可配置项）。
-- 审计记录新增 `review_priority`、`agent_trace`、`precontext` 字段（未知字段不影响
-  既有 HMAC 链，复核队列独立落表）。
+- `tool_calls` 表新增 `review_priority` 与 `agent_trace` 列（HMAC v3 覆盖，旧 v2 行
+  仍按旧列校验）；复核队列 `review_items` 独立落表，`precontext` 只存队列。
 
 ## 8. 后续阶段
 
