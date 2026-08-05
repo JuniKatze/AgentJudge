@@ -2,12 +2,29 @@
 import asyncio
 import json
 import pytest
-from transport.cluster import ClusterManager
+from transport.cluster import ClusterManager, normalize_pointer_url, pointer_ssl_context
 from transport.hub import ViewerHub
 
 
 async def _noop_handler(host_id, host_name, raw):
     pass
+
+
+def test_pointer_url_supports_legacy_and_tls_endpoints():
+    assert normalize_pointer_url("agent.internal:8080") == "ws://agent.internal:8080/pointer"
+    assert normalize_pointer_url("wss://agent.internal:443/pointer") == \
+        "wss://agent.internal:443/pointer"
+    assert pointer_ssl_context("ws://agent.internal:8080/pointer") is None
+    assert pointer_ssl_context("wss://agent.internal:443/pointer") is not None
+
+
+@pytest.mark.parametrize("address", [
+    "http://agent.internal:8080", "wss://agent.internal", "ws://user@agent.internal:8080",
+    "ws://agent.internal:8080/pointer?token=secret",
+])
+def test_pointer_url_rejects_unsafe_or_ambiguous_endpoints(address):
+    with pytest.raises(ValueError):
+        normalize_pointer_url(address)
 
 
 async def test_single_attempt_returns_and_sets_failed():

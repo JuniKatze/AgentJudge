@@ -100,6 +100,9 @@ class _FakeAudit:
     async def sessions(self, limit=100, host_id=None):
         return [{"session_id": "s1", "host_name": "h1"}]
 
+    async def sessions_since(self, since, limit=100, host_id=None):
+        return await self.sessions(limit, host_id)
+
     async def trace(self, session_id):
         return {"calls": [{"tool_call_id": "c1"}]}
 
@@ -133,6 +136,7 @@ async def test_signed_decision_endpoint(monkeypatch):
         assert pipeline.calls and pipeline.calls[0][:3] == (
             "call-1", "allow", "signed:host-a"
         )
+        assert pipeline.calls[0][3] == "操作员电话确认"
     finally:
         _restore_state(old)
         monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)

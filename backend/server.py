@@ -8,6 +8,7 @@ Run from the backend directory:  uv run python -m server
 
 import asyncio as _asyncio
 import base64
+import hmac
 import os
 import platform as _platform
 import secrets
@@ -54,6 +55,13 @@ ROOT = HERE.parent                                          # repo root
 WEB_DIR = ROOT / "frontend"
 DIST_DIR = WEB_DIR / "dist"
 
+_SMTP_PASSWORD_CREDENTIAL = "notification_smtp_password"
+_FEISHU_WEBHOOK_CREDENTIAL = "notification_feishu_webhook"
+
+
+def _host_token_credential(host_id: str) -> str:
+    return f"agent_token:{host_id}"
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # App state — singleton holder for all components
@@ -66,9 +74,9 @@ class AppState:
 
 _state = AppState()
 
-# OIDC 授权状态（进程内，10 分钟过期；单实例可接受，多实例需换共享存储）。
+# OIDC 授权状态（进程内，10 分钟过期；与当前单运行实例边界一致）。
 _OIDC_STATE_TTL = 10 * 60
-_oidc_states: dict[str, float] = {}
+_oidc_states: dict[str, tuple[float, str]] = {}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -176,7 +184,20 @@ async def lifespan(app: FastAPI):
 
     # Init
     await config_store.init()
+    legacy_notify = config_store.notify()
     await credential_store.init()
+    legacy_smtp_password = str((legacy_notify.get("email") or {}).get("password") or "")
+    legacy_feishu_webhook = str((legacy_notify.get("feishu") or {}).get("webhook") or "")
+    for credential_name, legacy_value in (
+        (_SMTP_PASSWORD_CREDENTIAL, legacy_smtp_password),
+        (_FEISHU_WEBHOOK_CREDENTIAL, legacy_feishu_webhook),
+    ):
+        if legacy_value and not (await credential_store.metadata(credential_name))["configured"]:
+            await credential_store.set(credential_name, legacy_value, actor="config-migration")
+    smtp_password = await credential_store.get(_SMTP_PASSWORD_CREDENTIAL)
+    feishu_webhook = await credential_store.get(_FEISHU_WEBHOOK_CREDENTIAL)
+    config_store.set_notify_secrets(smtp_password, feishu_webhook)
+    await config_store.scrub_persisted_secrets()
     await auth_store.init()
     bootstrapped_admin = await auth_store.bootstrap_from_environment()
     if bootstrapped_admin:
@@ -216,6 +237,13 @@ async def lifespan(app: FastAPI):
     await skill_store.init()
     await rules_store.init()
     await registry.init()
+    for host in registry.all():
+        credential_name = _host_token_credential(host["id"])
+        legacy_token = str(host.get("token") or "")
+        if legacy_token and not (await credential_store.metadata(credential_name))["configured"]:
+            await credential_store.set(credential_name, legacy_token, actor="host-migration")
+        registry.set_runtime_token(host["id"], await credential_store.get(credential_name))
+    await registry.scrub_persisted_tokens()
     from store.migrations import migrate
     await migrate()
     watcher.set_concurrency(config_store.watcher()["concurrency"])
@@ -256,6 +284,7 @@ async def lifespan(app: FastAPI):
             "rules_added": rules_store.effective_rules(group_id),
             "shadow_rules": rules_store.shadow_rules(group_id),
             "approvers": (group_cfg or {}).get("approvers") or [],
+            "approver_ids": (group_cfg or {}).get("approverIds") or [],
         }
     pipeline.set_host_resolver(_resolver)
 
@@ -343,15 +372,6 @@ async def lifespan(app: FastAPI):
 
     pipeline.set_notifier(_approval_notifier)
 
-    enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
-    for host in enabled_hosts:
-        cluster.start(host)
-
-    wcfg = config_store.watcher()
-    watcher_state = f"on · {wcfg.get('model', '')}" if wcfg.get("apiKey") else "NOT configured (all calls → operator)"
-    _log.info(f"ready · hosts: {len(enabled_hosts)} dialing / {len(registry.all())} registered "
-              f"· watcher: {watcher_state} · dlp: {'on' if config_store.dlp().get('enabled', True) else 'off'}")
-
     # Expose to app state
     _state.config_store = config_store
     _state.credential_store = credential_store
@@ -373,12 +393,36 @@ async def lifespan(app: FastAPI):
     # Read SPA shell once
     _state.html = (DIST_DIR / "index.html").read_bytes()
 
-    yield
+    # Protocol v1 has no cross-process decision forwarding. Refuse a second
+    # active runtime instead of allowing two Watchers to race on one Pointer.
+    from store.pg import RuntimeLease
+    runtime_lease = RuntimeLease()
+    if not await runtime_lease.acquire():
+        raise RuntimeError(
+            "another AgentJudge approval runtime already owns the Pointer lease; "
+            "run one Backend instance until distributed transport is implemented"
+        )
+    _state.runtime_lease = runtime_lease
 
-    # ── Shutdown ──
-    await cluster.shutdown()
-    await audit.close()
-    await skill_store.close()
+    enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
+    for host in enabled_hosts:
+        cluster.start(host)
+
+    wcfg = config_store.watcher()
+    watcher_state = f"on · {wcfg.get('model', '')}" if wcfg.get("apiKey") else "NOT configured (all calls → operator)"
+    _log.info(f"ready · hosts: {len(enabled_hosts)} dialing / {len(registry.all())} registered "
+              f"· watcher: {watcher_state} · dlp: {'on' if config_store.dlp().get('enabled', True) else 'off'}")
+
+    try:
+        yield
+    finally:
+        # ── Shutdown ──
+        try:
+            await cluster.shutdown()
+        finally:
+            await runtime_lease.release()
+            await audit.close()
+            await skill_store.close()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -405,6 +449,55 @@ class SPANavigationMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(SPANavigationMiddleware)
+
+
+class HTTPSecurityMiddleware(BaseHTTPMiddleware):
+    """Bound common request abuse and protect cookie-authenticated mutations."""
+
+    async def dispatch(self, request: Request, call_next):
+        content_length = request.headers.get("content-length", "")
+        if request.headers.get("transfer-encoding"):
+            return JSONResponse({"detail": "streamed request bodies are not accepted"}, status_code=400)
+        if request.method in {"POST", "PUT", "PATCH"} and not content_length:
+            return JSONResponse({"detail": "content-length is required"}, status_code=411)
+        try:
+            if content_length:
+                parsed_length = int(content_length)
+                if parsed_length < 0:
+                    return JSONResponse({"detail": "invalid content-length"}, status_code=400)
+                if parsed_length > 2 * 1024 * 1024:
+                    return JSONResponse({"detail": "request body too large"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"detail": "invalid content-length"}, status_code=400)
+
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin", "")
+            if origin:
+                from urllib.parse import urlparse
+                parsed = urlparse(origin)
+                request_authority = request.headers.get("host", "").lower()
+                forwarded_scheme = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
+                request_scheme = forwarded_scheme or request.url.scheme
+                if (
+                    parsed.scheme not in {"http", "https"}
+                    or parsed.scheme != request_scheme
+                    or parsed.netloc.lower() != request_authority
+                ):
+                    return JSONResponse({"detail": "cross-origin mutation rejected"}, status_code=403)
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self' ws: wss:; frame-ancestors 'none'",
+        )
+        return response
+
+
+app.add_middleware(HTTPSecurityMiddleware)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -516,6 +609,12 @@ async def _provision_sso_user(username: str, role: str) -> dict | None:
         except ValueError:
             return None
         user = await store.find_user(username)
+    elif user.get("role") != role:
+        try:
+            await store.set_role(user["userId"], role)
+        except ValueError:
+            return None
+        user = await store.find_user(username)
     return user
 
 
@@ -531,24 +630,25 @@ async def oidc_authorize():
     if not oidc_enabled():
         raise HTTPException(status_code=404, detail="OIDC 未启用")
     state = secrets.token_urlsafe(24)
-    url = build_authorize_url(state)
+    nonce = secrets.token_urlsafe(24)
+    url = await build_authorize_url(state, nonce)
     if not url:
         raise HTTPException(status_code=503, detail="无法解析 OIDC 配置")
-    _oidc_states[state] = time.monotonic()
+    _oidc_states[state] = (time.monotonic(), nonce)
     if len(_oidc_states) > 500:
         now = time.monotonic()
         _oidc_states.clear()
-        _oidc_states[state] = now
+        _oidc_states[state] = (now, nonce)
     return RedirectResponse(url)
 
 
 @app.get("/api/auth/oidc/callback", tags=["Auth"])
 async def oidc_callback(request: Request, code: str = "", state: str = ""):
     from setting.sso import exchange_and_verify, oidc_role_for
-    issued_at = _oidc_states.pop(state, None)
-    if issued_at is None or time.monotonic() - issued_at > _OIDC_STATE_TTL:
+    state_record = _oidc_states.pop(state, None)
+    if state_record is None or time.monotonic() - state_record[0] > _OIDC_STATE_TTL:
         raise HTTPException(status_code=403, detail="OIDC 状态无效或过期")
-    result = await exchange_and_verify(code, state, state)
+    result = await exchange_and_verify(code, state, state, state_record[1])
     if result is None:
         raise HTTPException(status_code=403, detail="OIDC 校验失败")
     _, claims = result
@@ -571,11 +671,17 @@ async def ldap_login(request: Request):
     except Exception:
         body = {}
     body = body if isinstance(body, dict) else {}
-    result = authenticate_ldap(
-        str(body.get("username") or ""), str(body.get("password") or "")
+    remote = _remote_addr(request)
+    if _login_is_blocked(remote):
+        raise HTTPException(status_code=429, detail="登录尝试过多，请稍后再试")
+    result = await _asyncio.to_thread(
+        authenticate_ldap,
+        str(body.get("username") or ""), str(body.get("password") or ""),
     )
     if result is None:
+        _record_login_failure(remote)
         raise HTTPException(status_code=401, detail="LDAP 认证失败")
+    _login_failures.pop(remote, None)
     user = await _provision_sso_user(result["username"], result["role"])
     if user is None or not user.get("active", True):
         raise HTTPException(status_code=403, detail="SSO 账户不可用")
@@ -758,7 +864,10 @@ async def update_user(user_id: str, request: Request):
     body = body if isinstance(body, dict) else {}
     if "active" in body:
         active = bool(body["active"])
-        ok = await _state.auth_store.set_active(int(user_id), active)
+        try:
+            ok = await _state.auth_store.set_active(int(user_id), active)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         if not ok:
             raise HTTPException(status_code=404, detail="User not found")
         if not active:
@@ -810,6 +919,15 @@ def _mask_host(h: dict) -> dict:
     return {k: v for k, v in h.items() if k != "token"}
 
 
+def _mask_display(value):
+    """Apply the configured display policy to HTTP projections of raw audit data."""
+    config_store = getattr(_state, "config_store", None)
+    if config_store is None or not config_store.masking().get("enabled", True):
+        return value
+    from setting.redact import redact_params
+    return redact_params(value)
+
+
 @router.get("/hosts", tags=["Hosts"])
 async def get_hosts():
     result = [
@@ -836,13 +954,24 @@ async def post_hosts(request: Request):
     if not address:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="address is required")
-    if ":" not in address:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="address must be host:port")
+    from transport.cluster import normalize_pointer_url
+    try:
+        normalize_pointer_url(address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if _state.registry.name_exists(name):
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail=f"A host named '{name}' already exists")
     host = await _state.registry.add(name, address, token, group_id)
+    if token:
+        try:
+            await _state.credential_store.set(
+                _host_token_credential(host["id"]), token,
+                actor=request.state.admin["username"],
+            )
+        except Exception:
+            await _state.registry.delete(host["id"])
+            raise
     _log.info(f"registered host: {name} ({address}) id={host['id'][:8]}")
     return JSONResponse(_mask_host(host))
 
@@ -874,6 +1003,9 @@ async def delete_host(host_id: str):
     if not target:
         raise HTTPException(status_code=404, detail="Host not found")
     await _state.registry.delete(host_id)
+    await _state.credential_store.revoke(
+        _host_token_credential(host_id), actor="host-delete",
+    )
     _state.cluster.stop(host_id)
     _log.info(f"removed host: {target['name']} id={host_id[:8]}")
 
@@ -890,11 +1022,19 @@ async def get_host_effective_config(host_id: str):
     key = str(effective_watcher.get("apiKey", ""))
     effective_watcher["apiKey"] = f"********{key[-4:]}" if key else ""
     eff["watcher"] = effective_watcher
+    notify = eff.setdefault("notify", {})
+    email = notify.setdefault("email", {})
+    if email.get("password"):
+        email["password"] = "********"
+    feishu = notify.setdefault("feishu", {})
+    if feishu.get("webhook"):
+        feishu["webhook"] = "********"
+    defaults = await _state.config_store.masked()
     return JSONResponse({
         "host": _mask_host(host),
         "group": group,
         "effective": eff,
-        "defaults": _state.config_store.raw,
+        "defaults": defaults,
         "config_version": f"{_state.config_store.version}:{(group or {}).get('version', 1)}",
     })
 
@@ -921,8 +1061,23 @@ async def update_host(host_id: str, request: Request):
     except Exception:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
+    patch = body if isinstance(body, dict) else {}
+    if "address" in patch:
+        from transport.cluster import normalize_pointer_url
+        try:
+            normalize_pointer_url(str(patch.get("address") or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if _state.registry.get(host_id) is None:
+        raise HTTPException(status_code=404, detail="Host not found")
+    incoming_token = str(patch.get("token") or "").strip() if "token" in patch else ""
+    if incoming_token:
+        await _state.credential_store.set(
+            _host_token_credential(host_id), incoming_token,
+            actor=request.state.admin["username"],
+        )
     try:
-        host = await _state.registry.update(host_id, body if isinstance(body, dict) else {})
+        host = await _state.registry.update(host_id, patch)
     except ValueError as exc:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(exc))
@@ -1047,7 +1202,19 @@ async def put_config(request: Request):
         if incoming_key and not is_masked(incoming_key):
             await _state.credential_store.set(credential_name, incoming_key, actor=actor)
             _state.config_store.set_watcher_api_key(incoming_key)
+    notify_body = body.get("notify") if isinstance(body.get("notify"), dict) else {}
+    email_body = notify_body.get("email") if isinstance(notify_body.get("email"), dict) else {}
+    feishu_body = notify_body.get("feishu") if isinstance(notify_body.get("feishu"), dict) else {}
+    incoming_smtp = str(email_body.get("password") or "").strip()
+    incoming_feishu = str(feishu_body.get("webhook") or "").strip()
+    if incoming_smtp and not is_masked(incoming_smtp):
+        await _state.credential_store.set(_SMTP_PASSWORD_CREDENTIAL, incoming_smtp, actor=actor)
+    if incoming_feishu and not is_masked(incoming_feishu):
+        await _state.credential_store.set(_FEISHU_WEBHOOK_CREDENTIAL, incoming_feishu, actor=actor)
     await _state.config_store.update_bundle(body, actor=actor)
+    smtp_password = await _state.credential_store.get(_SMTP_PASSWORD_CREDENTIAL)
+    feishu_webhook = await _state.credential_store.get(_FEISHU_WEBHOOK_CREDENTIAL)
+    _state.config_store.set_notify_secrets(smtp_password, feishu_webhook)
     selected_credential = _state.config_store.watcher().get("credential") or "watcher_api_key"
     watcher_key = ""
     try:
@@ -1217,13 +1384,17 @@ async def watcher_diagnostics(limit: int = 50):
 @router.get("/api/approvals", tags=["Approvals"])
 async def approval_states(state: str = "", limit: int = 200):
     rows = await _state.approval_store.list(state=state, limit=limit)
-    return JSONResponse({"approvals": rows})
+    return JSONResponse({"approvals": _mask_display(rows)})
 
 
 @router.get("/api/approvals/{host_id}/{tool_call_id}/history", tags=["Approvals"])
 async def approval_state_history(host_id: str, tool_call_id: str):
     rows = await _state.approval_store.history(host_id, tool_call_id)
-    return JSONResponse({"history": rows})
+    reviews = await _state.audit.approval_reviews(host_id, tool_call_id)
+    return JSONResponse({
+        "history": _mask_display(rows),
+        "reviews": _mask_display(reviews),
+    })
 
 
 @app.post("/api/approvals/signed-decision", tags=["Approvals"])
@@ -1247,9 +1418,9 @@ async def signed_approval_decision(request: Request):
     secret = load_signing_secret()
     if not secret:
         raise HTTPException(status_code=503, detail="签名密钥不可用（未初始化）")
-    ok, reason = verify_decision(secret, token, host_id, tool_call_id, action)
+    ok, verification_reason = verify_decision(secret, token, host_id, tool_call_id, action)
     if not ok:
-        raise HTTPException(status_code=403, detail=reason)
+        raise HTTPException(status_code=403, detail=verification_reason)
     resolved = await _state.pipeline.resolve_operator_decision(
         tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason,
         role="approver", allow_session=False,
@@ -1295,7 +1466,7 @@ async def notification_attempts(tool_call_id: str = ""):
 @router.get("/api/audit/sessions", tags=["Audit"])
 async def audit_sessions(limit: int = 100, host_id: str = None):
     rows = await _state.audit.sessions(limit, host_id)
-    return JSONResponse({"sessions": rows})
+    return JSONResponse({"sessions": _mask_display(rows)})
 
 
 @router.get("/api/events", tags=["Audit"])
@@ -1361,13 +1532,13 @@ async def runtime_events(range_key: str = "1h"):
         key=lambda event: (event.get("timestamp") or "", event.get("createdAt") or 0),
         reverse=True,
     )[:2000]
-    return JSONResponse({"events": rows, "range": range_key, "since": since.isoformat()})
+    return JSONResponse({"events": _mask_display(rows), "range": range_key, "since": since.isoformat()})
 
 
 @router.get("/api/audit/sessions/{session_id}/trace", tags=["Audit"])
 async def audit_session_trace(session_id: str):
     trace = await _state.audit.trace(session_id)
-    return JSONResponse(trace if trace else {})
+    return JSONResponse(_mask_display(trace if trace else {}))
 
 
 @router.get("/api/audit/sessions/{session_id}", tags=["Audit"])
@@ -1376,7 +1547,7 @@ async def audit_session(session_id: str):
     if detail is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Session not found")
-    return JSONResponse(detail)
+    return JSONResponse(_mask_display(detail))
 
 
 @router.get("/api/audit/export", tags=["Audit"])
@@ -1385,7 +1556,9 @@ async def audit_export(range: str = "24h", format: str = "json", host_id: str = 
     windows = {"1h": 1, "24h": 24, "7d": 168}
     hours = windows.get(range, 24)
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    sessions = await _state.audit.sessions(limit=300, host_id=host_id or None)
+    sessions = await _state.audit.sessions_since(
+        since, limit=300, host_id=host_id or None,
+    )
     detail = []
     for session in sessions:
         session_id = session.get("session_id")
@@ -1448,6 +1621,101 @@ async def timeseries(host_id: str = None):
 async def audit_verify():
     result = await _state.audit.verify_integrity()
     return JSONResponse(result)
+
+
+def _retention_days(value: object) -> int:
+    try:
+        return max(1, min(3650, int(value)))
+    except (TypeError, ValueError):
+        return 90
+
+
+@router.get("/api/audit/retention", tags=["Audit"])
+async def audit_retention_status(days: int | None = None):
+    configured = _retention_days(os.environ.get("AGENTJUDGE_AUDIT_RETENTION_DAYS", 90))
+    return JSONResponse(await _state.audit.retention_status(days or configured))
+
+
+@router.post("/api/audit/retention/run", tags=["Audit"],
+             dependencies=[Depends(require_admin)])
+async def audit_retention_run(request: Request):
+    """Explicit, bounded purge; never runs automatically at application startup."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict) or body.get("confirm") != "PURGE":
+        raise HTTPException(status_code=400, detail="confirm must be PURGE")
+    days = _retention_days(body.get(
+        "days", os.environ.get("AGENTJUDGE_AUDIT_RETENTION_DAYS", 90),
+    ))
+    try:
+        limit = max(1, min(1000, int(body.get("limit", 1000))))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="invalid retention limit")
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    admin = request.state.admin or {}
+    actor = f"{admin.get('username', '')}#{admin.get('userId', '')}"
+    try:
+        result = await _state.audit.purge_before(cutoff, actor, limit)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return JSONResponse({**result, "days": days, "cutoff": cutoff.isoformat()})
+
+
+def _prometheus_text(audit_stats: dict, approval_counts: dict, host_status: dict) -> str:
+    """Render a deliberately low-cardinality Prometheus exposition."""
+    lines = [
+        "# HELP agentjudge_tool_calls_total Supervised tool calls persisted in the audit log.",
+        "# TYPE agentjudge_tool_calls_total counter",
+        f"agentjudge_tool_calls_total {int(audit_stats.get('total') or 0)}",
+        "# HELP agentjudge_decisions_total Final decisions by action.",
+        "# TYPE agentjudge_decisions_total counter",
+        f'agentjudge_decisions_total{{action="allow"}} {int(audit_stats.get("allowed") or 0)}',
+        f'agentjudge_decisions_total{{action="deny"}} {int(audit_stats.get("denied") or 0)}',
+        f'agentjudge_decisions_total{{action="escalate"}} {int(audit_stats.get("escalated") or 0)}',
+        "# HELP agentjudge_audit_sessions Current audit session rows.",
+        "# TYPE agentjudge_audit_sessions gauge",
+        f"agentjudge_audit_sessions {int(audit_stats.get('sessions') or 0)}",
+        "# HELP agentjudge_approvals Approval protocol records by state.",
+        "# TYPE agentjudge_approvals gauge",
+    ]
+    for state, count in sorted(approval_counts.items()):
+        safe_state = str(state).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
+        lines.append(f'agentjudge_approvals{{state="{safe_state}"}} {int(count)}')
+    status_counts: dict[str, int] = {}
+    for status in host_status.values():
+        status_counts[str(status or "unknown")] = status_counts.get(str(status or "unknown"), 0) + 1
+    lines.extend([
+        "# HELP agentjudge_pointer_hosts Pointer hosts by connection state.",
+        "# TYPE agentjudge_pointer_hosts gauge",
+    ])
+    for status, count in sorted(status_counts.items()):
+        safe_status = status.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
+        lines.append(f'agentjudge_pointer_hosts{{status="{safe_status}"}} {count}')
+    return "\n".join(lines) + "\n"
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics(request: Request):
+    """Token-protected operational metrics; disabled when no token is set."""
+    expected = os.environ.get("AGENTJUDGE_METRICS_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=404, detail="Not Found")
+    authorization = request.headers.get("authorization", "")
+    supplied = authorization[7:] if authorization.startswith("Bearer ") else ""
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        return Response(
+            status_code=401,
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    audit_stats, approval_counts = await _asyncio.gather(
+        _state.audit.stats(), _state.approval_store.state_counts(),
+    )
+    body = _prometheus_text(
+        audit_stats, approval_counts, dict(_state.cluster.host_status),
+    )
+    return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 @router.get("/api/audit/blocks", tags=["Audit"])
@@ -1666,7 +1934,7 @@ async def rollback_rule(rule_id: str, request: Request):
 # 单事件策略试运行（DESIGN §15 第 5 项）
 # ═══════════════════════════════════════════════════════════════════════════════
 
-@router.post("/api/trial-run", tags=["Trial"])
+@router.post("/api/trial-run", tags=["Trial"], dependencies=[Depends(require_admin)])
 async def trial_run(request: Request):
     """对指定主机（或主机组/全局）的工具调用运行完整裁决链，但不执行、不落库。"""
     from fastapi import HTTPException
@@ -1741,6 +2009,20 @@ async def skill_scan(request: Request):
     if not root.is_dir():
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="root must be an existing directory")
+    configured_roots = [
+        Path(value).expanduser().resolve()
+        for value in os.environ.get("AGENTJUDGE_SKILL_SCAN_ROOTS", "").split(os.pathsep)
+        if value.strip()
+    ]
+    resolved_root = root.resolve()
+    if not configured_roots or not any(
+        resolved_root == allowed or resolved_root.is_relative_to(allowed)
+        for allowed in configured_roots
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="root is outside AGENTJUDGE_SKILL_SCAN_ROOTS; use Pointer sync or configure an allowed root",
+        )
     from skill.model import load_skill
     from skill.scanner import SkillScanner
     from skill.contract import extract_contract
@@ -1966,6 +2248,7 @@ async def viewer_ws(websocket: WebSocket):
                 await pipeline.resolve_operator_decision(
                     tool_call_id, decision, operator, reason,
                     role=live_session.get("role", ""),
+                    operator_id=str(live_session.get("userId") or ""),
                     allow_session=bool(msg.get("allowSession")),
                 )
     except _asyncio.TimeoutError:

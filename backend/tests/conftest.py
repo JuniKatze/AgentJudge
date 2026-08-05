@@ -13,7 +13,7 @@ from skill.store import SkillStore
 from supervision.approval_store import ApprovalStateStore
 
 _ALL_TABLES = [
-    "approval_state_changes", "approval_states",
+    "approval_state_changes", "approval_states", "approval_reviews",
     "decision_deliveries", "tool_calls", "sessions", "model_runs", "dataflow_edges",
     "alerts", "audit_tips", "eval_runs",
     "rules_active", "rule_candidates",

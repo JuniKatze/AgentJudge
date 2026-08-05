@@ -1,4 +1,5 @@
 import pytest
+from engine.learning import validate_pattern
 from engine.repository import RulesStore
 from store.pg import get_pool
 
@@ -43,3 +44,16 @@ async def test_approve_allows_precise_rule(store):
     assert res is not None and not res.get("blocked")
     assert res["pattern"] == r"wget\b[^|]*\|\s*python"
     assert len((await store.list_rules())["active"]) == 1
+
+
+@pytest.mark.parametrize("pattern", [
+    r"^(a|aa)+$",
+    r"(a?)+$",
+    r"(.*a){10}",
+    r"(a+)\1",
+    r".*prefix.*suffix",
+])
+def test_validate_pattern_rejects_backtracking_primitives(pattern):
+    valid, reason = validate_pattern(pattern)
+    assert valid is False
+    assert reason

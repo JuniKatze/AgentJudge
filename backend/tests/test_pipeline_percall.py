@@ -150,6 +150,27 @@ def test_allow_becomes_deny_when_audit_cannot_commit():
     assert "fail-closed" in cluster.sent[-1][3]
 
 
+def test_allowlist_allow_becomes_deny_when_audit_cannot_commit():
+    cluster = _Cluster()
+    pipeline = ApprovalPipeline(
+        _Hub(), _Watcher(), cluster, _Rules(), _Policy(), dlp=_Dlp(), audit=_FailAudit()
+    )
+    pipeline.set_allowlist([
+        {"tool": "bash", "pattern": r"^echo safe$", "reason": "known safe"},
+    ])
+    msg = json.dumps({
+        "protocolVersion": 1,
+        "type": "approval_request",
+        "toolCallId": "allowlist-audit-fail",
+        "sessionId": "s",
+        "toolName": "bash",
+        "params": {"command": "echo safe"},
+    })
+    asyncio.run(pipeline.handle_message("host-A", "A", msg))
+    assert cluster.sent[-1][2] == "deny"
+    assert "fail-closed" in cluster.sent[-1][3]
+
+
 def test_unknown_pointer_protocol_is_not_processed():
     cluster = _Cluster()
     pipeline = ApprovalPipeline(_Hub(), _Watcher(), cluster, _Rules(), _Policy(), dlp=_Dlp())

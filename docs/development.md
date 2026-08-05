@@ -111,9 +111,11 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   确定性门全部放行后的 ask/allow 生效，不豁免规则/合约/DLP）。
 - **角色与留痕**：admin/approver/auditor 三角色（`AuthStore` + 服务端会话身份）；
   放行必填理由（WS 与签名入口均校验）；通知尝试写入 `notification_attempts`。
-- **多实例与复核**：pending 注册表落 PG（`pending_asks`，原子 first-writer-wins）；
-  按主机组分配审批人（`agent_groups.config.approvers`）；高危事件双人复核
-  （`ops.dualReviewSeverities`，首次放行记预审广播 `approval_reviewed`）；
+- **运行租约与复核**：pending 注册表落 PG（`pending_asks`，原子 first-writer-wins），
+  但 Backend 当前通过 PostgreSQL advisory lock 强制单运行实例；按主机组使用不可变用户 ID
+  分配审批人（`agent_groups.config.approverIds`，旧 `approvers` 仅兼容读取）；高危事件双人
+  复核（`ops.dualReviewSeverities`，两次复核分别写入 `approval_reviews`，首次放行广播
+  `approval_reviewed`）；
   会话级免审（`ops.sessionAllow`，放行勾选后本会话相同调用自动放行）。
 - **无人值守判断**：Server 按认证会话维护在线身份，pipeline 对每条 pending 结合角色与
   `_approvers` 判断是否存在合格审批人；审计只读不计入。普通断连使用宽限期，主动退出、
@@ -170,6 +172,8 @@ Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约�
   HMAC-SHA256 链式签名（`_row_hmac(prev, values)`，v2 元数据覆盖）。
 - `verify_integrity()` 按会话重算链并校验 `audit_tips`，前端"审计概览"展示。
 - 导出：`audit/export.py`（JSON 数据包 / 独立 HTML），默认按 `masking.export` 脱敏。
+- 完整性边界：HMAC 能发现保留会话中的改写，不能独立证明整段会话未从数据库删除；生产
+  合规需要把定期导出写入外部只追加存储，并保留数据库访问审计。
 
 ## 5. API 参考
 
@@ -185,7 +189,7 @@ Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约�
 | `POST /api/rules/{id}/false-positive` `POST /api/rules/{id}/retire` | 误报反馈、退役 |
 | `GET /api/rules/exceptions` `POST /api/rules/{id}/exceptions` `POST /api/rules/exceptions/{id}/revoke` | 例外审批 |
 | `GET /api/rules/{id}/versions` `POST /api/rules/{id}/rollback` | 版本与回滚 |
-| `POST /api/trial-run` | 单事件策略试运行 |
+| `POST /api/trial-run` | 单事件策略试运行（仅管理员） |
 | `GET /api/skills` `GET /api/skills/{name}` `GET /api/skills/{name}/versions` `GET /api/skills/scans/{id}/diff/{other}` `GET /api/skills/deployments` `GET /api/skills/revisions` `POST /api/skills/revisions/{skill}/approve\|reject` | Skill 报告、diff、重定级 |
 | `GET /api/audit/sessions` `GET /api/audit/sessions/{id}` `GET /api/audit/sessions/{id}/trace` `GET /api/audit/verify` `GET /api/audit/export` `GET /api/audit/rule-hits` `GET /api/audit/blocks` `GET /api/audit/timeseries` | 审计查询与导出 |
 | `POST /api/approvals/{tool_call_id}/extend` | 延长人工窗口（审批人/管理员） |
@@ -195,28 +199,29 @@ Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约�
 | `GET /api/watcher/diagnostics` | Watcher 诊断 |
 | `POST /api/system/self-check` | 系统自检 |
 | `GET /config` `PUT /config` `POST /config/test` `POST /config/models` | 全局配置 |
-| `GET/POST /hosts` `POST /hosts/{id}/connect\|disconnect` `GET/POST/PUT /groups` `GET/POST/PUT /groups/{id}/config` | 主机与主机组 |
+| `GET/POST /hosts` `POST /hosts/{id}/connect\|disconnect` `GET/POST /groups` `GET/PUT/DELETE /groups/{id}` `PUT /groups/{id}/config` | 主机与主机组 |
 | `GET /api/credentials` `DELETE /api/credentials/{name}` | 凭据元数据/吊销 |
 
 WebSocket：Viewer `/ws`（`hub.broadcast` 推送，`snapshot` 重连恢复）；
-Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
+Backend→Pointer：兼容 `host:port`（开发期映射为 `ws://.../pointer`）和显式
+`wss://.../pointer`；私有 CA/mTLS 由部署环境提供（`transport/cluster.py`）。
 
 ## 6. 数据库
 
 全部在 PostgreSQL，启动时各 store 幂等建表，`store/migrations.py` 负责版本化迁移
-（`schema_migrations` 记账）。当前 30 张表：
+（`schema_migrations` 记账）。当前业务表：
 
 | 域 | 表 |
 |---|---|
 | 配置 | `config_global` `setting_changes` `agents` `agent_groups` |
 | 规则 | `rule_candidates` `rules_active` `rule_exceptions` `rule_versions` |
-| 审批 | `approval_states` `approval_state_changes` `decision_deliveries` |
+| 审批 | `approval_states` `approval_state_changes` `approval_reviews` `decision_deliveries` |
 | 审计 | `sessions` `tool_calls` `model_runs` `dataflow_edges` `alerts` `audit_tips` `eval_runs` |
 | Skill | `skill_info` `skill_contract` `skill_scans` `skill_deployments` |
 | 凭据 | `system_credentials` `credential_changes` |
 | 认证 | `admin_user` `admin_sessions` `auth_events` |
 | 通知留痕 | `notification_attempts` |
-| 在途审批 | `pending_asks`（多实例共享，first-writer-wins） |
+| 在途审批 | `pending_asks`（重启恢复与 first-writer-wins；当前运行租约仍限制为单实例） |
 | 迁移 | `schema_migrations` |
 
 ## 7. 配置体系
@@ -226,7 +231,8 @@ Backend→Pointer：`ws://<agent>/pointer`（`transport/cluster.py`）。
 部署引导类：`AGENTJUDGE_DB_DSN`、`AGENTJUDGE_ADMIN_USERNAME/PASSWORD`、
 `AGENTJUDGE_CREDENTIAL_MASTER_KEY_FILE`、`AGENTJUDGE_AUDIT_HMAC_KEY_FILE`、
 `AGENTJUDGE_AUDIT_HMAC_KEY`（直给值）、`AGENTJUDGE_WATCHER_API_KEY`（一次性迁移）、
-`AGENTJUDGE_SIGNING_SECRET`、`AGENTJUDGE_VAULT_ADDR/TOKEN/PATH`。
+`AGENTJUDGE_SIGNING_SECRET`、`AGENTJUDGE_SKILL_SCAN_ROOTS`、
+`AGENTJUDGE_VAULT_ADDR/TOKEN/PATH`。
 
 企业 SSO（可选）：`AGENTJUDGE_OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI/
 SCOPES/ADMIN_EMAILS/APPROVER_EMAILS`（OIDC 授权码）与 `AGENTJUDGE_LDAP_URL/
@@ -241,12 +247,13 @@ BASE_DN/BIND_TEMPLATE/ADMIN_DNS/APPROVER_DNS`（LDAP 绑定，DN 列表用分号
 | `dlp` | enabled / trustedHosts |
 | `ops` | noViewerGraceSeconds / approvalWindowSeconds / approvalSlaSeconds / allowlist |
 | `ops`（增强） | dualReviewSeverities / sessionAllow |
-| `agent_groups.config` | approvers（该组可处理的审批人用户名） |
+| `agent_groups.config` | approverIds（该组可处理的不可变用户 ID；approvers 仅兼容旧配置） |
 | `notify` | enabled / publicBaseUrl / email / feishu |
 | `masking` | enabled / broadcast / logs / export |
 
-密钥类不存明文 JSONB：Watcher Key 在加密凭据库（`system_credentials`，Fernet 信封加密），
-配置里只留掩码显示；SMTP 密码/飞书 Webhook 存配置但查询时掩码。
+密钥类不存明文 JSONB：Watcher Key、SMTP 密码、飞书 Webhook 和 Agent Token 均在加密
+凭据库（`system_credentials`，Fernet 信封加密），配置和主机表只留非敏感字段或空值，
+查询接口仅返回掩码/是否配置。
 
 ### 7.3 凭据与 Vault
 
@@ -325,8 +332,8 @@ make test-fast   # 跳过 22 个 slow 标记测试（开发时用）
 | 数据脱敏策略 | `setting/redact.py` 扩展敏感键/模式；`masking` 配置逐通道开关 |
 | 审计字段扩展 | 改 `audit/store.py` 的写入/查询并同步 `export.py` 与前端详情 |
 | 离线/内网 | 见部署文档 §8；Watcher 指向内网模型网关即可 |
-| 多实例 Backend | 共享同一 PG 与密钥；审批持久化/对账已支持；注意进程内缓冲
-  （Watcher 诊断、DLP 台账）按实例隔离 |
+| 多实例 Backend | 当前不支持；`RuntimeLease` 用 PostgreSQL advisory lock 拒绝第二实例。
+  审批持久化/对账只承诺单实例重启恢复 |
 
 ## 12. 升级与迁移
 

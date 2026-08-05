@@ -73,7 +73,7 @@ uv run python -m server
 ```
 
 服务默认监听 `http://localhost:3001`。前端 Viewer 使用 `/ws`，后端主动连接已注册
-主机的 `ws://<gateway>/pointer`。
+主机的 `ws://<gateway>/pointer`；生产可登记 `wss://` URI，并按需配置私有 CA/mTLS。
 
 前端热更新开发：
 
@@ -170,6 +170,12 @@ node --check pointer/observers.js
   凭据重置后，若某事件已无合格审批人，会立即 Fail-closed 处理该事件。
 - 生产环境通过 `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向只读 Secret/Vault 挂载；
   本地开发密钥自动保存在 `backend/data/secrets/audit.hmac.key`，权限为 `0600`。
+- 生产环境通过 `AGENTJUDGE_AUDIT_ANCHOR_FILE` 把签名链头写到 PostgreSQL 之外的
+  只追加/独立备份存储；未配置时系统禁止执行审计保留删除。
+- `GET /metrics` 仅在配置独立的 `AGENTJUDGE_METRICS_TOKEN` 后启用，并使用 Bearer 认证。
+- 一次性签名审批使用独立的 `AGENTJUDGE_SIGNING_SECRET`，不复用审计 HMAC 密钥。
+- 当前版本只允许一个 Backend 实例持有数据库运行租约；审批状态可在该实例重启后恢复，
+  但尚不支持 Backend 横向扩容。
 - `backend/data/` 是运行目录，不属于源码；改变进程工作目录不会再改变密钥位置。
 
 ## License

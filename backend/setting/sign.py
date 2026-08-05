@@ -3,8 +3,7 @@
 用于"手机/IM 里点开链接即可对**单个**待审批事件裁决"的场景：令牌绑定
 host_id + tool_call_id + action，并带有效期；验签通过才允许不登录审批。
 
-签名密钥优先取环境变量 ``AGENTJUDGE_SIGNING_SECRET``，否则复用本安装的
-审计 HMAC 密钥文件（部署侧同一信任域）。
+签名密钥只取独立环境变量 ``AGENTJUDGE_SIGNING_SECRET``，不与审计密钥复用。
 """
 
 from __future__ import annotations
@@ -16,20 +15,13 @@ import json
 import os
 import time
 
-DEFAULT_TTL_SECONDS = 86400
+DEFAULT_TTL_SECONDS = 900
 
 
 def load_signing_secret() -> bytes:
     env = os.environ.get("AGENTJUDGE_SIGNING_SECRET", "").strip()
     if env:
         return env.encode("utf-8")
-    try:
-        from audit.store import _audit_key_file
-        keyfile, _ = _audit_key_file()
-        if keyfile.exists():
-            return keyfile.read_bytes()
-    except Exception:
-        pass
     return b""
 
 

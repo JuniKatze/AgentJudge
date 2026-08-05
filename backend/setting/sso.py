@@ -34,21 +34,21 @@ def oidc_enabled() -> bool:
                 and _env("AGENTJUDGE_OIDC_CLIENT_ID"))
 
 
-def _oidc_discovery() -> dict | None:
+async def _oidc_discovery() -> dict | None:
     issuer = _env("AGENTJUDGE_OIDC_ISSUER").rstrip("/")
     if not issuer:
         return None
     try:
-        response = httpx.get(f"{issuer}/.well-known/openid-configuration",
-                             timeout=8.0, follow_redirects=True)
-        response.raise_for_status()
-        return response.json()
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            response = await client.get(f"{issuer}/.well-known/openid-configuration")
+            response.raise_for_status()
+            return response.json()
     except Exception:
         return None
 
 
-def build_authorize_url(state: str) -> str | None:
-    discovery = _oidc_discovery()
+async def build_authorize_url(state: str, nonce: str = "") -> str | None:
+    discovery = await _oidc_discovery()
     if not discovery:
         return None
     params = urllib.parse.urlencode({
@@ -57,16 +57,18 @@ def build_authorize_url(state: str) -> str | None:
         "redirect_uri": _env("AGENTJUDGE_OIDC_REDIRECT_URI"),
         "scope": _env("AGENTJUDGE_OIDC_SCOPES", "openid profile email"),
         "state": state,
+        "nonce": nonce,
     })
     return f"{discovery['authorization_endpoint']}?{params}"
 
 
-async def exchange_and_verify(code: str, state: str, expected_state: str
+async def exchange_and_verify(code: str, state: str, expected_state: str,
+                              expected_nonce: str = ""
                               ) -> tuple[str, dict] | None:
     """换 code 得 id_token，验签后返回 (subject, claims)。失败返回 None。"""
     if state != expected_state:
         return None
-    discovery = _oidc_discovery()
+    discovery = await _oidc_discovery()
     if not discovery:
         return None
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -92,6 +94,8 @@ async def exchange_and_verify(code: str, state: str, expected_state: str
         jwks=jwks,
     )
     if claims is None:
+        return None
+    if expected_nonce and claims.get("nonce") != expected_nonce:
         return None
     return _subject_of(claims), claims
 
@@ -137,9 +141,18 @@ def verify_id_token(token: str, issuer: str, audience: str,
     now = int(time.time())
     if payload.get("iss") != issuer:
         return None
-    if audience not in (payload.get("aud") or []):
+    token_audience = payload.get("aud")
+    if isinstance(token_audience, str):
+        audience_ok = token_audience == audience
+    elif isinstance(token_audience, list):
+        audience_ok = audience in token_audience
+        if audience_ok and len(token_audience) > 1:
+            audience_ok = payload.get("azp") == audience
+    else:
+        audience_ok = False
+    if not audience_ok:
         return None
-    if int(payload.get("exp", 0)) < now:
+    if int(payload.get("exp", 0)) <= now:
         return None
     return payload
 

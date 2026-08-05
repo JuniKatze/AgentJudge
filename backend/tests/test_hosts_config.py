@@ -23,6 +23,11 @@ async def test_update_renames_and_persists(registry):
     out = await registry.update(h["id"], {"name": "测试机-广州", "address": "5.6.7.8:9000"})
     assert out["name"] == "测试机-广州" and out["address"] == "5.6.7.8:9000"
     assert registry.get(h["id"])["name"] == "测试机-广州"
+    assert registry.get(h["id"])["token"] == "tok"
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        stored_token = await conn.fetchval("SELECT token FROM agents WHERE id=$1", h["id"])
+    assert stored_token == ""
 
 
 async def test_update_ignores_unknown_keys_and_missing_host(registry):

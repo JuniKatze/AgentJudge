@@ -70,6 +70,40 @@ class ApprovalStateStore:
         async with pool.acquire() as conn:
             await conn.execute(_SCHEMA)
 
+    async def reserve(
+        self, host_id: str, tool_call_id: str, *,
+        context: dict | None = None, request_event: dict | None = None,
+    ) -> dict | None:
+        """Atomically reserve protocol-v1's globally ambiguous call ID."""
+        if not host_id or not tool_call_id:
+            raise ValueError("approval reservation requires host_id and tool_call_id")
+        pool = await get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                f"approval-call:{tool_call_id}",
+            )
+            existing = await conn.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM approval_states WHERE tool_call_id=$1)",
+                tool_call_id,
+            )
+            if existing:
+                return None
+            row = await conn.fetchrow(
+                "INSERT INTO approval_states "
+                "(host_id,tool_call_id,state,version,context,request_event) "
+                "VALUES ($1,$2,'received',1,$3::jsonb,$4::jsonb) RETURNING *",
+                host_id, tool_call_id,
+                _json(serializable_context(context)), _json(request_event),
+            )
+            await conn.execute(
+                "INSERT INTO approval_state_changes "
+                "(host_id,tool_call_id,from_state,to_state,version) "
+                "VALUES ($1,$2,'','received',1)",
+                host_id, tool_call_id,
+            )
+        return self._normalise(dict(row))
+
     async def transition(
         self,
         host_id: str,
@@ -173,6 +207,15 @@ class ApprovalStateStore:
                     max(1, min(2000, int(limit))),
                 )
         return [self._normalise(dict(row)) for row in rows]
+
+    async def state_counts(self) -> dict[str, int]:
+        """Low-cardinality approval metrics without loading event payloads."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT state, COUNT(*) AS count FROM approval_states GROUP BY state"
+            )
+        return {str(row["state"]): int(row["count"]) for row in rows}
 
     async def history(self, host_id: str, tool_call_id: str) -> list[dict]:
         pool = await get_pool()

@@ -1,0 +1,34 @@
+[Unit]
+Description=AgentJudge approval runtime
+Documentation=file:/opt/agentjudge/docs/deployment.md
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=agentjudge
+Group=agentjudge
+WorkingDirectory=/opt/agentjudge/backend
+EnvironmentFile=/etc/agentjudge/agentjudge.env
+Environment=AGENTJUDGE_DATA_DIR=/var/lib/agentjudge
+ExecStart=/opt/agentjudge/backend/.venv/bin/python -m server
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+
+# Backend source and mounted secrets stay read-only; only runtime data is writable.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/agentjudge
+
+[Install]
+WantedBy=multi-user.target

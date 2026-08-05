@@ -23,7 +23,7 @@ export default function GroupSettings() {
   const [fallback, setFallback] = useState('inherit')
   const [maxSeverity, setMaxSeverity] = useState('inherit')
   const [minConfidence, setMinConfidence] = useState('')
-  const [approvers, setApprovers] = useState<string[]>([])
+  const [approverIds, setApproverIds] = useState<string[]>([])
   const group = groups.find((item) => item.id === selected)
 
   useEffect(() => {
@@ -31,15 +31,21 @@ export default function GroupSettings() {
   }, [groups, selected])
 
   useEffect(() => {
-    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown>; approvers?: string[] } | undefined
+    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown>; approverIds?: Array<string | number>; approvers?: string[] } | undefined
     setModel(String(cfg?.watcher?.model || ''))
     setTimeoutValue(cfg?.watcher?.timeout == null ? '' : String(cfg.watcher.timeout))
     setEnabled(cfg?.watcher?.enabled == null ? 'inherit' : cfg.watcher.enabled ? 'on' : 'off')
     setFallback(cfg?.policy?.fallbackAction == null ? 'inherit' : String(cfg.policy.fallbackAction))
     setMaxSeverity(cfg?.policy?.maxAutoAllowSeverity == null ? 'inherit' : String(cfg.policy.maxAutoAllowSeverity))
     setMinConfidence(cfg?.policy?.minAllowConfidence == null ? '' : String(cfg.policy.minAllowConfidence))
-    setApprovers(Array.isArray(cfg?.approvers) ? (cfg.approvers as string[]) : [])
-  }, [group])
+    if (Array.isArray(cfg?.approverIds)) {
+      setApproverIds(cfg.approverIds.map(String))
+    } else if (Array.isArray(cfg?.approvers)) {
+      setApproverIds(users.filter((u) => cfg.approvers?.includes(u.username)).map((u) => String(u.userId)))
+    } else {
+      setApproverIds([])
+    }
+  }, [group, users])
 
   const save = async () => {
     if (!group) return
@@ -62,8 +68,9 @@ export default function GroupSettings() {
     if (minConfidence) policy.minAllowConfidence = Number(minConfidence)
     if (Object.keys(policy).length) next.policy = policy
     else delete next.policy
-    if (approvers.length) next.approvers = approvers
-    else delete next.approvers
+    delete next.approvers
+    if (approverIds.length) next.approverIds = approverIds.map(Number)
+    else delete next.approverIds
 
     await updateGroupConfig(group.id, next)
     await queryClient.invalidateQueries({ queryKey: ['groups'] })
@@ -93,8 +100,8 @@ export default function GroupSettings() {
                   <h4 className="mb-3 text-xs font-semibold text-text-secondary">审批人（可处理本组待审批）</h4>
                   <div className="flex flex-wrap gap-2">
                     {users.filter((u) => u.role === 'approver' || u.role === 'admin').map((u) => (
-                      <label key={u.userId} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${approvers.includes(u.username) ? 'border-primary/40 bg-primary-pale text-primary' : 'border-border text-text-secondary'}`}>
-                        <input type="checkbox" className="accent-primary" checked={approvers.includes(u.username)} onChange={(event) => setApprovers((current) => event.target.checked ? [...current, u.username] : current.filter((name) => name !== u.username))} />
+                      <label key={u.userId} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${approverIds.includes(String(u.userId)) ? 'border-primary/40 bg-primary-pale text-primary' : 'border-border text-text-secondary'}`}>
+                        <input type="checkbox" className="accent-primary" checked={approverIds.includes(String(u.userId))} onChange={(event) => setApproverIds((current) => event.target.checked ? [...current, String(u.userId)] : current.filter((id) => id !== String(u.userId)))} />
                         {u.username}{u.role === 'admin' ? '（管理员）' : ''}
                       </label>
                     ))}

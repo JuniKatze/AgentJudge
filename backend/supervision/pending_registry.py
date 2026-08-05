@@ -1,8 +1,8 @@
-"""待审批注册表：PostgreSQL 持久化 + 进程内降级。
+"""待审批注册表：PostgreSQL 持久化 + 进程内测试实现。
 
-多实例部署下，pending 注册表必须共享：任何一个 Backend 实例都能看到并裁决
-同一批待审批，`claim` 用数据库原子 UPDATE 保证 first-writer-wins，避免双实例
-同时处理同一事件。单实例/测试环境（无 DB 时）退化为进程内 dict，行为一致。
+数据库注册表为单运行实例提供重启恢复，`claim` 使用原子 UPDATE 保证同一事件只有
+一个裁决者。实时 Pointer 连接尚未实现跨进程归属转发，因此生产运行时另由
+``RuntimeLease`` 拒绝第二个 Backend；这里的持久化不构成多实例支持承诺。
 """
 
 from __future__ import annotations

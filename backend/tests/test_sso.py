@@ -50,6 +50,25 @@ def test_verify_id_token_signature_and_claims():
     wrong_issuer = _make_jwt({**payload, "iss": "https://evil"}, private_key)
     assert verify_id_token(wrong_issuer, "https://sso.example", "agentjudge", jwks) is None
 
+    substring_audience = _make_jwt({**payload, "aud": "agentjudge-evil"}, private_key)
+    assert verify_id_token(
+        substring_audience, "https://sso.example", "agentjudge", jwks
+    ) is None
+
+    audience_list = _make_jwt({
+        **payload, "aud": ["other", "agentjudge"], "azp": "agentjudge",
+    }, private_key)
+    assert verify_id_token(
+        audience_list, "https://sso.example", "agentjudge", jwks
+    ) is not None
+
+    missing_authorized_party = _make_jwt({
+        **payload, "aud": ["other", "agentjudge"],
+    }, private_key)
+    assert verify_id_token(
+        missing_authorized_party, "https://sso.example", "agentjudge", jwks
+    ) is None
+
     tampered = token[:-4] + "AAAA"
     assert verify_id_token(tampered, "https://sso.example", "agentjudge", jwks) is None
 

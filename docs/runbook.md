@@ -86,13 +86,16 @@
 
 ### 4.2 签名密钥（一次性审批链接）
 
-- 来源：`AGENTJUDGE_SIGNING_SECRET` 或审计 HMAC 密钥文件。
+- 来源：独立的 `AGENTJUDGE_SIGNING_SECRET`；不复用审计 HMAC 密钥。
 - 轮换：改环境变量后重启；已发出的链接立即失效（安全可接受）。
+- 有效期：默认 15 分钟；令牌只能裁决绑定的单个事件和动作。
 
 ### 4.3 审计 HMAC 密钥（重要，谨慎）
 
 - 用途：审计链防篡改签名。**轮换会影响历史校验**：当前实现用"当前密钥"重算整条链，
   轮换后旧记录会显示校验失败。
+- 边界：链签名能发现保留会话内的篡改，不能单独证明数据库中的整段会话未被删除；必须
+  配合外部只追加归档、数据库访问审计和备份留存。
 - 建议：
   - 生产用 `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向只读 Secret 挂载，**不轮换**；
   - 确需轮换时，先在维护窗口导出审计包，再一次性切换并立即自检确认新记录正常，
@@ -106,6 +109,7 @@
 |---|---|---|
 | PostgreSQL | `pg_dump` 全库 | 每日 + 变更前 |
 | 密钥目录 | 加密归档 `backend/data/secrets/` | 每日（或部署时一次性归档） |
+| 外部审计锚 | `AGENTJUDGE_AUDIT_ANCHOR_FILE` 独立只追加备份 | 持续 + 每日快照 |
 | 审计导出 | 定期 `GET /api/audit/export?format=json` 归档 | 每周/按制度 |
 
 示例（PG 容器）：
@@ -130,13 +134,14 @@ docker exec -i agentjudge-pg pg_restore -U agentjudge -d agentjudge --clean \
 每季度至少演练一次：在隔离环境全量恢复 → 登录 → 自检 → 发起一条测试事件，
 确认审批与审计链路完整。
 
-## 6. 扩容与多实例
+## 6. 运行实例与扩容边界
 
-- 起步单实例足够。多实例时：
-  - 共享同一 PostgreSQL 与密钥；审批持久化/对账已支持跨实例恢复。
-  - **进程内缓冲按实例隔离**：Watcher 诊断、DLP 会话台账、实时 Viewer 连接
-    不跨实例共享；需要横向扩容时建议按主机组分片，或用会话亲和。
-- 前端构建产物由任一 Backend 实例托管即可，前面加负载均衡。
+- 当前版本仅支持单个 Backend 运行实例。进程启动时持有 PostgreSQL advisory lock，
+  第二个共享同一数据库的实例会立即失败，不能在前面放多实例负载均衡。
+- 审批、待处理注册和交付状态已持久化，可在单实例重启后对账恢复；Watcher 诊断、DLP
+  会话台账、实时连接仍是进程内状态。
+- 需要扩容时先扩 PostgreSQL 和 Watcher 网关容量；Backend 横向扩容须等待实时状态、
+  Pointer 连接归属及审批交付协议完成分布式设计，不能仅靠会话亲和规避。
 
 ## 7. 升级流程
 
@@ -152,7 +157,13 @@ sudo systemctl restart agentjudge
 运行系统自检 + 发起测试事件
 ```
 
-升级前阅读 `git log` 与 DESIGN §14，关注数据库迁移与配置项变化。
+升级前阅读 `git log` 与 DESIGN §14，关注数据库迁移与配置项变化。先运行
+`make migration-status`：`drift` 表示已执行迁移的 SQL 被修改，禁止继续上线；`pending`
+表示新版本将在启动时执行的迁移。
+
+迁移采用带校验和的 forward-only 策略，不自动生成可能丢数据的反向 SQL。需要回退时：
+停止 Backend → 恢复升级前 `pg_dump`、对应密钥和外部锚快照 → 部署上一版本镜像/标签 →
+运行完整性校验。只回退应用而不回退数据库，必须由该版本发布说明明确声明兼容。
 
 ## 8. 建议接入的告警
 
@@ -160,9 +171,9 @@ sudo systemctl restart agentjudge
 
 | 指标 | 阈值建议 | 说明 |
 |---|---|---|
-| 待审批数 | >20 持续 5 分钟 | 审批积压 |
-| 未确认裁决数 | >0 | 发出去没回执，可能断连 |
-| 在线主机比例 | <100% | Pointer 断连 |
+| `agentjudge_approvals{state="pending_operator"}` | >20 持续 5 分钟 | 审批积压 |
+| `agentjudge_pointer_hosts{status="connected"}` | 低于登记主机数 | Pointer 断连 |
+| `agentjudge_decisions_total{action="deny"}` | 突增 | 风险事件或上游故障 |
 | 审计完整性 | ok=false | 最高优先级 |
 | Watcher 降级率 | 单日 >10% | 模型/Key 问题 |
 | 时钟偏移 | >5s | 时间同步异常 |

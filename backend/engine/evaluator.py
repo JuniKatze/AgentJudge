@@ -12,9 +12,13 @@ Two governed inputs are unified here:
 """
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from .learning import validate_pattern
+from .safe_regex import (
+    RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
+)
 
 
 @dataclass(frozen=True)
@@ -33,7 +37,7 @@ class RuleHit:
 class _Rule:
     rule_id: str
     pattern: str
-    regex: re.Pattern
+    regex: object
     source: str
     reason: str
     tool_selector: str = "*"
@@ -86,8 +90,8 @@ class RulesEngine:
             if not pattern:
                 continue
             try:
-                regex = re.compile(pattern)
-            except re.error:
+                regex = compile_pattern(pattern)
+            except RegexError:
                 continue  # skip invalid regex rather than break the whole set
             out.append(
                 _Rule(
@@ -122,7 +126,16 @@ class RulesEngine:
                 continue
             if r.tool_selector not in ("", "*", tool_name):
                 continue
-            if r.regex.search(text):
+            try:
+                matched = search_with_timeout(r.regex, text)
+            except RegexMatchTimeout:
+                return RuleHit(
+                    rule_id=r.rule_id, pattern=r.pattern, source=r.source,
+                    reason=f"{r.reason}（规则匹配超时，fail-closed）",
+                    action="deny", severity="high", mandatory=r.mandatory,
+                    version=r.version,
+                )
+            if matched:
                 return RuleHit(
                     rule_id=r.rule_id, pattern=r.pattern, source=r.source,
                     reason=r.reason, action=r.action, severity=r.severity,
@@ -135,11 +148,25 @@ class RulesEngine:
             pat = r.get("pattern")
             if not pat:
                 continue
-            try:
-                rx = re.compile(pat)
-            except re.error:
+            valid, _ = validate_pattern(str(pat))
+            if not valid:
                 continue
-            if rx.search(text):
+            try:
+                rx = compile_pattern(pat)
+            except RegexError:
+                continue
+            try:
+                matched = search_with_timeout(rx, text)
+            except RegexMatchTimeout:
+                return RuleHit(
+                    rule_id=str(r.get("id") or "scoped"), pattern=pat,
+                    source=str(r.get("scope_type") or "group"),
+                    reason="外部规则匹配超时，fail-closed",
+                    action="deny", severity="high",
+                    mandatory=bool(r.get("mandatory")),
+                    version=int(r.get("version") or 1),
+                )
+            if matched:
                 return RuleHit(
                     rule_id=str(r.get("id") or "scoped"), pattern=pat,
                     source=str(r.get("scope_type") or "group"),
@@ -163,11 +190,19 @@ class RulesEngine:
             pattern = rule.get("pattern")
             if not pattern:
                 continue
-            try:
-                regex = re.compile(pattern)
-            except re.error:
+            valid, _ = validate_pattern(str(pattern))
+            if not valid:
                 continue
-            if regex.search(text):
+            try:
+                regex = compile_pattern(pattern)
+            except RegexError:
+                continue
+            try:
+                matched = search_with_timeout(regex, text)
+            except RegexMatchTimeout:
+                # Shadow rules are observational and cannot change enforcement.
+                continue
+            if matched:
                 return RuleHit(
                     rule_id=str(rule.get("id") or "shadow"),
                     pattern=pattern,

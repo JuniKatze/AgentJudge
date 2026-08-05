@@ -161,3 +161,37 @@ async def test_events_projection_exposes_version():
     projections = [e for e in events if e.get("type") == "approval_projection"]
     assert len(projections) == 1
     assert projections[0]["version"] == row["version"]
+
+
+async def test_approval_history_exposes_structured_reviews():
+    class _ApprovalStore:
+        async def history(self, host_id, tool_call_id):
+            assert (host_id, tool_call_id) == ("host-a", "call-a")
+            return [{"state": "pending_operator", "reason": "waiting"}]
+
+    class _Audit:
+        async def approval_reviews(self, host_id, tool_call_id):
+            assert (host_id, tool_call_id) == ("host-a", "call-a")
+            return [{
+                "reviewer": "user-1", "stage": "first",
+                "reason": "reviewed", "ts": "2026-08-03T00:00:00+00:00",
+            }]
+
+    names = ("approval_store", "audit")
+    previous = {name: (hasattr(server._state, name), getattr(server._state, name, None))
+                for name in names}
+    server._state.approval_store = _ApprovalStore()
+    server._state.audit = _Audit()
+    try:
+        response = await server.approval_state_history("host-a", "call-a")
+    finally:
+        for name, (had_value, value) in previous.items():
+            if had_value:
+                setattr(server._state, name, value)
+            else:
+                delattr(server._state, name)
+
+    payload = json.loads(response.body)
+    assert payload["history"][0]["state"] == "pending_operator"
+    assert payload["reviews"][0]["reviewer"] == "user-1"
+    assert payload["reviews"][0]["stage"] == "first"

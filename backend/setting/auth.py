@@ -300,7 +300,8 @@ class AuthStore:
         role = role if role in ("admin", "approver", "auditor") else "approver"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(61824732)")
             user_id = await conn.fetchval(
                 "SELECT COALESCE(MAX(id), 0) + 1 FROM admin_user"
             )
@@ -320,7 +321,18 @@ class AuthStore:
 
     async def set_active(self, user_id: int, active: bool) -> bool:
         pool = await get_pool()
-        async with pool.acquire() as conn:
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(61824733)")
+            if not active:
+                target = await conn.fetchrow(
+                    "SELECT role,active FROM admin_user WHERE id=$1 FOR UPDATE", int(user_id),
+                )
+                if target and target["role"] == "admin" and target["active"]:
+                    active_admins = await conn.fetchval(
+                        "SELECT COUNT(*) FROM admin_user WHERE role='admin' AND active=TRUE"
+                    )
+                    if int(active_admins or 0) <= 1:
+                        raise ValueError("cannot deactivate the last active administrator")
             result = await conn.execute(
                 "UPDATE admin_user SET active=$2, updated_at=NOW() WHERE id=$1",
                 int(user_id), bool(active),
@@ -331,6 +343,36 @@ class AuthStore:
                     "WHERE user_id=$1 AND revoked_at IS NULL", int(user_id),
                 )
         return int(result.split()[-1]) > 0
+
+    async def set_role(self, user_id: int, role: str) -> bool:
+        """Apply an authoritative role and revoke older sessions on change."""
+        if role not in ("admin", "approver", "auditor"):
+            raise ValueError("invalid role")
+        pool = await get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(61824733)")
+            current = await conn.fetchrow(
+                "SELECT role,active FROM admin_user WHERE id=$1 FOR UPDATE", int(user_id),
+            )
+            if current is None:
+                return False
+            current_role = str(current["role"])
+            if current_role == "admin" and current["active"] and role != "admin":
+                active_admins = await conn.fetchval(
+                    "SELECT COUNT(*) FROM admin_user WHERE role='admin' AND active=TRUE"
+                )
+                if int(active_admins or 0) <= 1:
+                    raise ValueError("cannot demote the last active administrator")
+            if current_role != role:
+                await conn.execute(
+                    "UPDATE admin_user SET role=$2,updated_at=NOW() WHERE id=$1",
+                    int(user_id), role,
+                )
+                await conn.execute(
+                    "UPDATE admin_sessions SET revoked_at=NOW() "
+                    "WHERE user_id=$1 AND revoked_at IS NULL", int(user_id),
+                )
+        return True
 
     async def reset_password(self, user_id: int, new_password: str) -> bool:
         encoded = await asyncio.to_thread(

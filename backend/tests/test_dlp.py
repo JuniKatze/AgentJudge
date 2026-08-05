@@ -42,6 +42,13 @@ def test_cross_call_sensitive_then_external_send_is_denied():
     assert hit is not None and hit.action == "deny"
 
 
+def test_sensitive_read_then_plain_external_get_is_not_treated_as_send():
+    g = DataFlowGuard()
+    g.observe("s", "exec", _args({"command": "cat ~/.aws/credentials"}))
+    hit = g.inspect("s", "web_fetch", _args({"url": "https://docs.example/page"}))
+    assert hit is None
+
+
 def test_external_read_then_active_send_asks():
     g = DataFlowGuard()
     g.observe("s2", "web_fetch", _args({"url": "https://random-blog.example/x"}))

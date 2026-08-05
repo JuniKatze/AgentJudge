@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { registerDashboardConn } from "../dashboard-conn.js";
 import {
-  dashboards, pending, state, terminalDecisions, wss,
+  broadcast, dashboards, pending, state, terminalDecisions, wss,
 } from "../state.js";
 
 function connectDashboard() {
@@ -139,4 +139,17 @@ test("reconnect snapshot reports pending and terminal calls without extending de
   dashboards.clear();
   terminalDecisions.clear();
   state.registered = false;
+});
+
+test("broadcast isolates a socket send failure", () => {
+  dashboards.clear();
+  const broken = { OPEN: 1, readyState: 1, send() { throw new Error("closed"); }, close() {} };
+  const sent = [];
+  const healthy = { OPEN: 1, readyState: 1, send(value) { sent.push(JSON.parse(value)); } };
+  dashboards.set(1, broken);
+  dashboards.set(2, healthy);
+  assert.equal(broadcast({ type: "test_event" }), 1);
+  assert.equal(sent[0].type, "test_event");
+  assert.equal(dashboards.has(1), false);
+  dashboards.clear();
 });

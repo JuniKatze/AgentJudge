@@ -26,10 +26,38 @@ async def test_admin_password_is_hashed_and_sessions_are_revocable():
     assert password_hash.startswith("scrypt$")
     assert "correct-horse" not in password_hash
     assert stored_token != token
-
     assert await store.revoke(token) == meta["sessionId"]
     assert await store.session(token) is None
 
+
+async def test_last_active_admin_cannot_be_disabled_or_demoted():
+    store = AuthStore()
+    await store.init()
+    assert await store.initialize("admin", "correct-horse") is True
+    admin = await store.find_user("admin")
+    try:
+        await store.set_active(admin["userId"], False)
+    except ValueError as exc:
+        assert "last active" in str(exc)
+    else:
+        raise AssertionError("last administrator was disabled")
+    try:
+        await store.set_role(admin["userId"], "auditor")
+    except ValueError as exc:
+        assert "last active" in str(exc)
+    else:
+        raise AssertionError("last administrator was demoted")
+
+
+async def test_inactive_admin_can_be_demoted_without_affecting_last_active_admin():
+    store = AuthStore()
+    await store.init()
+    assert await store.initialize("admin", "correct-horse") is True
+    inactive = await store.create_user("old-admin", "another-password", "admin")
+    assert await store.set_active(inactive["userId"], False) is True
+    assert await store.set_active(inactive["userId"], False) is True
+    assert await store.set_role(inactive["userId"], "auditor") is True
+    assert (await store.find_user("old-admin"))["role"] == "auditor"
 
 async def test_profile_avatar_and_password_change_keep_only_current_session():
     store = AuthStore()

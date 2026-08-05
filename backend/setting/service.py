@@ -63,6 +63,23 @@ def sanitize_group_config(config: dict) -> dict:
             key: value for key, value in watcher_cfg.items()
             if key in _GROUP_WATCHER_KEYS
         }
+    if isinstance(cleaned.get("approverIds"), list):
+        approver_ids = []
+        for raw in cleaned["approverIds"]:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if value > 0 and value not in approver_ids:
+                approver_ids.append(value)
+        cleaned["approverIds"] = approver_ids[:500]
+        # Presence of the immutable-ID field is authoritative even when empty.
+        cleaned.pop("approvers", None)
+    elif isinstance(cleaned.get("approvers"), list):
+        # Read-only compatibility for groups saved before immutable user IDs.
+        cleaned["approvers"] = [
+            str(name).strip() for name in cleaned["approvers"] if str(name).strip()
+        ][:500]
     return cleaned
 
 # ── Session skill extraction ────────────────────────────────────────────────
@@ -264,9 +281,7 @@ class ConfigStore:
 
     async def _persist(self, conn: asyncpg.Connection, actor: str = "", reason: str = "") -> None:
         """Persist config and its change record in the caller's transaction."""
-        cfg = copy.deepcopy(self._config)
-        if isinstance(cfg.get("watcher"), dict):
-            cfg["watcher"].pop("apiKey", None)
+        cfg = self._without_secrets(self._config)
 
         old = await conn.fetchrow("SELECT config, version FROM config_global WHERE id=1 FOR UPDATE")
         row = await conn.fetchrow(
@@ -281,9 +296,46 @@ class ConfigStore:
             "(scope_type, scope_id, version, old_value, new_value, actor, reason) "
             "VALUES ('global','',$1,$2::jsonb,$3::jsonb,$4,$5)",
             self._version,
-            json.dumps(_json_object(old["config"]) if old else {}, ensure_ascii=False),
+            json.dumps(
+                self._without_secrets(_json_object(old["config"]) if old else {}),
+                ensure_ascii=False,
+            ),
             json.dumps(cfg, ensure_ascii=False), actor[:128], reason[:500],
         )
+
+    @staticmethod
+    def _without_secrets(value: dict) -> dict:
+        cfg = copy.deepcopy(value or {})
+        if isinstance(cfg.get("watcher"), dict):
+            cfg["watcher"].pop("apiKey", None)
+        notify = cfg.get("notify")
+        if isinstance(notify, dict):
+            if isinstance(notify.get("email"), dict):
+                notify["email"].pop("password", None)
+            if isinstance(notify.get("feishu"), dict):
+                notify["feishu"].pop("webhook", None)
+        return cfg
+
+    async def scrub_persisted_secrets(self) -> None:
+        """Remove legacy plaintext secrets from config and change snapshots."""
+        pool = await get_pool()
+        strip_sql = (
+            "#- '{watcher,apiKey}' #- '{notify,email,password}' "
+            "#- '{notify,feishu,webhook}'"
+        )
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(f"UPDATE config_global SET config = config {strip_sql}")
+            await conn.execute(
+                f"UPDATE setting_changes SET old_value = old_value {strip_sql}, "
+                f"new_value = new_value {strip_sql}"
+            )
+
+    def set_notify_secrets(self, smtp_password: str = "", feishu_webhook: str = "") -> None:
+        notify = self._config.setdefault("notify", copy.deepcopy(DEFAULT_CONFIG["notify"]))
+        email = notify.setdefault("email", copy.deepcopy(DEFAULT_CONFIG["notify"]["email"]))
+        feishu = notify.setdefault("feishu", copy.deepcopy(DEFAULT_CONFIG["notify"]["feishu"]))
+        email["password"] = str(smtp_password or "")
+        feishu["webhook"] = str(feishu_webhook or "")
 
     async def save(self, actor: str = "", reason: str = "") -> None:
         """Atomically persist the current in-memory config and change record."""
@@ -589,6 +641,7 @@ class HostRegistry:
     def __init__(self) -> None:
         self._hosts: list[dict] = []
         self._groups: list[dict] = []
+        self._host_tokens: dict[str, str] = {}
         self.lock = asyncio.Lock()
 
     # ── Lifecycle ──────────────────────────────────────────────────────────
@@ -613,6 +666,10 @@ class HostRegistry:
         """Refresh in-memory hosts and groups from PG (call under lock)."""
         host_rows = await conn.fetch("SELECT * FROM agents ORDER BY id")
         self._hosts = [_host_row_to_dict(r) for r in host_rows]
+        for host in self._hosts:
+            runtime_token = self._host_tokens.get(host["id"])
+            if runtime_token is not None:
+                host["token"] = runtime_token
 
         group_rows = await conn.fetch("SELECT * FROM agent_groups ORDER BY id")
         self._groups = [_group_row_to_dict(r) for r in group_rows]
@@ -648,6 +705,19 @@ class HostRegistry:
         group = self.get_group(group_id)
         return dict(group.get("config", {})) if group else {}
 
+    def set_runtime_token(self, host_id: str, token: str) -> None:
+        value = str(token or "").strip()
+        self._host_tokens[host_id] = value
+        host = self.get(host_id)
+        if host is not None:
+            host["token"] = value
+
+    async def scrub_persisted_tokens(self) -> None:
+        """Erase legacy plaintext agent tokens after credential migration."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute("UPDATE agents SET token='' WHERE token<>''")
+
     async def add(self, name: str, address: str, token: str,
                   group_id: str = DEFAULT_GROUP_ID) -> dict:
         """Create a new agent, auto-generating its UUID. Returns the new dict."""
@@ -665,10 +735,11 @@ class HostRegistry:
                     "enabled": True,
                     "group_id": resolved_group,
                 }
+                self._host_tokens[host["id"]] = host["token"]
                 await conn.execute(
                     "INSERT INTO agents (id, name, address, token, enabled, group_id) "
                     "VALUES ($1, $2, $3, $4, $5, $6)",
-                    host["id"], host["name"], host["address"], host["token"],
+                    host["id"], host["name"], host["address"], "",
                     host["enabled"], host["group_id"],
                 )
                 await self._reload(conn)
@@ -697,6 +768,7 @@ class HostRegistry:
                 if target is None:
                     return None
                 await conn.execute("DELETE FROM agents WHERE id = $1", host_id)
+                self._host_tokens.pop(host_id, None)
                 await self._reload(conn)
                 return target
 
@@ -716,6 +788,7 @@ class HostRegistry:
                 host = await self._load_one(conn, host_id)
                 if host is None:
                     return None
+                host["token"] = self._host_tokens.get(host_id, host.get("token", ""))
                 for k in self._UPDATABLE:
                     if k in patch:
                         host[k] = bool(patch[k]) if k == "enabled" else str(patch[k]).strip()
@@ -727,9 +800,10 @@ class HostRegistry:
                 await conn.execute(
                     "UPDATE agents SET name=$1, address=$2, token=$3, enabled=$4, group_id=$5 "
                     "WHERE id=$6",
-                    host["name"], host["address"], host["token"],
+                    host["name"], host["address"], "",
                     host["enabled"], host["group_id"], host_id,
                 )
+                self._host_tokens[host_id] = host["token"]
                 await self._reload(conn)
                 return host
 

@@ -42,3 +42,52 @@ async def close_pool() -> None:
     if _pool is not None:
         await _pool.close()
         _pool = None
+
+
+class RuntimeLease:
+    """Database-session lease that prevents two active approval runtimes.
+
+    The current transport is intentionally single-owner: browser/API replicas
+    cannot safely forward decisions to a Pointer connection owned by another
+    process. Holding one PostgreSQL advisory lock makes that limitation
+    explicit and fail-fast instead of letting replicas race on live calls.
+    """
+
+    def __init__(self, name: str = "agentjudge:pointer-runtime") -> None:
+        self._name = name
+        self._pool: asyncpg.Pool | None = None
+        self._conn: asyncpg.Connection | None = None
+
+    async def acquire(self) -> bool:
+        if self._conn is not None:
+            return True
+        pool = await get_pool()
+        conn = await pool.acquire()
+        try:
+            acquired = await conn.fetchval(
+                "SELECT pg_try_advisory_lock(hashtextextended($1, 0))",
+                self._name,
+            )
+        except Exception:
+            await pool.release(conn)
+            raise
+        if not acquired:
+            await pool.release(conn)
+            return False
+        self._pool = pool
+        self._conn = conn
+        return True
+
+    async def release(self) -> None:
+        conn, pool = self._conn, self._pool
+        self._conn = None
+        self._pool = None
+        if conn is None or pool is None:
+            return
+        try:
+            await conn.fetchval(
+                "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+                self._name,
+            )
+        finally:
+            await pool.release(conn)

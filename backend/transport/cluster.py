@@ -13,7 +13,10 @@ ApprovalPipeline), so transport and decision logic are decoupled.
 
 import asyncio
 import json
+import os
+import ssl
 import uuid
+from urllib.parse import urlsplit, urlunsplit
 from log import get_logger
 
 _log = get_logger(__name__)
@@ -21,6 +24,40 @@ _log = get_logger(__name__)
 from aiohttp import ClientSession, ClientTimeout, ClientWebSocketResponse, WSMsgType
 
 from .hub import ViewerHub
+
+
+def normalize_pointer_url(address: str) -> str:
+    """Accept legacy host:port or an explicit ws(s) Pointer URI."""
+    value = str(address or "").strip()
+    explicit = "://" in value
+    parsed = urlsplit(value if explicit else f"ws://{value}")
+    if parsed.scheme not in ("ws", "wss"):
+        raise ValueError("Pointer address scheme must be ws or wss")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Pointer address must contain a host and no embedded credentials")
+    try:
+        if parsed.port is None:
+            raise ValueError("Pointer address must include a port")
+    except ValueError as exc:
+        raise ValueError("Pointer address has an invalid port") from exc
+    if parsed.query or parsed.fragment:
+        raise ValueError("Pointer address must not contain a query or fragment")
+    path = parsed.path.rstrip("/") if parsed.path not in ("", "/") else "/pointer"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
+
+
+def pointer_ssl_context(url: str) -> ssl.SSLContext | None:
+    if not url.startswith("wss://"):
+        return None
+    ca_file = os.environ.get("AGENTJUDGE_POINTER_CA_FILE", "").strip() or None
+    context = ssl.create_default_context(cafile=ca_file)
+    cert_file = os.environ.get("AGENTJUDGE_POINTER_CLIENT_CERT_FILE", "").strip()
+    key_file = os.environ.get("AGENTJUDGE_POINTER_CLIENT_KEY_FILE", "").strip()
+    if bool(cert_file) != bool(key_file):
+        raise RuntimeError("Pointer mTLS requires both client certificate and key files")
+    if cert_file:
+        context.load_cert_chain(certfile=cert_file, keyfile=key_file)
+    return context
 
 
 class ClusterManager:
@@ -210,7 +247,8 @@ class ClusterManager:
         host_id = host["id"]
         address = host["address"]
         token = host.get("token", "")
-        url = f"ws://{address}/pointer"
+        url = normalize_pointer_url(address)
+        tls = pointer_ssl_context(url)
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         _handler_tasks_local: set[asyncio.Task] = set()
 
@@ -220,7 +258,10 @@ class ClusterManager:
 
         try:
             async with ClientSession(timeout=ClientTimeout(total=10)) as session:
-                async with session.ws_connect(url, heartbeat=30, headers=headers) as ws:
+                async with session.ws_connect(
+                    url, heartbeat=30, headers=headers,
+                    ssl=tls if tls is not None else True,
+                ) as ws:
                     self.host_connections[host_id] = ws
                     self.host_status[host_id] = "connected"
                     asyncio.ensure_future(self.broadcast_host_status(host_id))

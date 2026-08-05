@@ -266,8 +266,14 @@ class Watcher:
         last_error_type = ""
         last_error_detail = ""
         actual_model = primary_model
+        attempt_deadline = time.monotonic() + call_timeout
 
         for index, candidate in enumerate(candidates):
+            remaining_timeout = attempt_deadline - time.monotonic()
+            if remaining_timeout <= 0:
+                last_error_type = "timeout"
+                last_error_detail = f"Watcher 自动研判总预算耗尽(>{call_timeout:.1f}s)"
+                break
             try:
                 # Hard cap: a slow/hanging model (e.g. a heavy reasoning model
                 # that can take minutes per call) must never freeze the card at
@@ -275,7 +281,7 @@ class Watcher:
                 # blocking forever (or try the next fallback model first).
                 raw_text = await asyncio.wait_for(
                     asyncio.to_thread(self._call_llm, WATCHER_SYSTEM_PROMPT, prompt, candidate),
-                    timeout=call_timeout,
+                    timeout=remaining_timeout,
                 )
             except (asyncio.TimeoutError, TimeoutError):
                 attempts.append({"model": candidate, "status": "timeout"})
@@ -343,7 +349,15 @@ class Watcher:
                                        "drift_presignal": presignal})
 
         decision = final.get("decision", FAIL_SAFE_DECISION)
-        confidence = float(final.get("confidence", 0) or 0)
+        try:
+            confidence = max(0.0, min(1.0, float(final.get("confidence", 0) or 0)))
+        except (TypeError, ValueError):
+            confidence = 0.0
+        final["confidence"] = confidence
+        if final.get("severity") not in {"low", "medium", "high", "critical"}:
+            final["severity"] = "medium"
+        if not isinstance(final.get("signals"), list):
+            final["signals"] = []
         if decision in ("deny", "ask") and confidence >= 0.75:
             reason = str(final.get("reason", "") or "")
             self._history.add_flagged(session_id, tool_name, args_str, reason, str(final.get("severity", "medium")))

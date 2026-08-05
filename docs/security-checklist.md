@@ -21,7 +21,7 @@
 | 2.1 | 管理端仅经 HTTPS 访问 | Nginx TLS 配置；浏览器锁图标 |
 | 2.2 | Backend 不直接暴露公网 | 防火墙仅放行反代与回环 |
 | 2.3 | PostgreSQL 不回环外暴露 | 自检"PostgreSQL"；`ss -ltnp` 确认 5432 仅 127.0.0.1 或内网 |
-| 2.4 | Backend→Agent 通道有认证 | Pointer 插件鉴权 + 服务端绑定真实主机身份 |
+| 2.4 | Backend→Agent 通道加密并认证 | 生产登记 `wss://` Pointer URI；Token 认证，企业私有 PKI 可配置 CA 与 mTLS 客户端证书 |
 | 2.5 | 时钟同步 | 自检"时间偏移"≤5s（影响超时裁决与审计时序） |
 
 ## 3. 密钥与凭据
@@ -31,7 +31,7 @@
 | 3.1 | 凭据加密存储 | `system_credentials` 存 Fernet 密文；明文只存在于内存/请求中 |
 | 3.2 | 加密主密钥文件权限 0600、异地备份 | `ls -l backend/data/secrets/credentials.master.key`；备份策略见 runbook §5 |
 | 3.3 | 审计 HMAC 密钥权限 0600、挂载只读 | `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向 Secret/Vault 挂载 |
-| 3.4 | 签名审批密钥独立可控 | `AGENTJUDGE_SIGNING_SECRET` 或审计密钥；链接 24h 过期 |
+| 3.4 | 签名审批密钥独立可控 | 单独配置 `AGENTJUDGE_SIGNING_SECRET`，不得复用审计密钥；链接默认 15 分钟过期 |
 | 3.5 | Vault 集成（可选）只读 | `setting/vault.py` 仅 GET，未配置自动回退 |
 | 3.6 | 管理端 Key 只显示掩码 | 系统页 `********尾4位` |
 
@@ -62,8 +62,9 @@
 | 6.1 | 审计链完整性校验通过 | "审计概览"或 `GET /api/audit/verify` |
 | 6.2 | 关键动作入审计 | 登录/登出、配置保存、规则审批、人工裁决均有记录 |
 | 6.3 | 可导出证据包 | `GET /api/audit/export`（JSON/HTML） |
-| 6.4 | 留存与归档策略 | 按企业制度定期导出归档（runbook §5.1） |
+| 6.4 | 留存与归档策略 | 配置外部锚后，通过显式、分批、带签名墓碑的保留接口清理；数据库与锚分别备份 |
 | 6.5 | 时间戳可信 | NTP 同步 + 自检"时间偏移" |
+| 6.6 | 删除检测有外部锚点 | `AGENTJUDGE_AUDIT_ANCHOR_FILE` 位于独立只追加存储；删除整会话后 `/api/audit/verify` 必须失败，合法保留墓碑除外 |
 
 ## 7. 供应链与依赖
 
@@ -85,10 +86,14 @@
 
 ## 9. 已知边界（如实告知甲方）
 
+- 前端固定为静态 SPA，仅使用 React Router 的 `BrowserRouter` 声明式客户端路由，不启用
+  React Server Components、SSR、Framework Mode、Action 或 Server Action。2026-08-03
+  `npm audit` 对最新 7.18.2 报告的 RSC Action CSRF（GHSA-qwww-vcr4-c8h2）因此不可达；
+  上游发布修复版本后仍应立即升级并移除此例外。PostCSS 已固定到 8.5.25 及以上。
 - 当前为**固定三角色**模型（管理员 / 审批人 / 审计只读），已支持 OIDC 授权码与
   LDAP 绑定 SSO、按主机组分配审批人、高危事件双人复核、队列优先级/SLA 升级和
   会话级免审；仍未提供自定义角色、按业务系统/CMDB 分派与更细粒度授权策略
   （见 development.md §11）。
 - Watcher 依赖外部 LLM 网关；离线/内网部署需企业自建 OpenAI 兼容或 Anthropic 端点。
-- 进程内缓冲（Watcher 诊断、DLP 会话台账、实时连接）不跨 Backend 实例共享；
-  多实例扩容需分片或会话亲和。
+- 当前版本只支持单个 Backend 运行实例；PostgreSQL 运行租约会拒绝第二实例。审批状态支持
+  单实例重启恢复，但横向扩容尚未支持，不能用负载均衡或会话亲和绕过此边界。

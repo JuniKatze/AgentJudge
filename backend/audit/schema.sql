@@ -60,6 +60,18 @@ CREATE TABLE IF NOT EXISTS decision_deliveries (
 CREATE INDEX IF NOT EXISTS idx_decision_deliveries_call
 ON decision_deliveries(host_id, tool_call_id, id);
 
+CREATE TABLE IF NOT EXISTS approval_reviews (
+    id            BIGSERIAL PRIMARY KEY,
+    host_id       TEXT NOT NULL,
+    tool_call_id  TEXT NOT NULL,
+    reviewer      TEXT NOT NULL,
+    stage         TEXT NOT NULL,
+    reason        TEXT NOT NULL DEFAULT '',
+    ts            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_approval_reviews_call
+ON approval_reviews(host_id, tool_call_id, id);
+
 CREATE TABLE IF NOT EXISTS model_runs (
     id          SERIAL PRIMARY KEY,
     session_id  TEXT,

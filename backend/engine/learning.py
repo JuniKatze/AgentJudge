@@ -2,10 +2,17 @@
 
 import re
 
+from .safe_regex import RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout
+
 MAX_PATTERN_LENGTH = 1000
 
 # A conservative guard against common catastrophic nested-quantifier shapes.
 _NESTED_QUANTIFIER = re.compile(r"\([^)]*[+*][^)]*\)[+*{]")
+_AMBIGUOUS_QUANTIFIED_GROUP = re.compile(
+    r"\((?:\?:)?[^)]*(?:\||[+*?{])[^)]*\)(?:[+*]|\{\d*,?\d*\})"
+)
+_BACKREFERENCE = re.compile(r"\\(?:[1-9][0-9]*|g<[^>]+>)")
+_REPEATED_WILDCARD = re.compile(r"(?:\.\*|\.\+).*(?:\.\*|\.\+)")
 
 BENIGN_COMMANDS = (
     "rm -rf ./build/cache",
@@ -28,9 +35,15 @@ def validate_pattern(pattern: str) -> tuple[bool, str]:
         return False, "pattern too long"
     if _NESTED_QUANTIFIER.search(pattern):
         return False, "nested quantifier is not allowed"
+    if _AMBIGUOUS_QUANTIFIED_GROUP.search(pattern):
+        return False, "ambiguous quantified group is not allowed"
+    if _BACKREFERENCE.search(pattern):
+        return False, "backreferences are not allowed"
+    if _REPEATED_WILDCARD.search(pattern):
+        return False, "repeated wildcard quantifiers are not allowed"
     try:
-        re.compile(pattern)
-    except re.error as exc:
+        compile_pattern(pattern)
+    except RegexError as exc:
         return False, f"invalid regex: {exc}"
     return True, ""
 
@@ -39,8 +52,16 @@ def admission_conflicts(pattern: str) -> list[str]:
     valid, _ = validate_pattern(pattern)
     if not valid:
         return list(BENIGN_COMMANDS)
-    regex = re.compile(pattern)
-    return [command for command in BENIGN_COMMANDS if regex.search(command)]
+    regex = compile_pattern(pattern)
+    conflicts = []
+    for command in BENIGN_COMMANDS:
+        try:
+            if search_with_timeout(regex, command):
+                conflicts.append(command)
+        except RegexMatchTimeout:
+            # A rule that cannot be evaluated predictably is unsafe to promote.
+            return list(BENIGN_COMMANDS)
+    return conflicts
 
 
 # ── Candidate merging (normalised skeleton key) ─────────────────────────────

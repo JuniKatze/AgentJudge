@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import pytest
+
 from engine.evaluator import RulesEngine, args_to_text
+from engine.safe_regex import RegexMatchTimeout, compile_pattern, search_with_timeout
 
 BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
@@ -74,3 +77,30 @@ def test_args_to_text_flattens_params():
     assert "/etc/shadow" in args_to_text({"command": "cat /etc/shadow"})
     assert args_to_text(None) == ""
     assert "x" in args_to_text("x")
+
+
+def test_regex_engine_enforces_native_match_timeout():
+    compiled = compile_pattern(r"(?:a|aa)+$")
+    with pytest.raises(RegexMatchTimeout):
+        search_with_timeout(compiled, "a" * 20_000 + "!", timeout=0.000001)
+
+
+def test_active_rule_timeout_fails_closed(tmp_path, monkeypatch):
+    import engine.evaluator as evaluator
+
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]", encoding="utf-8")
+    engine = RulesEngine(empty)
+
+    def _timeout(*_args, **_kwargs):
+        raise RegexMatchTimeout("test timeout")
+
+    monkeypatch.setattr(evaluator, "search_with_timeout", _timeout)
+    hit = engine.check(
+        "exec", {"command": "echo ok"},
+        extra_rules=[{"id": "external", "pattern": "echo", "reason": "external rule"}],
+    )
+    assert hit is not None
+    assert hit.rule_id == "external"
+    assert hit.action == "deny"
+    assert "fail-closed" in hit.reason

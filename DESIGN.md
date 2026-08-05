@@ -448,6 +448,8 @@ Watcher 使用的 API Key 属于 AgentJudge 的系统设置，由管理员在管
 审计 HMAC 根密钥不由 Dashboard 或 Credential Store 管理。生产环境通过
 `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` 指向只读 Secret 挂载；开发环境才允许在
 `backend/data/secrets/` 自动生成本地密钥。运行数据目录不进入版本控制。
+它用于发现保留会话内的记录篡改；整段会话删除的检测依赖外部只追加归档或数据库审计，
+不把库内 HMAC 链描述为外部时间戳或不可删除账本。
 
 当前 `AGENTJUDGE_WATCHER_API_KEY` 仅作为迁移期启动输入：系统中尚无 Watcher 凭据时，
 启动过程会将其一次性导入 Credential Store；已有凭据时忽略该变量。新部署应通过管理端
@@ -473,7 +475,7 @@ SkillDeployment
 扫描触发条件包括：
 
 - Pointer 首次同步 Skill。
-- Pointer 每 2 秒检查一次 Skill 目录元数据，发现新增或 Skill 包变化时增量同步。
+- Pointer 默认每 10 秒检查一次 Skill 目录元数据，发现新增或 Skill 包变化时增量同步。
 - Skill 删除时将对应主机部署标记为 `removed`，保留历史扫描报告。
 - 安全人员手动重新扫描。
 - 扫描引擎版本升级后发起批量重扫。

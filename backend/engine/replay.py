@@ -13,12 +13,12 @@ replay outage never blocks a human decision.
 
 from __future__ import annotations
 
-import re
 import time
 from typing import Any
 
 from .evaluator import args_to_text
 from .learning import validate_pattern
+from .safe_regex import RegexMatchTimeout, compile_pattern, search_with_timeout
 
 # Hard bounds so a replay can never stall the approval path.
 REPLAY_SAMPLE_LIMIT = 500
@@ -68,7 +68,7 @@ def replay_pattern(
         return {"status": "empty", "note": "无历史审计样本", "sampled": 0,
                 "matched": 0, "ratio": 0.0, "by_tool": {}}
 
-    regex = re.compile(pattern)
+    regex = compile_pattern(pattern)
     selector = tool_selector or "*"
     deadline = time.monotonic() + max(0.1, float(time_budget_s))
     matched = 0
@@ -84,11 +84,12 @@ def replay_pattern(
         if selector not in ("", "*", tool_name):
             continue
         try:
-            if regex.search(args_to_text(event.get("params"))):
+            if search_with_timeout(regex, args_to_text(event.get("params"))):
                 matched += 1
                 by_tool[tool_name] = by_tool.get(tool_name, 0) + 1
-        except RuntimeError:
-            continue
+        except RegexMatchTimeout:
+            timed_out = True
+            break
     total = len(sample)
     result = {
         "status": "timeout" if timed_out else "ok",

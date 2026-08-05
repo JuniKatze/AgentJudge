@@ -213,13 +213,18 @@ def _classify_sinks(tool_name: str, args_text: str, trusted: set) -> list[_SinkM
     ext_urls = [h for h in _hosts(args_text) if _is_external(h)]
     untrusted = [h for h in ext_urls if h not in trusted]
     tool_l = (tool_name or "").lower()
-    active_send = (bool(_ACTIVE_SEND_CMD.search(args_text)) or bool(_SEND_TOOL.search(tool_l))
-                   or bool(_LONG_QUERY.search(args_text)))
+    active_send = (
+        bool(_ACTIVE_SEND_CMD.search(args_text))
+        or bool(_SEND_TOOL.search(tool_l))
+        or bool(_LONG_QUERY.search(args_text))
+        or bool(ext_urls and _CREDS_CONTENT.search(args_text))
+    )
     only_trusted = bool(ext_urls) and not untrusted
-    for h in untrusted:
-        out.append(_SinkMatch("external_send", h, False))
     if active_send:
-        if only_trusted:
+        if untrusted:
+            for h in untrusted:
+                out.append(_SinkMatch("external_send", h, False))
+        elif only_trusted:
             for h in ext_urls:
                 out.append(_SinkMatch("external_send", h, True))
         elif not ext_urls:

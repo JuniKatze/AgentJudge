@@ -74,7 +74,8 @@
 pending_operator / decision_sent / pointer_ack / closed / failed`。
 
 ### GET /api/approvals/{host_id}/{tool_call_id}/history
-单事件的状态变更历史。
+单事件的状态变更历史。响应中的 `history` 是状态迁移，`reviews` 是双人复核的结构化
+记录（复核人不可变用户 ID、阶段、理由和时间）。
 
 ### POST /api/approvals/signed-decision
 一次性签名审批（免登录）。请求：
@@ -206,7 +207,7 @@ SSO 开立账户的默认角色：邮箱在 `AGENTJUDGE_OIDC_ADMIN_EMAILS` → a
 | `GET /api/skills/revisions` | 运行时证据 vs 静态契约的重定级候选 |
 | `POST /api/skills/revisions/{skill}/approve` | 采纳重定级（人工） |
 | `POST /api/skills/revisions/{skill}/reject` | 拒绝重定级 |
-| `POST /api/skills/scan` body `{root}` | 对服务器目录手动扫描（开发调试用） |
+| `POST /api/skills/scan` body `{root}` | 管理员手动扫描；`root` 必须位于 `AGENTJUDGE_SKILL_SCAN_ROOTS` 允许的目录内 |
 
 ## 审计
 
@@ -217,6 +218,12 @@ SSO 开立账户的默认角色：邮箱在 `AGENTJUDGE_OIDC_ADMIN_EMAILS` → a
 | `GET /api/audit/sessions/{id}/trace` | 会话 trace（调用链 + 裁决依据） |
 | `GET /api/audit/rule-hits` `GET /api/audit/blocks` `GET /api/audit/timeseries` | 规则命中、阻断、时间序列 |
 | `GET /api/audit/verify` | 审计链完整性 `{"ok":true,"total":N,"verified":N,"brokenAt":null}` |
+| `GET /api/audit/retention?days=` | 查看保留截止时间、候选会话数和外部锚配置状态 |
+| `POST /api/audit/retention/run` | 管理员显式分批清理；body `{days,limit,confirm:"PURGE"}`；无外部锚时拒绝 |
+
+`GET /metrics` 不使用管理端 Cookie，而使用独立的
+`Authorization: Bearer <AGENTJUDGE_METRICS_TOKEN>`。变量未配置时返回 404；输出只包含低基数
+Prometheus 聚合指标。
 | `GET /api/audit/export?format=json|html&range=1h|24h|7d` | 导出（默认脱敏），`Content-Disposition: attachment` |
 | `GET /api/audit/eval` | 评估 KPI |
 

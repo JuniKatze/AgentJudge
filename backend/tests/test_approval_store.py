@@ -82,6 +82,24 @@ async def test_terminal_approval_cannot_be_reopened_by_late_message():
     assert row["state"] == "closed"
 
 
+async def test_reserve_rejects_call_id_collision_across_hosts():
+    store = ApprovalStateStore()
+    await store.init()
+    first = await store.reserve(
+        "host-a", "globally-unique-call",
+        context={"session_id": "s1"},
+        request_event={"toolCallId": "globally-unique-call"},
+    )
+    duplicate = await store.reserve(
+        "host-b", "globally-unique-call",
+        context={"session_id": "s2"},
+        request_event={"toolCallId": "globally-unique-call"},
+    )
+    assert first is not None and first["host_id"] == "host-a"
+    assert duplicate is None
+    assert await store.get("host-b", "globally-unique-call") is None
+
+
 def test_serializable_context_removes_process_local_values():
     value = serializable_context({
         "session_id": "s", "_t0": 1.0, "_deadline_mono": 2.0,

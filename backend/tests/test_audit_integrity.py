@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime, timezone
 
 from audit.store import AuditStore
 from store.pg import get_pool
@@ -77,6 +78,87 @@ async def test_tip_anchor_forgery_detected():
         )
     v = await s.verify_integrity()
     assert v["ok"] is False
+
+
+async def test_missing_database_tip_detected():
+    s = await _mk()
+    await _rec(s, 0)
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM audit_tips WHERE session_id='sess'")
+    result = await s.verify_integrity()
+    assert result["ok"] is False
+    assert "missing" in result["reason"]
+
+
+async def test_external_anchor_detects_whole_session_deletion(tmp_path, monkeypatch):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    s = await _mk()
+    await _rec(s, 0)
+    assert (await s.verify_integrity())["ok"] is True
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("DELETE FROM tool_calls WHERE session_id='sess'")
+        await conn.execute("DELETE FROM audit_tips WHERE session_id='sess'")
+        await conn.execute("DELETE FROM sessions WHERE session_id='sess'")
+    result = await s.verify_integrity()
+    assert result["ok"] is False
+    assert "externally anchored" in result["reason"]
+
+
+async def test_external_anchor_tamper_detected(tmp_path, monkeypatch):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    s = await _mk()
+    await _rec(s, 0)
+    data = anchor.read_bytes()
+    anchor.write_bytes(data.replace(b'"count":1', b'"count":9'))
+    result = await s.verify_integrity()
+    assert result["ok"] is False
+    assert "MAC mismatch" in result["reason"]
+
+
+async def test_external_anchor_failure_rolls_back_audit_row(tmp_path, monkeypatch):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    s = await _mk()
+
+    async def fail_append(_payload):
+        raise OSError("anchor unavailable")
+
+    monkeypatch.setattr(s, "_append_anchor", fail_append)
+    try:
+        await _rec(s, 0)
+    except OSError as exc:
+        assert "anchor unavailable" in str(exc)
+    else:
+        raise AssertionError("anchor failure must fail the audit write")
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        assert await conn.fetchval("SELECT COUNT(*) FROM tool_calls") == 0
+        assert await conn.fetchval("SELECT COUNT(*) FROM audit_tips") == 0
+
+
+async def test_retention_requires_anchor_and_leaves_verified_tombstone(tmp_path, monkeypatch):
+    plain = await _mk()
+    try:
+        await plain.purge_before(datetime.now(timezone.utc), "admin")
+    except RuntimeError as exc:
+        assert "ANCHOR_FILE" in str(exc)
+    else:
+        raise AssertionError("retention without an external anchor must fail")
+
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    s = await _mk()
+    await _rec(s, 0, ts="2020-01-01T00:00:00Z")
+    result = await s.purge_before(datetime.now(timezone.utc), "admin#1")
+    assert result["purgedSessions"] == 1
+    assert (await s.verify_integrity())["ok"] is True
+    assert b"retention_tombstone" in anchor.read_bytes()
 
 
 async def test_v2_chain_detects_metadata_tamper():

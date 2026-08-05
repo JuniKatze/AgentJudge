@@ -260,6 +260,7 @@ async def test_signed_allow_requires_reason(monkeypatch):
         }))
         assert json.loads(response.body)["ok"] is True
         assert pipeline.calls
+        assert pipeline.calls[-1][1]["reason"] == "电话确认"
     finally:
         if old is not None:
             server._state.pipeline = old
@@ -268,7 +269,7 @@ async def test_signed_allow_requires_reason(monkeypatch):
         monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)
 
 
-# ── PG pending 注册表（多实例安全）──
+# ── PG pending 注册表（持久化与原子认领）──
 
 async def test_pending_registry_db_first_writer_wins():
     await migrate()
@@ -309,6 +310,24 @@ async def test_group_approver_enforced_on_resolve():
     ) is True
 
 
+async def test_group_approver_uses_immutable_user_id_when_present():
+    pipeline = _pipeline()
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-user-id",
+        "_approver_ids": [42], "_approvers": ["legacy-name"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-user-id", item,
+        {"decision": "ask", "reason": "r", "severity": "low",
+         "confidence": 0.9, "signals": []},
+    )
+    assert await pipeline.resolve_operator_decision(
+        "call-user-id", "allow", "renamed-user", role="approver",
+        operator_id="42", reason="x",
+    ) is True
+
+
 # ── 高危双人复核 ──
 
 async def test_dual_review_requires_second_approver():
@@ -337,6 +356,45 @@ async def test_dual_review_requires_second_approver():
         "call-dual", "allow", "bob", role="approver", reason="x"
     ) is True
     assert await pipeline._pending_asks.get("call-dual") is None
+
+
+async def test_dual_review_persists_both_reviewers_in_audit():
+    class _ReviewAudit:
+        def __init__(self):
+            self.reviews = []
+            self.records = []
+
+        async def note_approval_review(self, host_id, tool_call_id, reviewer, stage, reason=""):
+            self.reviews.append((host_id, tool_call_id, reviewer, stage, reason))
+
+        async def record(self, record):
+            self.records.append(record)
+
+    audit = _ReviewAudit()
+    pipeline = _pipeline(_audit=audit)
+    item = {
+        "host_id": "host-a", "tool_call_id": "call-dual-audit",
+        "session_id": "session-a", "tool_name": "bash", "args": "echo ok",
+        "_dual": True, "_deadline_mono": asyncio.get_event_loop().time() + 60,
+    }
+    await pipeline._add_pending_ask(
+        "call-dual-audit", item,
+        {"decision": "ask", "reason": "r", "severity": "high",
+         "confidence": 0.9, "signals": []},
+    )
+
+    assert await pipeline.resolve_operator_decision(
+        "call-dual-audit", "allow", "alice", role="approver", reason="预审确认",
+        operator_id="101",
+    ) is True
+    assert await pipeline.resolve_operator_decision(
+        "call-dual-audit", "allow", "bob", role="approver", reason="终审确认",
+        operator_id="202",
+    ) is True
+    assert [(r[2], r[3]) for r in audit.reviews] == [("101", "first"), ("202", "final")]
+    assert "alice#101 → bob#202" in audit.records[-1]["final_reason"]
+    assert "预审确认" in audit.records[-1]["final_reason"]
+    assert "终审确认" in audit.records[-1]["final_reason"]
 
 
 # ── 会话级免审 ──

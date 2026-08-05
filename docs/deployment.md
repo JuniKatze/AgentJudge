@@ -102,8 +102,14 @@ vi .env
 | 变量 | 说明 |
 |---|---|
 | `AGENTJUDGE_CREDENTIAL_MASTER_KEY_FILE` | 凭据加密主密钥文件（绝对路径，权限 0600）。缺省时本地自动生成到 `backend/data/secrets/`。生产请使用 Secret 挂载并**提前创建** |
-| `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` | 审计链 HMAC 密钥文件（绝对路径，权限 0600）。缺省时本地自动生成。多实例共享审计必须使用同一把 |
-| `AGENTJUDGE_SIGNING_SECRET` | 一次性签名审批链接的密钥。缺省时复用审计 HMAC 密钥文件 |
+| `AGENTJUDGE_AUDIT_HMAC_KEY_FILE` | 审计链 HMAC 密钥文件（绝对路径，权限 0600）。缺省时本地自动生成 |
+| `AGENTJUDGE_AUDIT_ANCHOR_FILE` | PostgreSQL 外部的签名链头 JSONL（绝对路径，父目录预先创建）。生产应放在独立备份、只追加存储；配置后可检测整会话连同库内链头被删除 |
+| `AGENTJUDGE_AUDIT_RETENTION_DAYS` | 显式保留清理的默认天数（默认 90）；启动时不会自动删除 |
+| `AGENTJUDGE_METRICS_TOKEN` | `/metrics` 专用 Bearer Token；留空则指标端点返回 404 |
+| `AGENTJUDGE_POINTER_CA_FILE` | 可选，Backend→Pointer `wss://` 私有 CA 文件 |
+| `AGENTJUDGE_POINTER_CLIENT_CERT_FILE` / `AGENTJUDGE_POINTER_CLIENT_KEY_FILE` | 可选 mTLS 客户端证书与私钥，必须同时配置 |
+| `AGENTJUDGE_SIGNING_SECRET` | 一次性签名审批链接的独立密钥；启用签名审批通知时必须配置，不复用审计密钥 |
+| `AGENTJUDGE_SKILL_SCAN_ROOTS` | 服务端手工 Skill 扫描根目录白名单，多个绝对路径用系统路径分隔符分隔；生产按最小范围配置 |
 | `AGENTJUDGE_WATCHER_API_KEY` | 一次性迁移用 Watcher Key；首次启动导入凭据库后即可清空。推荐改为在管理端"系统 → Watcher 服务"配置 |
 | `AGENTJUDGE_VAULT_ADDR` / `AGENTJUDGE_VAULT_TOKEN` / `AGENTJUDGE_VAULT_PATH` | 可选：Vault KV v2 只读解析凭据 |
 
@@ -138,34 +144,40 @@ nohup uv run python -m server >> /tmp/agentjudge.log 2>&1 &
 
 验证：`curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/auth/status` 应返回 `200`。
 
-**建议用 systemd 托管**（示例 `/etc/systemd/system/agentjudge.service`）：
+**建议用 systemd 托管**。仓库已提供带进程加固的
+`deploy/agentjudge.service`，安装后按实际路径调整：
 
-```ini
-[Unit]
-Description=AgentJudge
-After=network.target postgresql.service
-
-[Service]
-User=agentjudge
-WorkingDirectory=/opt/agentjudge/backend
-EnvironmentFile=/opt/agentjudge/.env
-ExecStart=/opt/agentjudge/backend/.venv/bin/python -m server
-Restart=on-failure
-
-[Install]
-WantedBy=multi-user.target
+```bash
+sudo install -d -m 0700 -o agentjudge -g agentjudge /var/lib/agentjudge /etc/agentjudge
+sudo install -m 0600 -o root -g root .env /etc/agentjudge/agentjudge.env
+sudo install -m 0644 deploy/agentjudge.service /etc/systemd/system/agentjudge.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now agentjudge
 ```
+
+也可构建仓库根目录的生产多阶段镜像：
+
+```bash
+docker build -t agentjudge:local .
+docker run --read-only --tmpfs /tmp --user 10001:10001 \
+  --env-file .env -v agentjudge-data:/var/lib/agentjudge \
+  -p 127.0.0.1:3001:3001 agentjudge:local
+```
+
+镜像不内置 PostgreSQL，也不内置 `.env`/密钥；生产数据库、外部审计锚和 Secret
+应分别挂载或由平台提供。
 
 ### 3.7 部署 OpenClaw 并安装 Pointer
 
 1. 按 OpenClaw 官方文档部署 Agent 主机，确认其 Gateway（WebSocket 服务）可访问。
 2. 把仓库中的 `pointer/` 目录安装为该 OpenClaw 的插件（插件名 `openclaw-plugin-pointer`；
    加载方式按所用 OpenClaw 版本的本地插件安装命令）。安装后 Gateway 会暴露
-   `ws://<agent-host>/pointer` 端点。
+   `ws://<agent-host>/pointer` 端点。生产在管理端登记完整的
+   `wss://<agent-host>:<port>/pointer` URI；私有 PKI/mTLS 变量见 §3.3。
 3. 可选插件参数（在 OpenClaw 插件配置中设置）：
    - `approvalTimeoutMs`：初始自动研判时限，默认 20000ms（上限 20000）。
    - `skillsDir`：额外 Skill 根目录（最高优先级）。
-   - `skillSyncIntervalMs`：Skill 增量发现间隔，默认 2000ms。
+   - `skillSyncIntervalMs`：Skill 增量发现间隔，默认 10000ms。
 
 ### 3.8 在管理端完成首配
 
@@ -216,12 +228,37 @@ Backend 的 HTTP API 与 `/ws` WebSocket 共用同一端口，上述代理对两
 
 ## 5. 升级与备份
 
-- 升级步骤：拉取新版本 → 备份数据库 → 重新 `make install && make build` →
+- 升级步骤：拉取新版本 → 备份数据库与外部锚 → `make migration-status` 检查漂移 → 重新 `make install && make build` →
   重启 Backend。启动时自动应用未执行的数据库迁移（`schema_migrations` 记账）。
 - 备份对象：
   - PostgreSQL（`pg_dump` 全库）。
   - `backend/data/secrets/` 下的密钥文件（丢失将无法解密凭据、校验历史审计）。
+  - `AGENTJUDGE_AUDIT_ANCHOR_FILE` 指向的签名链头（与数据库分开保存）。
 - 密钥丢失不可恢复：凭据加密主密钥与审计 HMAC 密钥请按企业密码管理规范备份。
+
+### 5.1 运行实例边界
+
+当前版本只允许一个 Backend 运行实例。启动时会取得 PostgreSQL advisory lock；第二个
+共享同一数据库的实例会立即拒绝启动，避免 WebSocket、DLP 会话状态和审批交付被拆到
+不同进程。数据库中的审批状态支持单实例重启恢复，但当前版本不支持在 Backend 前放置
+多实例负载均衡。升级时请做单实例停机切换。
+
+### 5.2 审计保留与外部锚
+
+保留删除不是启动副作用，必须由管理员显式执行：先查看
+`GET /api/audit/retention?days=90`，再向 `POST /api/audit/retention/run` 提交
+`{"days":90,"limit":1000,"confirm":"PURGE"}`。接口按批次删除，并为每个会话先写入
+签名保留墓碑；没有配置 `AGENTJUDGE_AUDIT_ANCHOR_FILE` 时返回 503，拒绝删除。
+
+`GET /api/audit/verify` 会同时校验行链、库内链头和外部最新链头/墓碑。普通文件系统上的
+外部文件只能防数据库单点删除；要抵抗主机管理员篡改，应把路径挂载到 WORM、对象锁或
+受独立权限控制的只追加存储，并单独备份。
+
+### 5.3 指标采集
+
+配置 `AGENTJUDGE_METRICS_TOKEN` 后，Prometheus 使用
+`Authorization: Bearer <token>` 抓取 `/metrics`。指标只含调用、裁决、审批状态和连接状态
+等低基数聚合，不暴露主机 ID、参数或审批理由；未配置时端点不可见（404）。
 
 ## 6. 常见问题
 
@@ -238,7 +275,7 @@ Backend 的 HTTP API 与 `/ws` WebSocket 共用同一端口，上述代理对两
 - 对外仅暴露 HTTPS 443（Nginx）与 Backend 之间的回环连接。
 - 不对公网暴露 PostgreSQL（5432）。
 - 不把 `.env`、`backend/data/` 提交进代码仓库。
-- Watcher API Key、SMTP 密码、飞书 Webhook 在管理端只显示掩码，明文存于加密凭据库/配置。
+- Watcher API Key、SMTP 密码、飞书 Webhook 在管理端只显示掩码，数据库仅保存加密密文。
 - 生产使用独立数据库账号、独立密钥文件，权限 0600。
 
 ## 8. 内网/离线部署提示

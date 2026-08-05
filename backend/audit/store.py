@@ -15,13 +15,15 @@ Key differences from the SQLite version:
 - ``init()`` is ``async``, creates all tables, and loads the HMAC key.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from contextlib import asynccontextmanager
 
 import asyncpg
 
@@ -88,6 +90,18 @@ class AuditStore:
 
     def __init__(self):
         self._hmac_key = b""
+        self._anchor_file: Path | None = None
+        # The runtime is deliberately single-owner today.  This lock also
+        # preserves commit/anchor order for concurrent sessions in one process.
+        self._anchor_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _anchor_guard(self):
+        if self._anchor_file is None:
+            yield
+            return
+        async with self._anchor_lock:
+            yield
 
     # ── Key management ──────────────────────────────────────────────────────
 
@@ -175,6 +189,73 @@ class AuditStore:
         ).hexdigest()
         await conn.execute(Q.Q_AUDIT_TIP_UPSERT, session_id, count, tip, mac)
 
+    # ── External anchors ───────────────────────────────────────────────────
+
+    @staticmethod
+    def _canonical_anchor(payload: dict) -> bytes:
+        return json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+
+    def _signed_anchor(self, payload: dict) -> bytes:
+        mac = hmac.new(
+            self._hmac_key, self._canonical_anchor(payload), hashlib.sha256,
+        ).hexdigest()
+        return self._canonical_anchor({**payload, "mac": mac}) + b"\n"
+
+    def _append_anchor_sync(self, payload: dict) -> None:
+        if self._anchor_file is None:
+            return
+        data = self._signed_anchor(payload)
+        fd = os.open(self._anchor_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    async def _append_anchor(self, payload: dict) -> None:
+        if self._anchor_file is None:
+            return
+        await asyncio.to_thread(self._append_anchor_sync, payload)
+
+    def _read_external_anchors(self) -> tuple[dict[str, dict], str | None]:
+        """Return the latest signed external event per session.
+
+        The file intentionally contains no tool arguments, reasons, users or
+        other audit content.  It only proves the most recently committed chain
+        tip (or an explicitly authorized retention tombstone).
+        """
+        if self._anchor_file is None or not self._anchor_file.exists():
+            return {}, None
+        latest: dict[str, dict] = {}
+        try:
+            with self._anchor_file.open("rb") as stream:
+                for line_no, raw in enumerate(stream, 1):
+                    if not raw.endswith(b"\n"):
+                        return {}, f"external anchor has an incomplete line at {line_no}"
+                    try:
+                        item = json.loads(raw)
+                    except (UnicodeDecodeError, json.JSONDecodeError):
+                        return {}, f"external anchor is invalid JSON at line {line_no}"
+                    if not isinstance(item, dict):
+                        return {}, f"external anchor is not an object at line {line_no}"
+                    mac = str(item.pop("mac", ""))
+                    expected = hmac.new(
+                        self._hmac_key, self._canonical_anchor(item), hashlib.sha256,
+                    ).hexdigest()
+                    if not mac or not hmac.compare_digest(mac, expected):
+                        return {}, f"external anchor MAC mismatch at line {line_no}"
+                    if item.get("v") != 1 or item.get("type") not in ("tip", "retention_tombstone"):
+                        return {}, f"external anchor event is unsupported at line {line_no}"
+                    sid = item.get("session_id")
+                    if not isinstance(sid, str) or not sid:
+                        return {}, f"external anchor has no session id at line {line_no}"
+                    latest[sid] = item
+        except OSError as exc:
+            return {}, f"external anchor cannot be read: {exc}"
+        return latest, None
+
     # ── Lifecycle ───────────────────────────────────────────────────────────
 
     async def init(self) -> None:
@@ -183,6 +264,14 @@ class AuditStore:
         async with pool.acquire() as conn:
             await conn.execute(_SCHEMA_SQL)
         self._hmac_key = self._load_key()
+        configured_anchor = os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_FILE", "").strip()
+        if configured_anchor:
+            anchor = Path(configured_anchor).expanduser()
+            if not anchor.is_absolute():
+                raise RuntimeError("AGENTJUDGE_AUDIT_ANCHOR_FILE must be an absolute path")
+            if not anchor.parent.is_dir():
+                raise RuntimeError(f"external audit anchor parent does not exist: {anchor.parent}")
+            self._anchor_file = anchor
 
     async def close(self) -> None:
         """No-op for PG — the pool is managed externally via ``close_pool()``."""
@@ -223,48 +312,55 @@ class AuditStore:
             raise ValueError("audit record requires session_id")
 
         pool = await get_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                # Serialize writers for one session. Without this lock concurrent
-                # tool calls can choose the same sequence and fork the HMAC chain.
-                await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", session_id)
-                await conn.execute(
-                    Q.Q_SESSION_UPSERT,
-                    session_id, rec.get("host_id", ""), rec.get("host_name", ""),
-                    rec.get("agent_id", ""), "", rec.get("ts", ""), rec.get("ts", ""),
-                )
-                session_seq = await self._get_next_session_seq(conn, session_id)
-                prev_hmac = await self._get_last_session_hmac(conn, session_id)
-                hmac_version = 2
-                # Hash the exact values that will be persisted.  Several v2
-                # columns are NOT NULL/defaulted by the insert; hashing the
-                # caller's missing ``None`` and then storing ``""`` / ``[]``
-                # would make a freshly written row fail verification.
-                hmac_source = dict(rec)
-                hmac_source.setdefault("tool_call_id", "")
-                hmac_source.setdefault("group_id", "")
-                hmac_source.setdefault("config_version", "")
-                hmac_source.setdefault("rule_versions", [])
-                values = self._hmac_values(hmac_source, hmac_version)
-                h = self._row_hmac(prev_hmac, values)
+        async with self._anchor_guard():
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    # Serialize writers for one session. Without this lock concurrent
+                    # tool calls can choose the same sequence and fork the HMAC chain.
+                    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", session_id)
+                    await conn.execute(
+                        Q.Q_SESSION_UPSERT,
+                        session_id, rec.get("host_id", ""), rec.get("host_name", ""),
+                        rec.get("agent_id", ""), "", rec.get("ts", ""), rec.get("ts", ""),
+                    )
+                    session_seq = await self._get_next_session_seq(conn, session_id)
+                    prev_hmac = await self._get_last_session_hmac(conn, session_id)
+                    hmac_version = 2
+                    # Hash the exact values that will be persisted. Several v2
+                    # columns are defaulted by the insert, so normalize them first.
+                    hmac_source = dict(rec)
+                    hmac_source.setdefault("tool_call_id", "")
+                    hmac_source.setdefault("group_id", "")
+                    hmac_source.setdefault("config_version", "")
+                    hmac_source.setdefault("rule_versions", [])
+                    values = self._hmac_values(hmac_source, hmac_version)
+                    h = self._row_hmac(prev_hmac, values)
 
-                await conn.execute(
-                    Q.Q_TOOL_CALL_INSERT,
-                    session_id, session_seq,
-                    rec.get("host_id"), rec.get("host_name"), rec.get("ts"),
-                    rec.get("tool_name"), rec.get("args"), rec.get("rule_hit"),
-                    rec.get("watcher_decision"), rec.get("severity"), rec.get("confidence"),
-                    rec.get("watcher_reason"), rec.get("watcher_reasoning"),
-                    rec.get("final_action"), rec.get("final_reason"), rec.get("decided_by"),
-                    rec.get("tool_call_id", ""), rec.get("session_source"),
-                    rec.get("gate_latency_ms"), rec.get("group_id", ""),
-                    rec.get("config_version", ""),
-                    json.dumps(rec.get("rule_versions") or [], ensure_ascii=False), h,
-                    hmac_version,
-                )
+                    await conn.execute(
+                        Q.Q_TOOL_CALL_INSERT,
+                        session_id, session_seq,
+                        rec.get("host_id"), rec.get("host_name"), rec.get("ts"),
+                        rec.get("tool_name"), rec.get("args"), rec.get("rule_hit"),
+                        rec.get("watcher_decision"), rec.get("severity"), rec.get("confidence"),
+                        rec.get("watcher_reason"), rec.get("watcher_reasoning"),
+                        rec.get("final_action"), rec.get("final_reason"), rec.get("decided_by"),
+                        rec.get("tool_call_id", ""), rec.get("session_source"),
+                        rec.get("gate_latency_ms"), rec.get("group_id", ""),
+                        rec.get("config_version", ""),
+                        json.dumps(rec.get("rule_versions") or [], ensure_ascii=False), h,
+                        hmac_version,
+                    )
 
-                count = await conn.fetchval(Q.Q_TOOL_CALL_COUNT_BY_SESSION, session_id)
-                await self._write_session_tip(conn, session_id, count, h)
+                    count = await conn.fetchval(Q.Q_TOOL_CALL_COUNT_BY_SESSION, session_id)
+                    await self._write_session_tip(conn, session_id, count, h)
+                    # The external append is part of the audit success boundary:
+                    # an unavailable anchor rolls the database transaction back.
+                    # A rare later DB commit failure leaves a detectable phantom
+                    # anchor instead of an unaudited or falsely audited allow.
+                    await self._append_anchor({
+                        "v": 1, "type": "tip", "ts": datetime.now(timezone.utc).isoformat(),
+                        "session_id": session_id, "count": int(count), "tip": h,
+                    })
 
     async def note_delivery(
         self, host_id: str, tool_call_id: str, decision_id: str, action: str,
@@ -282,6 +378,37 @@ class AuditStore:
                 host_id, tool_call_id, decision_id, action, status, reason[:500],
                 datetime.now(timezone.utc),
             )
+
+    async def note_approval_review(
+        self, host_id: str, tool_call_id: str, reviewer: str,
+        stage: str, reason: str = "",
+    ) -> None:
+        """Persist one human review before the terminal decision is recorded."""
+        if not host_id or not tool_call_id or not reviewer:
+            raise ValueError("approval review requires host, call and reviewer")
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO approval_reviews "
+                "(host_id,tool_call_id,reviewer,stage,reason) VALUES ($1,$2,$3,$4,$5)",
+                host_id, tool_call_id, reviewer[:128], stage[:32], reason[:500],
+            )
+
+    async def approval_reviews(self, host_id: str, tool_call_id: str) -> list[dict]:
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT reviewer,stage,reason,ts FROM approval_reviews "
+                "WHERE host_id=$1 AND tool_call_id=$2 ORDER BY id",
+                host_id, tool_call_id,
+            )
+        return [
+            {
+                **dict(row),
+                "ts": row["ts"].isoformat() if row["ts"] else "",
+            }
+            for row in rows
+        ]
 
     async def note_alert(self, session_id: str = "", host_id: str = "",
                           host_name: str = "", source: str = "", kind: str = "",
@@ -617,11 +744,27 @@ class AuditStore:
         its own chain. Rows with ``hmac IS NULL`` are treated as a legacy prefix
         within each session and skipped. The tip anchors in ``audit_tips`` are
         also verified for each session."""
+        external, external_error = self._read_external_anchors()
+        if external_error:
+            return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
+                    "reason": external_error}
+
         pool = await get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(Q.Q_TOOL_CALLS_ALL_ORDERED_FOR_VERIFY)
+            db_sessions = set(await conn.fetch(
+                "SELECT session_id FROM sessions"
+            ))
+        db_session_ids = {row["session_id"] for row in db_sessions}
 
         if not rows:
+            undeleted = [
+                sid for sid, event in external.items()
+                if event["type"] == "tip" or sid in db_session_ids
+            ]
+            if undeleted:
+                return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
+                        "reason": "externally anchored audit sessions are missing from the database"}
             return {"ok": True, "total": 0, "verified": 0, "brokenAt": None}
 
         # Group rows by session_id for per-session verification
@@ -645,6 +788,7 @@ class AuditStore:
 
             if stored is None and not state["started"]:
                 # Legacy prefix within this session — skip
+                state["count"] += 1
                 i += 1
                 row_idx += 1
                 continue
@@ -682,22 +826,141 @@ class AuditStore:
             if state["count"] == 0:
                 continue
             tip_row = tip_map.get(sid)
-            if tip_row is not None:
-                mac = hmac.new(
-                    self._hmac_key,
-                    f"{tip_row['count']}|{tip_row['tip']}".encode("utf-8"),
-                    hashlib.sha256,
-                ).hexdigest()
-                if mac != tip_row["mac"]:
+            if tip_row is None:
+                return {"ok": False, "total": total, "verified": verified,
+                        "brokenAt": total,
+                        "reason": f"audit tip anchor missing for session {sid!r}"}
+            mac = hmac.new(
+                self._hmac_key,
+                f"{tip_row['count']}|{tip_row['tip']}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            if mac != tip_row["mac"]:
+                return {"ok": False, "total": total, "verified": verified,
+                        "brokenAt": total,
+                        "reason": f"audit tip anchor tampered for session {sid!r}"}
+            if state["count"] != tip_row["count"] or state["last_hmac"] != (tip_row["tip"] or ""):
+                return {"ok": False, "total": total, "verified": verified,
+                        "brokenAt": total,
+                        "reason": f"tail truncated/tampered — anchor mismatch for session {sid!r}"}
+
+        # A configured external file closes the same-database deletion gap.
+        # Every live chain must have an exact external tip, while a retention
+        # tombstone is only valid when that session really is absent.
+        if self._anchor_file is not None:
+            for sid, state in session_state.items():
+                if state["count"] == 0:
+                    continue
+                event = external.get(sid)
+                if event is None:
                     return {"ok": False, "total": total, "verified": verified,
                             "brokenAt": total,
-                            "reason": f"audit tip anchor tampered for session {sid!r}"}
-                if state["count"] != tip_row["count"] or state["last_hmac"] != (tip_row["tip"] or ""):
+                            "reason": f"external anchor missing for session {sid!r}"}
+                if event["type"] != "tip":
                     return {"ok": False, "total": total, "verified": verified,
                             "brokenAt": total,
-                            "reason": f"tail truncated/tampered — anchor mismatch for session {sid!r}"}
+                            "reason": f"live session {sid!r} has a retention tombstone"}
+                if int(event.get("count", -1)) != state["count"] \
+                        or str(event.get("tip", "")) != state["last_hmac"]:
+                    return {"ok": False, "total": total, "verified": verified,
+                            "brokenAt": total,
+                            "reason": f"external anchor mismatch for session {sid!r}"}
+            for sid, event in external.items():
+                if event["type"] == "tip" and sid not in session_state:
+                    return {"ok": False, "total": total, "verified": verified,
+                            "brokenAt": total,
+                            "reason": f"externally anchored session {sid!r} was deleted"}
+                if event["type"] == "retention_tombstone" and sid in db_session_ids:
+                    return {"ok": False, "total": total, "verified": verified,
+                            "brokenAt": total,
+                            "reason": f"retention tombstone for live session {sid!r}"}
 
         return {"ok": True, "total": total, "verified": verified, "brokenAt": None}
+
+    async def retention_status(self, days: int) -> dict:
+        """Count sessions eligible for an explicit retention run."""
+        days = max(1, min(3650, int(days)))
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        timestamp_expr = "COALESCE(NULLIF(ended_at,''), NULLIF(started_at,''))"
+        query = f"""
+            SELECT COUNT(*) FROM sessions
+            WHERE {timestamp_expr} ~ '^\\d{{4}}-\\d{{2}}-\\d{{2}}T'
+              AND {timestamp_expr}::timestamptz < $1
+        """
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            count = await conn.fetchval(query, cutoff)
+        return {
+            "days": days, "cutoff": cutoff.isoformat(), "eligibleSessions": int(count or 0),
+            "externalAnchorConfigured": self._anchor_file is not None,
+        }
+
+    async def purge_before(self, cutoff: datetime, actor: str, limit: int = 1000) -> dict:
+        """Delete old sessions only after writing signed external tombstones."""
+        if self._anchor_file is None:
+            raise RuntimeError("retention requires AGENTJUDGE_AUDIT_ANCHOR_FILE")
+        if cutoff.tzinfo is None:
+            raise ValueError("retention cutoff must be timezone-aware")
+        limit = max(1, min(1000, int(limit)))
+        timestamp_expr = "COALESCE(NULLIF(ended_at,''), NULLIF(started_at,''))"
+        select_query = f"""
+            SELECT session_id FROM sessions
+            WHERE {timestamp_expr} ~ '^\\d{{4}}-\\d{{2}}-\\d{{2}}T'
+              AND {timestamp_expr}::timestamptz < $1
+            ORDER BY {timestamp_expr}::timestamptz ASC LIMIT $2
+            FOR UPDATE
+        """
+        purged: list[str] = []
+        pool = await get_pool()
+        async with self._anchor_guard():
+            async with pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('agentjudge-retention', 0))"
+                )
+                sessions = await conn.fetch(select_query, cutoff, limit)
+                for row in sessions:
+                    sid = row["session_id"]
+                    tip = await conn.fetchrow(Q.Q_AUDIT_TIP_SELECT, sid)
+                    if tip is None:
+                        # Session metadata without a signed tool chain can be
+                        # deleted, but still receives an explicit tombstone.
+                        count, chain_tip = 0, ""
+                    else:
+                        loaded = await self._load_session_tip(conn, sid)
+                        if loaded is None or loaded[0] == "__invalid__":
+                            raise RuntimeError(f"cannot retain session with invalid audit tip: {sid}")
+                        count, chain_tip = loaded
+                    await self._append_anchor({
+                        "v": 1, "type": "retention_tombstone",
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "session_id": sid, "count": int(count), "tip": chain_tip,
+                        "actor": (actor or "unknown")[:128],
+                    })
+                    # Delete protocol records tied to this session's exact calls.
+                    call_match = (
+                        "EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id=$1 "
+                        "AND t.host_id={table}.host_id AND t.tool_call_id={table}.tool_call_id)"
+                    )
+                    for table in ("approval_state_changes", "approval_reviews",
+                                  "decision_deliveries", "approval_states"):
+                        await conn.execute(
+                            f"DELETE FROM {table} WHERE " + call_match.format(table=table), sid,
+                        )
+                    await conn.execute(
+                        "DELETE FROM notification_attempts n WHERE EXISTS "
+                        "(SELECT 1 FROM tool_calls t WHERE t.session_id=$1 "
+                        "AND t.tool_call_id=n.tool_call_id)", sid,
+                    )
+                    await conn.execute(
+                        "DELETE FROM pending_asks p WHERE EXISTS "
+                        "(SELECT 1 FROM tool_calls t WHERE t.session_id=$1 "
+                        "AND t.tool_call_id=p.tool_call_id)", sid,
+                    )
+                    for table in ("model_runs", "dataflow_edges", "alerts", "tool_calls",
+                                  "audit_tips", "sessions"):
+                        await conn.execute(f"DELETE FROM {table} WHERE session_id=$1", sid)
+                    purged.append(sid)
+        return {"purgedSessions": len(purged), "sessionIds": purged, "limit": limit}
 
     async def rule_hits(self, host_id: str | None = None) -> list[dict]:
         """Per-rule hit counts (busiest first)."""
@@ -728,6 +991,32 @@ class AuditStore:
             else:
                 rows = await conn.fetch(Q.Q_SESSIONS, limit)
         return [dict(r) for r in rows]
+
+    async def sessions_since(
+        self, since: datetime, limit: int = 300, host_id: str | None = None,
+    ) -> list[dict]:
+        """Return sessions whose last timestamp falls inside the requested range."""
+        pool = await get_pool()
+        timestamp_expr = "COALESCE(NULLIF(s.ended_at,''), NULLIF(s.started_at,''))"
+        valid_timestamp = f"{timestamp_expr} ~ '^\\d{{4}}-\\d{{2}}-\\d{{2}}T'"
+        args: list = [since, max(1, min(2000, int(limit)))]
+        host_clause = ""
+        if host_id:
+            host_clause = "AND s.host_id=$3"
+            args.append(host_id)
+        query = f"""
+            SELECT s.*,
+              (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id=s.session_id) AS tool_total,
+              (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id=s.session_id AND t.final_action='deny') AS denied,
+              (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id=s.session_id AND t.final_action='allow') AS allowed
+            FROM sessions s
+            WHERE {valid_timestamp}
+              AND {timestamp_expr}::timestamptz >= $1 {host_clause}
+            ORDER BY s.ended_at DESC, s.started_at DESC LIMIT $2
+        """
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(query, *args)
+        return [dict(row) for row in rows]
 
     async def session_detail(self, session_id: str) -> dict | None:
         """A session plus its ordered tool-call timeline."""

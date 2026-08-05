@@ -1,4 +1,4 @@
-.PHONY: install build dev test test-db-up pg-up pg-down pg-restart restart logs admin-init clean
+.PHONY: install build dev test test-db-up pg-up pg-down pg-restart restart logs admin-init migration-status clean
 
 # Docker image — try upstream first, fall back to the domestic mirror.
 PG_IMAGE ?= postgres:16-alpine
@@ -20,12 +20,12 @@ dev:
 
 test: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q --durations=8
-	cd frontend && npx tsc --noEmit
+	cd frontend && npm test && npm run build && npm run lint
 	cd pointer && npm test
 
 test-fast: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q -m 'not slow' --durations=8
-	cd frontend && npx tsc --noEmit
+	cd frontend && npm test && npm run build && npm run lint
 	cd pointer && npm test
 
 test-db-up: pg-up
@@ -86,6 +86,9 @@ logs:
 
 admin-init:
 	cd backend && uv run python -m admin_init
+
+migration-status:
+	cd backend && uv run python -m migration_status
 
 clean:
 	rm -rf frontend/dist

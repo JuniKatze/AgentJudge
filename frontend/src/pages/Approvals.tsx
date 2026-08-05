@@ -173,8 +173,9 @@ export default function Approvals() {
   const canApprove = !user?.role || user.role === 'admin' || user.role === 'approver'
   const canApproveThis = (item: ToolEvent) => canApprove && (
     !user?.role || user.role === 'admin'
-    || !item.approvers || item.approvers.length === 0
-    || item.approvers.includes(user.username)
+    || (item.approverIds && item.approverIds.length > 0
+      ? item.approverIds.map(String).includes(String(user.userId))
+      : (!item.approvers || item.approvers.length === 0 || item.approvers.includes(user.username)))
   )
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)

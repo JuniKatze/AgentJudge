@@ -342,7 +342,7 @@ export default function HostList() {
          type="text"
          value={form.address}
          onChange={e => setForm({ ...form, address: e.target.value })}
-         placeholder="127.0.0.1:18789"
+         placeholder="wss://agent.example.com:443/pointer"
          className="w-full rounded-md border border-border bg-surface-1 px-3 py-2 text-sm outline-none
                transition-all duration-200 hover:border-border-strong
                focus:border-primary focus:ring-2 focus:ring-primary/10"

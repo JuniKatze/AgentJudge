@@ -78,6 +78,7 @@ export interface ApprovalAnalysisMsg {
   operatorTimeoutSeconds?: number
   operatorDeadlineAt?: string
   approvers?: string[]
+  approverIds?: Array<string | number>
   dualReview?: boolean
   llm_analysis: {
     decision: string

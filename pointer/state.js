@@ -69,10 +69,15 @@ export const runtimeIdentity = (() => {
 export function broadcast(payload) {
   const str = JSON.stringify({ protocolVersion: 1, ...payload });
   let sent = 0;
-  for (const [, ws] of dashboards) {
+  for (const [connId, ws] of dashboards) {
     if (ws.readyState === ws.OPEN) {
-      ws.send(str);
-      sent++;
+      try {
+        ws.send(str);
+        sent++;
+      } catch {
+        dashboards.delete(connId);
+        try { ws.close(); } catch {}
+      }
     }
   }
   return sent;

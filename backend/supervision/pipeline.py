@@ -12,7 +12,6 @@ testable in isolation from any transport.
 import asyncio
 import inspect
 import json
-import re
 import time
 import uuid
 from collections import OrderedDict
@@ -34,6 +33,9 @@ from .decision import Decision
 from .pending_registry import PendingRegistry
 from watcher.prompts import FAIL_SAFE_DECISION
 from engine.evaluator import RulesEngine
+from engine.safe_regex import (
+    RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
+)
 from .session import SessionResolver
 from engine.hidden_ascii import HiddenAsciiScanner
 from watcher.watcher import Watcher
@@ -61,6 +63,7 @@ _OPERATOR_TRANSITION_RESERVE_SECONDS = 2.0
 _OPERATOR_WINDOW_SECONDS = 60.0
 _OPERATOR_WINDOW_MAX_SECONDS = 300.0
 _TRANSPORT_RESERVE_SECONDS = 1.0
+_MAX_ARGS_TEXT_CHARS = 100_000
 
 
 def _args_text(args) -> str:
@@ -95,7 +98,7 @@ class ApprovalPipeline:
         self._rules_store = rules_store
         self._scanner = HiddenAsciiScanner()
         self._dlp = dlp or DataFlowGuard()
-        # 多实例安全：生产（有审批状态机）用 PG 注册表，测试环境降级为进程内。
+        # 生产使用 PG 注册表以支持重启恢复；RuntimeLease 仍强制单运行实例。
         self._pending_asks = PendingRegistry(use_db=approval_store is not None)
         self._drain_grace = 20.0
         self._drain_task: asyncio.Task | None = None
@@ -167,6 +170,25 @@ class ApprovalPipeline:
         version = self._versions.get((host_id, tool_call_id))
         return {"version": version} if version else {}
 
+    async def _reserve_call_identity(
+        self, host_id: str, tool_call_id: str, context: dict, request_event: dict,
+    ) -> bool:
+        """Reserve protocol-v1's call ID, failing closed on collision or DB error."""
+        if self._approval_store is None:
+            return True
+        try:
+            row = await self._approval_store.reserve(
+                host_id, tool_call_id, context=context, request_event=request_event,
+            )
+        except Exception as exc:
+            _log.warning("approval identity reservation failed host=%s call=%s: %r",
+                         host_id[:8], tool_call_id[:8], exc)
+            return False
+        if row is None:
+            return False
+        self._versions[(host_id, tool_call_id)] = int(row.get("version") or 1)
+        return True
+
     def set_host_resolver(self, fn) -> None:
         self._resolve = fn
 
@@ -205,6 +227,7 @@ class ApprovalPipeline:
             pass
 
     def set_allowlist(self, entries: list[dict]) -> None:
+        from engine.learning import validate_pattern
         cleaned = []
         for entry in entries or []:
             if not isinstance(entry, dict):
@@ -213,9 +236,8 @@ class ApprovalPipeline:
             pattern = str(entry.get("pattern") or "")
             if not pattern:
                 continue
-            try:
-                re.compile(pattern)
-            except re.error:
+            valid, _ = validate_pattern(pattern)
+            if not valid:
                 continue
             cleaned.append({
                 "tool": tool,
@@ -252,24 +274,18 @@ class ApprovalPipeline:
             if selector not in ("", "*", tool_name):
                 continue
             try:
-                if re.compile(entry["pattern"]).search(args_text):
+                if search_with_timeout(compile_pattern(entry["pattern"]), args_text):
                     return entry
-            except re.error:
+            except (RegexError, RegexMatchTimeout):
                 continue
         return None
 
     def _mask_event(self, data: dict) -> dict:
-        """广播前脱敏：参数结构掩码，prompt/output 长串截断。"""
+        """广播前递归脱敏，包括列表文本和协议新增字段。"""
         if not self._mask_broadcast:
             return data
-        from setting.redact import redact_params, redact_text
-        masked = dict(data)
-        if "params" in masked:
-            masked["params"] = redact_params(masked["params"])
-        for key in ("prompt", "output", "assistantTexts"):
-            if isinstance(masked.get(key), str):
-                masked[key] = redact_text(masked[key])
-        return masked
+        from setting.redact import redact_params
+        return redact_params(data)
 
     def set_drain_grace(self, seconds) -> None:
         try:
@@ -468,18 +484,25 @@ class ApprovalPipeline:
                 continue
             username = str(operator.get("username") or "").strip()
             role = str(operator.get("role") or "").strip()
+            user_id = str(operator.get("userId") or "")
             if username and role in ("admin", "approver"):
-                unique[username] = {"username": username, "role": role}
+                unique[user_id or username] = {
+                    "userId": user_id, "username": username, "role": role,
+                }
         return list(unique.values())
 
     @staticmethod
     def _operator_can_handle(ask_info: dict, operator: dict) -> bool:
         role = str(operator.get("role") or "")
         username = str(operator.get("username") or "")
+        user_id = str(operator.get("userId") or "")
         if role == "admin":
             return True
         if role != "approver" or not username:
             return False
+        approver_ids = [str(value) for value in (ask_info.get("_approver_ids") or [])]
+        if approver_ids:
+            return bool(user_id) and user_id in approver_ids
         approvers = ask_info.get("_approvers") or []
         return not approvers or username in approvers
 
@@ -872,6 +895,7 @@ class ApprovalPipeline:
             "operatorDeadlineAt": operator_deadline_at or None,
             "llm_analysis": analysis,
             "approvers": ask_context.get("_approvers") or [],
+            "approverIds": ask_context.get("_approver_ids") or [],
             "dualReview": bool(ask_context.get("_dual")),
             **({"rule": rule} if rule else {}),
             **self._version_field(host_id, tool_call_id),
@@ -1239,6 +1263,7 @@ class ApprovalPipeline:
             "_t0": t0, "_deadline_mono": deadline_mono,
             "approval_timeout_ms": approval_timeout_ms,
             "_approvers": list(eff.get("approvers") or []),
+            "_approver_ids": list(eff.get("approver_ids") or []),
         }
 
         # 1) Show card immediately — viewers see the tool call without waiting.
@@ -1251,10 +1276,44 @@ class ApprovalPipeline:
         data["ruleVersions"] = actx["rule_versions"]
         data["sessionSource"] = session_source
         actx["_request_payload"] = dict(data)
-        await self._state_transition(
-            host_id, tool_call_id, "received", context=actx,
-            request_event=data,
-        )
+        if not await self._reserve_call_identity(host_id, tool_call_id, actx, data):
+            reason = "调用 ID 已存在或无法原子保留 — fail-closed 自动拒绝"
+            receipt = await self._deliver_decision(
+                host_id, tool_call_id, "deny", reason, actor="identity_guard",
+            )
+            await self._hub.broadcast({
+                "type": "approval_resolved", "toolCallId": tool_call_id,
+                "hostId": host_id, "decision": "deny", "reason": reason,
+                "auto": True, "decidedBy": "identity_guard",
+                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+                "deliveryApplied": bool(receipt.get("applied")),
+                "deliveryReason": str(receipt.get("reason") or ""),
+                **self._version_field(host_id, tool_call_id),
+            })
+            return
+        if len(args_text) > _MAX_ARGS_TEXT_CHARS:
+            reason = "工具参数超过监管处理上限 — fail-closed 自动拒绝"
+            await self._audit_record({
+                **actx, "args": args_text[:_MAX_ARGS_TEXT_CHARS],
+                "rule_hit": "input-size-limit", "watcher_decision": None,
+                "severity": "high", "confidence": None,
+                "watcher_reason": None, "watcher_reasoning": None,
+                "final_action": "deny", "final_reason": reason,
+                "decided_by": "input_guard",
+            })
+            receipt = await self._deliver_decision(
+                host_id, tool_call_id, "deny", reason, actor="input_guard",
+            )
+            await self._hub.broadcast({
+                "type": "approval_resolved", "toolCallId": tool_call_id,
+                "hostId": host_id, "decision": "deny", "reason": reason,
+                "auto": True, "decidedBy": "input_guard",
+                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+                "deliveryApplied": bool(receipt.get("applied")),
+                "deliveryReason": str(receipt.get("reason") or ""),
+                **self._version_field(host_id, tool_call_id),
+            })
+            return
         await self._state_transition(
             host_id, tool_call_id, "evaluating", context=actx,
         )
@@ -1527,21 +1586,25 @@ class ApprovalPipeline:
             else:
                 reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
                 decided_by = "allowlist"
-            await self._audit_record({
+            audit_ok = await self._audit_record({
                 **actx, "rule_hit": None,
                 "watcher_decision": None, "severity": "low", "confidence": None,
                 "watcher_reason": None, "watcher_reasoning": None,
                 "final_action": "allow", "final_reason": reason,
                 "decided_by": decided_by,
             })
+            if not audit_ok:
+                reason = "审计存储不可用 — fail-closed 自动拒绝"
+                decided_by = "audit"
             receipt = await self._deliver_decision(
-                host_id, tool_call_id, "allow", reason
+                host_id, tool_call_id, "allow" if audit_ok else "deny", reason
             )
-            self._dlp.observe(session_id, tool_name, args_text, tool_call_id,
-                              cfg=eff.get("dlp", {}))
+            if audit_ok:
+                self._dlp.observe(session_id, tool_name, args_text, tool_call_id,
+                                  cfg=eff.get("dlp", {}))
             await self._hub.broadcast({
                 "type": "approval_resolved", "toolCallId": tool_call_id,
-                "hostId": host_id, "decision": "allow", "reason": reason,
+                "hostId": host_id, "decision": "allow" if audit_ok else "deny", "reason": reason,
                 "auto": True, "decidedBy": decided_by,
                 "deliveryAcknowledged": bool(receipt.get("acknowledged")),
                 "deliveryApplied": bool(receipt.get("applied")),
@@ -1995,6 +2058,7 @@ class ApprovalPipeline:
     async def resolve_operator_decision(
         self, tool_call_id: str, decision: str, operator: str = "operator",
         reason: str = "", role: str = "", allow_session: bool = False,
+        operator_id: str = "",
     ) -> bool:
         pending = await self._pending_asks.get(tool_call_id)
         if pending is None:
@@ -2008,8 +2072,13 @@ class ApprovalPipeline:
             return False
 
         # 分组审批权限：未分配给你所在分组的审批人不能处理（管理员除外）。
+        approver_ids = [str(value) for value in (pending.get("_approver_ids") or [])]
         approvers = pending.get("_approvers") or []
-        if role != "admin" and approvers and operator not in approvers:
+        assigned = (
+            str(operator_id) in approver_ids if approver_ids
+            else (not approvers or operator in approvers)
+        )
+        if role != "admin" and not assigned:
             await self._hub.broadcast({
                 "type": "approval_error",
                 "toolCallId": tool_call_id,
@@ -2020,7 +2089,24 @@ class ApprovalPipeline:
         # 双人复核：高危事件首次放行只记预审，等待第二人确认。
         dual = bool(pending.get("_dual"))
         if dual and decision == "allow" and pending.get("_first_reviewer") is None:
+            review_note = str(reason or "").strip()[:500]
+            if self._audit is not None:
+                try:
+                    await self._audit.note_approval_review(
+                        str(pending.get("host_id") or ""), tool_call_id,
+                        str(operator_id or operator), "first", review_note,
+                    )
+                except Exception as exc:
+                    _log.info(" first approval review audit failed: %r", exc)
+                    await self._hub.broadcast({
+                        "type": "approval_error",
+                        "toolCallId": tool_call_id,
+                        "message": "预审无法写入审计，未接受本次复核",
+                    })
+                    return False
             pending["_first_reviewer"] = operator
+            pending["_first_reviewer_id"] = str(operator_id or operator)
+            pending["_first_review_note"] = review_note
             await self._pending_asks.add(tool_call_id, pending)
             await self._hub.broadcast({
                 "type": "approval_reviewed",
@@ -2031,7 +2117,7 @@ class ApprovalPipeline:
                 **self._version_field(str(pending.get("host_id") or ""), tool_call_id),
             })
             return True
-        if dual and decision == "allow" and pending.get("_first_reviewer") == operator:
+        if dual and decision == "allow" and pending.get("_first_reviewer_id") == str(operator_id or operator):
             await self._hub.broadcast({
                 "type": "approval_error",
                 "toolCallId": tool_call_id,
@@ -2062,6 +2148,38 @@ class ApprovalPipeline:
         audit_reason = f"[{operator}] {decision}"
         if note:
             audit_reason += f" · {note[:300]}"
+        first_reviewer = str(ask_info.get("_first_reviewer") or "")
+        if first_reviewer and norm == "allow":
+            first_note = str(ask_info.get("_first_review_note") or "")
+            first_reviewer_id = str(ask_info.get("_first_reviewer_id") or first_reviewer)
+            first_identity = (
+                f"{first_reviewer}#{first_reviewer_id}"
+                if first_reviewer_id != first_reviewer else first_reviewer
+            )
+            final_reviewer_id = str(operator_id or operator)
+            final_identity = (
+                f"{operator}#{final_reviewer_id}"
+                if final_reviewer_id != operator else operator
+            )
+            audit_reason = f"[双人复核 {first_identity} → {final_identity}] {decision}"
+            review_notes = []
+            if first_note:
+                review_notes.append(f"预审：{first_note[:200]}")
+            if note:
+                review_notes.append(f"终审：{note[:200]}")
+            if review_notes:
+                audit_reason += " · " + "；".join(review_notes)
+            if self._audit is not None:
+                try:
+                    await self._audit.note_approval_review(
+                        host_id, tool_call_id, str(operator_id or operator), "final", note,
+                    )
+                except Exception as exc:
+                    _log.info(" final approval review audit failed: %r", exc)
+                    audit_reason = "双人复核终审无法写入审计"
+                    norm = "deny"
+                    decision = "refuse"
+                    operator = "audit"
         audit_ok = await self._audit_resolve_ask(
             ask_info, norm, audit_reason, operator
         )

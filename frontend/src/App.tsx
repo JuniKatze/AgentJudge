@@ -1,22 +1,28 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Outlet, Routes, Route, useLocation } from 'react-router-dom'
 import Layout from './components/Layout'
 import { DashProvider } from './lib/dash'
 import { useAuth } from './lib/auth-context'
-import HostList from './pages/HostList'
-import Audit from './pages/Audit'
-import Approvals from './pages/Approvals'
-import RuleGovernance from './pages/RuleGovernance'
-import TrialRun from './pages/TrialRun'
-import SkillReports from './pages/SkillReports'
-import SkillReportDetail from './pages/SkillReportDetail'
-import GroupSettings from './pages/GroupSettings'
-import SystemSettings from './pages/SystemSettings'
-import WatcherSettings from './pages/settings/WatcherSettings'
-import NotifySettings from './pages/settings/NotifySettings'
-import AccountSettings from './pages/settings/AccountSettings'
-import Login from './pages/Login'
-import SelfCheck from './pages/SelfCheck'
-import SignedApprove from './pages/SignedApprove'
+
+const HostList = lazy(() => import('./pages/HostList'))
+const Audit = lazy(() => import('./pages/Audit'))
+const Approvals = lazy(() => import('./pages/Approvals'))
+const RuleGovernance = lazy(() => import('./pages/RuleGovernance'))
+const TrialRun = lazy(() => import('./pages/TrialRun'))
+const SkillReports = lazy(() => import('./pages/SkillReports'))
+const SkillReportDetail = lazy(() => import('./pages/SkillReportDetail'))
+const GroupSettings = lazy(() => import('./pages/GroupSettings'))
+const SystemSettings = lazy(() => import('./pages/SystemSettings'))
+const WatcherSettings = lazy(() => import('./pages/settings/WatcherSettings'))
+const NotifySettings = lazy(() => import('./pages/settings/NotifySettings'))
+const AccountSettings = lazy(() => import('./pages/settings/AccountSettings'))
+const Login = lazy(() => import('./pages/Login'))
+const SelfCheck = lazy(() => import('./pages/SelfCheck'))
+const SignedApprove = lazy(() => import('./pages/SignedApprove'))
+
+function RouteFallback() {
+  return <main className="flex min-h-screen items-center justify-center text-sm text-text-secondary">正在加载页面</main>
+}
 
 function ProtectedShell() {
   const { loading, user } = useAuth()
@@ -44,7 +50,7 @@ function ProtectedShell() {
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense fallback={<RouteFallback />}><Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/approve/:hostId/:toolCallId" element={<SignedApprove />} />
       <Route element={<ProtectedShell />}>
@@ -75,6 +81,6 @@ export default function App() {
         <Route path="/hosts/:id" element={<Navigate to="/settings/hosts" replace />} />
         <Route path="*" element={<Navigate to="/supervision/approvals" replace />} />
       </Route>
-    </Routes>
+    </Routes></Suspense>
   )
 }

@@ -1,7 +1,7 @@
 # backend/tests/test_config_effective.py
 import json
 import pytest
-from setting.service import ConfigStore
+from setting.service import ConfigStore, sanitize_group_config
 from store.pg import get_pool
 
 
@@ -83,3 +83,22 @@ async def test_notify_config_persists_and_masks_secrets(config):
     masked = await config.masked()
     assert masked["notify"]["email"]["password"] == "********cret"
     assert masked["notify"]["feishu"]["webhook"] == "********"
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        persisted = json.loads(await conn.fetchval(
+            "SELECT config::text FROM config_global WHERE id=1"
+        ))
+        changes = await conn.fetch("SELECT old_value,new_value FROM setting_changes")
+    assert "password" not in persisted["notify"]["email"]
+    assert "webhook" not in persisted["notify"]["feishu"]
+    assert all("smtp-secret" not in json.dumps(dict(row)) for row in changes)
+    assert all("open.feishu.cn" not in json.dumps(dict(row)) for row in changes)
+
+
+def test_immutable_approver_ids_override_legacy_names_even_when_empty():
+    cleaned = sanitize_group_config({
+        "approverIds": [], "approvers": ["renamed-user"],
+    })
+    assert cleaned["approverIds"] == []
+    assert "approvers" not in cleaned

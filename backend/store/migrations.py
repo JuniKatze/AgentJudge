@@ -1,11 +1,14 @@
-"""轻量版本化迁移框架（DESIGN 14.3 第 3 项）。
+"""Forward-only, checksummed database migrations.
 
-以 ``schema_migrations`` 表记录已应用迁移；每条迁移是 (name, 幂等 SQL)，
-启动时按序在单事务里应用未执行的迁移。只做增量结构变更；业务数据迁移在
-正式发布路径建立前，开发库允许直接重建（开发期可变性原则）。
+Every migration is applied transactionally and its SQL checksum is persisted.
+Changing an already-applied migration fails startup instead of silently
+creating schema drift. Production rollback is backup/restore plus the previous
+application image; destructive reverse SQL is intentionally not synthesized.
 """
 
 from __future__ import annotations
+
+import hashlib
 
 from log import get_logger
 from store.pg import get_pool
@@ -125,6 +128,45 @@ MIGRATIONS: list[tuple[str, str]] = [
 ]
 
 
+def _checksum(sql: str) -> str:
+    return hashlib.sha256(sql.encode("utf-8")).hexdigest()
+
+
+async def migration_status() -> list[dict]:
+    """Return ordered applied/pending/drift state without changing the schema."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        exists = await conn.fetchval(
+            "SELECT to_regclass('public.schema_migrations') IS NOT NULL"
+        )
+        if not exists:
+            applied = {}
+        else:
+            has_checksum = await conn.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name='schema_migrations' "
+                "AND column_name='checksum')"
+            )
+            if has_checksum:
+                rows = await conn.fetch("SELECT name, checksum FROM schema_migrations")
+                applied = {row["name"]: str(row["checksum"] or "") for row in rows}
+            else:
+                rows = await conn.fetch("SELECT name FROM schema_migrations")
+                applied = {row["name"]: "" for row in rows}
+    return [
+        {
+            "name": name,
+            "status": (
+                "pending" if name not in applied else
+                "applied" if not applied[name] or applied[name] == _checksum(sql) else
+                "drift"
+            ),
+            "checksum": _checksum(sql),
+        }
+        for name, sql in MIGRATIONS
+    ]
+
+
 async def migrate() -> list[str]:
     """应用所有未执行的迁移，返回本次应用的迁移名列表。"""
     pool = await get_pool()
@@ -133,18 +175,35 @@ async def migrate() -> list[str]:
         await conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations ("
             " name TEXT PRIMARY KEY,"
+            " checksum TEXT NOT NULL DEFAULT '',"
             " applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
         )
+        await conn.execute(
+            "ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS "
+            "checksum TEXT NOT NULL DEFAULT ''"
+        )
         for name, sql in MIGRATIONS:
-            exists = await conn.fetchval(
-                "SELECT 1 FROM schema_migrations WHERE name=$1", name
+            stored_checksum = await conn.fetchval(
+                "SELECT checksum FROM schema_migrations WHERE name=$1", name
             )
-            if exists:
+            checksum = _checksum(sql)
+            if stored_checksum is not None:
+                if stored_checksum and stored_checksum != checksum:
+                    raise RuntimeError(
+                        f"applied migration checksum mismatch: {name}; "
+                        "restore the released migration or database backup"
+                    )
+                if not stored_checksum:
+                    await conn.execute(
+                        "UPDATE schema_migrations SET checksum=$2 WHERE name=$1",
+                        name, checksum,
+                    )
                 continue
             async with conn.transaction():
                 await conn.execute(sql)
                 await conn.execute(
-                    "INSERT INTO schema_migrations (name) VALUES ($1)", name
+                    "INSERT INTO schema_migrations (name, checksum) VALUES ($1,$2)",
+                    name, checksum,
                 )
             applied.append(name)
             _log.info("migration applied: %s", name)
