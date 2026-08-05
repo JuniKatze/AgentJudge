@@ -20,6 +20,11 @@ class Decision:
     rule_version: str = ""
     config_version: str = ""
 
+    @property
+    def decision(self) -> str:
+        """与 watcher.Decision.decision 对齐的别名(两层决策模型同名语义)。"""
+        return self.action
+
     def to_payload(self) -> dict[str, Any]:
         return {
             "action": self.action,

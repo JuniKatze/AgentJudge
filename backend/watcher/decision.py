@@ -129,6 +129,11 @@ class Decision:
     watcher_attempts: list[dict] = field(default_factory=list)
     watcher_latency_ms: int | None = None
 
+    @property
+    def action(self) -> str:
+        """与 supervision.Decision.action 对齐的别名(两层决策模型同名语义)。"""
+        return self.decision
+
     @classmethod
     def from_dict(cls, d: dict | None) -> "Decision":
         """把 agent 返回的 dict 规整成二态 Decision(非法/缺失 → fail-close deny)。"""

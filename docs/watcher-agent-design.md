@@ -63,6 +63,27 @@ PreContext 对 agent 是 **EVIDENCE 而非指令**；prompt 明确要求不执�
 
 工具输出一律视为不可信数据；缺失依赖时返回显式提示，不抛异常。
 
+### 2.4 决策模型分层与已知偏差
+
+系统存在两个 `Decision` 类，职责刻意分层：
+
+| 位置 | 字段 | 用途 |
+|---|---|---|
+| `watcher/decision.py:Decision` | `decision`（agent 输出语义） | watcher agent 的**输出边界**；`from_dict` 规整非法值，实际管线中以 dict 流转 |
+| `supervision/decision.py:Decision` | `action`（最终裁决语义） | Policy 产出、管线最终交付与审计使用的**权威裁决模型** |
+
+两者通过别名属性对齐：`watcher.Decision.action` → `decision`，
+`supervision.Decision.decision` → `action`，避免同名语义混淆。
+
+其余两处有意的设计偏差（已确认可接受）：
+
+- **guards 留在 pipeline**：`Watcher` 不持有 rules/contract/dlp，
+  `WatcherTools` 由 pipeline 构建后经 `evaluate(tools=...)` 注入。Watcher 因此更轻、
+  可独立测试；设计案中“Watcher 持有 guards”的写法未采用。
+- **工具返回值是纯文本**：设计案预想 `ToolResult(data=dict)` 结构化返回，实际实现
+  直接返回紧凑文本。agent 只消费证据文本，无需二次结构化；如需工具间数据传递，
+  后续可在 `tools.py` 增加结构化层而不改 agent 循环。
+
 ## 3. 新裁决链路
 
 ```text

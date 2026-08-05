@@ -1,6 +1,8 @@
 """Policy 二态仲裁(v2):只收紧不放宽,不确定性编码为 review_priority。"""
 
 from supervision.policy import DEFAULT_POLICY, Policy
+from supervision.decision import Decision as SupervisionDecision
+from watcher.decision import Decision as WatcherDecision
 
 
 def verdict(decision, severity="low", confidence=0.9, reason="r", signals=None):
@@ -147,3 +149,19 @@ def test_legacy_ask_is_rejected_as_fallback():
     d = Policy().arbitrate(verdict("ask", "medium", 0.5))
     assert d.action == "deny" and d.source == "policy"
     assert d.review_priority == "critical"
+
+
+# ── 两层 Decision 模型命名对齐 ───────────────────────────────────────────────
+
+def test_supervision_decision_exposes_decision_alias():
+    d = SupervisionDecision(action="deny", reason="r", source="policy")
+    assert d.action == "deny"
+    assert d.decision == "deny"
+
+
+def test_watcher_decision_exposes_action_alias():
+    w = WatcherDecision.from_dict({
+        "decision": "allow", "confidence": 0.9, "review_priority": "none",
+    })
+    assert w.decision == "allow"
+    assert w.action == "allow"
