@@ -1939,11 +1939,51 @@ class ApprovalPipeline:
                               _WATCHER_PHASE_MAX_SECONDS)
             except (TypeError, ValueError):
                 timeout = _WATCHER_PHASE_MAX_SECONDS
+            # v2:试运行与生产路径对齐——确定性 ask 命中收集进 PreContext,
+            # 并注入调查工具,让 agent 试运行结果与真实链路可比。
+            trial_precontext = PreContext()
+            for layer in layers:
+                stage = layer.get("stage")
+                detail = layer.get("detail")
+                if layer.get("verdict") != "ask":
+                    continue
+                if stage == "rules" and isinstance(detail, dict):
+                    trial_precontext.rules_ask_hits.append({
+                        "rule_id": detail.get("id"), "pattern": detail.get("pattern"),
+                        "action": detail.get("action"), "severity": detail.get("severity"),
+                        "reason": detail.get("reason"), "source": detail.get("source"),
+                        "version": detail.get("version"),
+                    })
+                elif stage == "contract" and isinstance(detail, dict) and detail.get("hit"):
+                    hit = detail["hit"]
+                    trial_precontext.contract_ask_hits.append({
+                        "rule": hit.get("rule"), "kind": hit.get("kind"),
+                        "action": hit.get("action"), "reason": hit.get("reason"),
+                    })
+                elif stage == "dataflow" and isinstance(detail, dict):
+                    trial_precontext.dataflow_ask_hits.append({
+                        "rule": detail.get("rule"), "kind": "dataflow",
+                        "action": detail.get("action"), "severity": detail.get("severity"),
+                        "reason": detail.get("reason"),
+                    })
+            trial_tools = (
+                WatcherTools(
+                    rules=self._rules,
+                    contract_guard=self._contract_guard,
+                    dlp=self._dlp,
+                    history=self._history,
+                    active_contracts=self._active_contracts,
+                ).bind(
+                    session_id, host_id, tool_name, params, intent, eff, tool_call_id,
+                )
+            )
             llm_result = await self._watcher.evaluate(
                 session_id, tool_name, params, intent,
                 model=(wcfg.get("model") or None),
                 enabled=bool(wcfg.get("enabled", True)),
                 timeout=timeout,
+                precontext=trial_precontext,
+                tools=trial_tools,
             )
             layers.append({
                 "stage": "watcher", "name": "Watcher (LLM 研判)",

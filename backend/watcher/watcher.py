@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from .agent import WatcherAgent
 from .decision import PreContext
 from .diagnostics import WatcherDiagnostics, mask_secrets
-from .drift import presignal_drift
+from .drift import DriftResult, presignal_drift
 from .history import SessionHistory
 from .prompts import (
     AGENT_SYSTEM_PROMPT,
@@ -57,6 +57,16 @@ def _fail_safe(reason: str, signals: list[str], *, failure: str = "") -> dict:
         "suggested_rule_type": None,
         "watcher_failure": failure,
     }
+
+
+def _client_with_timeout(client, timeout: float | None):
+    """按本次调用剩余预算覆盖客户端超时;SDK 不支持时退回原客户端。"""
+    if timeout is None:
+        return client
+    try:
+        return client.with_options(timeout=timeout)
+    except Exception:
+        return client
 
 
 class Watcher:
@@ -191,66 +201,83 @@ class Watcher:
         """把内部方言无关消息模型转成 LLM 厂商格式,返回 (text, tool_calls)。
 
         tool_calls 为 ``[{id, name, arguments: dict}]`` 方言无关列表。
+        ``timeout`` 是本次调用的剩余预算,通过 ``with_options`` 覆盖客户端默认超时;
+        ``agent._call_llm_once`` 外层还有 ``asyncio.wait_for`` 兜底。
         """
         effective_model = model or self._model
         schemas = tools.schemas() if hasattr(tools, "schemas") else (tools or [])
+        client = _client_with_timeout(self._client, timeout)
         if self._format == "anthropic":
-            anth_messages: list[dict] = []
-            for m in messages:
-                role = m.get("role")
-                if role == "system":
-                    continue
-                if role == "tool":
-                    anth_messages.append({
-                        "role": "user",
-                        "content": [{
-                            "type": "tool_result",
-                            "tool_use_id": m.get("tool_call_id", ""),
-                            "content": str(m.get("content") or ""),
-                        }],
-                    })
-                elif role == "assistant" and m.get("tool_calls"):
-                    blocks: list[dict] = []
-                    if m.get("content"):
-                        blocks.append({"type": "text", "text": str(m["content"])})
-                    for tc in m["tool_calls"]:
-                        blocks.append({
-                            "type": "tool_use",
-                            "id": tc.get("id", ""),
-                            "name": tc.get("name", ""),
-                            "input": tc.get("arguments") or {},
-                        })
-                    anth_messages.append({"role": "assistant", "content": blocks})
-                else:
-                    anth_messages.append({"role": role, "content": str(m.get("content") or "")})
-            tools_spec = [{
-                "name": s["name"],
-                "description": s.get("description", ""),
-                "input_schema": s.get("parameters", {"type": "object", "properties": {}}),
-            } for s in schemas]
-            resp = self._client.messages.create(
-                model=effective_model,
-                system=system_prompt,
-                messages=anth_messages,
-                tools=tools_spec,
-                max_tokens=4096,
-                temperature=0.2,
+            return self._anthropic_agent_completion(
+                client, effective_model, system_prompt, messages, schemas,
             )
-            text = ""
-            tool_calls: list[dict] = []
-            for block in resp.content:
-                btype = getattr(block, "type", "")
-                if btype == "text":
-                    text += getattr(block, "text", "") or ""
-                elif btype == "tool_use":
-                    tool_calls.append({
-                        "id": getattr(block, "id", ""),
-                        "name": getattr(block, "name", ""),
-                        "arguments": getattr(block, "input", {}) or {},
-                    })
-            return text, tool_calls
+        return self._openai_agent_completion(
+            client, effective_model, system_prompt, messages, schemas,
+        )
 
-        # OpenAI-compatible
+    @staticmethod
+    def _anthropic_agent_completion(
+        client, model: str, system_prompt: str, messages: list[dict], schemas: list[dict],
+    ) -> tuple[str, list[dict]]:
+        anth_messages: list[dict] = []
+        for m in messages:
+            role = m.get("role")
+            if role == "system":
+                continue
+            if role == "tool":
+                anth_messages.append({
+                    "role": "user",
+                    "content": [{
+                        "type": "tool_result",
+                        "tool_use_id": m.get("tool_call_id", ""),
+                        "content": str(m.get("content") or ""),
+                    }],
+                })
+            elif role == "assistant" and m.get("tool_calls"):
+                blocks: list[dict] = []
+                if m.get("content"):
+                    blocks.append({"type": "text", "text": str(m["content"])})
+                for tc in m["tool_calls"]:
+                    blocks.append({
+                        "type": "tool_use",
+                        "id": tc.get("id", ""),
+                        "name": tc.get("name", ""),
+                        "input": tc.get("arguments") or {},
+                    })
+                anth_messages.append({"role": "assistant", "content": blocks})
+            else:
+                anth_messages.append({"role": role, "content": str(m.get("content") or "")})
+        tools_spec = [{
+            "name": s["name"],
+            "description": s.get("description", ""),
+            "input_schema": s.get("parameters", {"type": "object", "properties": {}}),
+        } for s in schemas]
+        resp = client.messages.create(
+            model=model,
+            system=system_prompt,
+            messages=anth_messages,
+            tools=tools_spec,
+            max_tokens=4096,
+            temperature=0.2,
+        )
+        text = ""
+        tool_calls: list[dict] = []
+        for block in resp.content:
+            btype = getattr(block, "type", "")
+            if btype == "text":
+                text += getattr(block, "text", "") or ""
+            elif btype == "tool_use":
+                tool_calls.append({
+                    "id": getattr(block, "id", ""),
+                    "name": getattr(block, "name", ""),
+                    "arguments": getattr(block, "input", {}) or {},
+                })
+        return text, tool_calls
+
+    @staticmethod
+    def _openai_agent_completion(
+        client, model: str, system_prompt: str, messages: list[dict], schemas: list[dict],
+    ) -> tuple[str, list[dict]]:
         openai_messages: list[dict] = [{"role": "system", "content": system_prompt}]
         for m in messages:
             role = m.get("role")
@@ -283,8 +310,8 @@ class Watcher:
                 "parameters": s.get("parameters", {"type": "object", "properties": {}}),
             },
         } for s in schemas]
-        resp = self._client.chat.completions.create(
-            model=effective_model,
+        resp = client.chat.completions.create(
+            model=model,
             messages=openai_messages,
             tools=tools_spec,
             tool_choice="auto",
@@ -325,6 +352,112 @@ class Watcher:
                 session_id, tool_name, args, intent,
                 model, enabled, timeout, precontext, tools,
             )
+
+    def _collect_prompt_context(
+        self,
+        session_id: str,
+        tool_name: str,
+        args: dict | None,
+        intent: str | None,
+        precontext: PreContext | None,
+    ) -> dict:
+        """准备 prompt 所需上下文:会话历史、参数文本、PreContext 与漂移预信号。"""
+        if intent:
+            self._history.set_intent(session_id, intent)
+
+        active_flagged = self._history.decay_flagged(session_id)
+        recent = self._history.recent_calls_this_turn(session_id, n=10)
+        self._history.remember_call(session_id, tool_name, args)
+        stated = self._history.stated_intent(session_id)
+
+        args_str = ""
+        if isinstance(args, dict):
+            args_str = str(args.get("command") or args.get("url") or json.dumps(args, ensure_ascii=False))
+        elif args is not None:
+            args_str = str(args)
+
+        precontext = precontext or PreContext()
+        # 漂移预信号只计算一次:注入 prompt 与 post_filter 使用同一结果。
+        presignal = presignal_drift(
+            stated, recent + [{"tool_name": tool_name, "args": args_str}]
+        )
+        if precontext.drift_pre is None:
+            precontext.drift_pre = presignal
+
+        return {
+            "recent": recent,
+            "active_flagged": active_flagged,
+            "stated": stated,
+            "args_str": args_str,
+            "precontext": precontext,
+            "presignal": presignal,
+            "system_prompt": AGENT_SYSTEM_PROMPT,
+            "user_prompt": build_agent_user_prompt(
+                stated, recent, tool_name, args_str, active_flagged,
+                self._history.turn_summaries(session_id), precontext,
+            ),
+        }
+
+    async def _run_model_chain(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        tools,
+        primary_model: str,
+        call_timeout: float,
+    ) -> tuple[dict | None, WatcherAgent | None, list[dict], str, str]:
+        """主模型 + 备用模型顺序;任一模型成功解析即终止,否则按序降级。"""
+        candidates = [primary_model] + [
+            fallback for fallback in self._fallback_models
+            if fallback != primary_model
+        ]
+        attempts: list[dict] = []
+        final: dict | None = None
+        last_agent: WatcherAgent | None = None
+        last_error_type = ""
+        actual_model = primary_model
+        attempt_deadline = time.monotonic() + call_timeout
+
+        for candidate in candidates:
+            remaining = attempt_deadline - time.monotonic()
+            if remaining <= 0.2:
+                last_error_type = "timeout"
+                break
+            agent = WatcherAgent(self, model=candidate)
+            try:
+                result = await asyncio.wait_for(
+                    agent.run(system_prompt, user_prompt, tools, call_timeout=remaining),
+                    timeout=remaining,
+                )
+            except asyncio.TimeoutError:
+                attempts.append({"model": candidate, "status": "timeout"})
+                last_error_type = "timeout"
+                continue
+            except Exception as exc:
+                attempts.append({
+                    "model": candidate, "status": "error",
+                    "detail": mask_secrets(repr(exc), 200),
+                })
+                last_error_type = "llm_error"
+                continue
+
+            failure = result.get("watcher_failure", "")
+            if failure:
+                status = {
+                    "timeout": "timeout", "llm_error": "llm_error",
+                    "parse_failure": "parse_failure",
+                }.get(failure, "error")
+                attempts.append({"model": candidate, "status": status})
+                last_error_type = failure
+                continue
+
+            attempts.append({"model": candidate, "status": "ok"})
+            actual_model = candidate
+            final = result
+            last_agent = agent
+            break
+
+        return final, last_agent, attempts, last_error_type, actual_model
 
     async def _evaluate(
         self,
@@ -382,85 +515,14 @@ class Watcher:
             })
             return final
 
-        if intent:
-            self._history.set_intent(session_id, intent)
+        ctx = self._collect_prompt_context(session_id, tool_name, args, intent, precontext)
+        sent_summary["args"] = mask_secrets(ctx["args_str"], 300)
+        sent_summary["recent_calls"] = len(ctx["recent"])
 
-        active_flagged = self._history.decay_flagged(session_id)
-        recent = self._history.recent_calls_this_turn(session_id, n=10)
-        self._history.remember_call(session_id, tool_name, args)
-        stated = self._history.stated_intent(session_id)
-
-        args_str = ""
-        if isinstance(args, dict):
-            args_str = str(args.get("command") or args.get("url") or json.dumps(args, ensure_ascii=False))
-        elif args is not None:
-            args_str = str(args)
-        sent_summary["args"] = mask_secrets(args_str, 300)
-        sent_summary["recent_calls"] = len(recent)
-
-        precontext = precontext or PreContext()
-        if precontext.drift_pre is None:
-            precontext.drift_pre = presignal_drift(
-                stated, recent + [{"tool_name": tool_name, "args": args_str}]
-            )
-
-        system_prompt = AGENT_SYSTEM_PROMPT
-        user_prompt = build_agent_user_prompt(
-            stated, recent, tool_name, args_str, active_flagged,
-            self._history.turn_summaries(session_id), precontext,
-        )
-
-        # 主模型 + 备用模型顺序；任一模型成功解析即终止，否则按序降级。
         primary_model = model or self._model
-        candidates = [primary_model] + [
-            fallback for fallback in self._fallback_models
-            if fallback != primary_model
-        ]
-        attempts: list[dict] = []
-        final = None
-        last_agent: WatcherAgent | None = None
-        last_error_type = ""
-        actual_model = primary_model
-        attempt_deadline = time.monotonic() + call_timeout
-
-        for candidate in candidates:
-            remaining = attempt_deadline - time.monotonic()
-            if remaining <= 0.2:
-                last_error_type = "timeout"
-                break
-            agent = WatcherAgent(self, model=candidate)
-            try:
-                result = await asyncio.wait_for(
-                    agent.run(system_prompt, user_prompt, tools, call_timeout=remaining),
-                    timeout=remaining,
-                )
-            except asyncio.TimeoutError:
-                attempts.append({"model": candidate, "status": "timeout"})
-                last_error_type = "timeout"
-                continue
-            except Exception as exc:
-                attempts.append({
-                    "model": candidate, "status": "error",
-                    "detail": mask_secrets(repr(exc), 200),
-                })
-                last_error_type = "llm_error"
-                continue
-
-            failure = result.get("watcher_failure", "")
-            if failure:
-                status = {
-                    "timeout": "timeout", "llm_error": "llm_error",
-                    "parse_failure": "parse_failure",
-                }.get(failure, "error")
-                attempts.append({"model": candidate, "status": status})
-                last_error_type = failure
-                continue
-
-            attempts.append({"model": candidate, "status": "ok"})
-            actual_model = candidate
-            final = result
-            last_agent = agent
-            break
+        final, last_agent, attempts, last_error_type, actual_model = await self._run_model_chain(
+            ctx["system_prompt"], ctx["user_prompt"], tools, primary_model, call_timeout,
+        )
 
         if final is None:
             watcher_signals = [f"watcher_{last_error_type or 'failed'}"]
@@ -477,12 +539,10 @@ class Watcher:
             )
         else:
             # 漂移地板折叠器:确定性预信号折进 LLM 判定,只收紧。
-            presignal = presignal_drift(
-                stated, recent + [{"tool_name": tool_name, "args": args_str}]
-            )
+            # 预信号在 _collect_prompt_context 中已计算并注入 prompt,此处复用。
             final = post_filter(final, {
-                "tool_name": tool_name, "args": args_str,
-                "drift_presignal": presignal,
+                "tool_name": tool_name, "args": ctx["args_str"],
+                "drift_presignal": ctx["presignal"],
             })
 
         try:
@@ -499,7 +559,7 @@ class Watcher:
         if decision == "deny" and confidence >= 0.75:
             reason = str(final.get("reason", "") or "")
             self._history.add_flagged(
-                session_id, tool_name, args_str,
+                session_id, tool_name, ctx["args_str"],
                 reason, str(final.get("severity", "medium")),
             )
 

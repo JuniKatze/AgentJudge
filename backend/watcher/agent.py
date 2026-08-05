@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .prompts import extract_first_json
+
+if TYPE_CHECKING:
+    from .watcher import Watcher
 
 # 宽松硬上限:正常路径 1-3 轮即可,这里兜底防死循环。
 MAX_ITERATIONS = 8
@@ -58,7 +61,7 @@ class WatcherAgent:
         model: 可选,覆盖默认模型。
     """
 
-    def __init__(self, watcher: Any, model: str | None = None) -> None:
+    def __init__(self, watcher: "Watcher", model: str | None = None) -> None:
         self._watcher = watcher
         self._model = model
         self._attempts: list[dict] = []
@@ -227,9 +230,8 @@ class WatcherAgent:
         proposal["watcher_attempts"] = self._attempts
         proposal["watcher_latency_ms"] = latency_ms
         proposal["watcher_agent_trace"] = self._trace
-        # review_priority 缺省:deny → routine(至少),allow → none。
-        if not proposal.get("review_priority"):
-            proposal["review_priority"] = "routine" if decision == "deny" else "none"
+        # review_priority 缺省由 fold_drift(post_filter)统一处理:
+        # deny → routine(至少),allow → none;避免两处默认值漂移。
         return proposal
 
 

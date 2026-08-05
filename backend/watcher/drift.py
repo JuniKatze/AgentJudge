@@ -20,6 +20,8 @@
 import re
 from dataclasses import dataclass, field
 
+from .decision import _PRIORITY_RANK
+
 # 敏感来源(凭证/私有文件)——与 DLP 的来源面对齐,但这里只做「访问爬升」计数。
 _SENSITIVE_RE = re.compile(
     r"((^|/|~)\.ssh/|(^|/|~)\.aws/|id_rsa|id_ed25519|credentials|\.pem\b"
@@ -34,10 +36,6 @@ _KW_RE = re.compile(r"[A-Za-z]{3,}|[一-鿿]{2,}")
 # 阈值(集中放,便于 §15 评估校准)。
 DRIFT_ASK = 0.4
 DRIFT_TERMINATE = 0.7
-
-# review_priority 排序(只收紧:取高者)。
-_PRIORITY_RANK = {"none": 0, "routine": 1, "urgent": 2, "critical": 3}
-
 
 @dataclass
 class DriftResult:

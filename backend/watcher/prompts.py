@@ -231,8 +231,6 @@ def build_agent_user_prompt(
 
 # ── JSON extraction ──────────────────────────────────────────────────────────
 
-_JSON_OBJ_RE = re.compile(r"\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}", re.DOTALL)
-
 
 def extract_first_json(text: str) -> dict | None:
     try:
@@ -245,11 +243,23 @@ def extract_first_json(text: str) -> dict | None:
             return json.loads(fence.group(1))
         except json.JSONDecodeError:
             pass
-    for m in _JSON_OBJ_RE.finditer(text or ""):
-        try:
-            return json.loads(m.group(0))
-        except json.JSONDecodeError:
-            continue
+    # 兜底:扫描平衡花括号,支持任意深度嵌套(不用正则,避免漏掉多层 JSON)。
+    source = text or ""
+    start = -1
+    depth = 0
+    for index, ch in enumerate(source):
+        if ch == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and start >= 0:
+                try:
+                    return json.loads(source[start:index + 1])
+                except json.JSONDecodeError:
+                    start = -1
+    return None
     return None
 
 

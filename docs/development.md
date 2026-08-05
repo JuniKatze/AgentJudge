@@ -166,7 +166,9 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   `check_dataflow` / `get_session_context`），依赖缺失时返回显式提示。
 - `decision.py`：二态 `Decision` 与 `PreContext`（Phase 0 守卫发现的隐藏上下文）。
 - `watcher.py`：LLM 客户端、`_call_agent_llm` 方言适配（OpenAI/Anthropic）、
-  `evaluate(precontext/tools)`、备用模型降级链（`watcher_attempts` 记录尝试链）。
+  `evaluate(precontext/tools)`、备用模型降级链（`watcher_attempts` 记录尝试链）；
+  每次 LLM 调用按剩余预算覆盖客户端超时（`with_options`），试运行路径同样注入
+  PreContext 与调查工具，判定与生产链路可比。
 - `diagnostics.py`：进程内诊断缓冲；`GET /api/watcher/diagnostics` 供系统页展示。
 - 会话记忆：`watcher/history.py` 维护每会话最近调用、意图、flagged 信号。
 

@@ -72,3 +72,37 @@ def test_llm_error_fails_closed_to_deny_critical():
     assert out["decision"] == "deny"
     assert out["review_priority"] == "critical"
     assert "watcher_agent_failed" in out["signals"]
+
+
+def test_agent_llm_timeout_is_forwarded_to_client():
+    """_call_agent_llm 的 timeout 必须真正落到客户端(with_options),而非死参数。"""
+    class _FakeChat:
+        def __init__(self):
+            self.tool_calls = None
+            self.content = ""
+    class _FakeResponse:
+        class _Choices:
+            def __init__(self):
+                self.message = _FakeChat()
+        def __init__(self):
+            self.choices = [_FakeResponse._Choices()]
+    class _FakeCompletions:
+        def create(self, **_kw):
+            return _FakeResponse()
+    class _FakeClient:
+        def __init__(self):
+            self.applied_timeout = None
+            self.chat = type("chat", (), {"completions": _FakeCompletions()})()
+        def with_options(self, **kw):
+            self.applied_timeout = kw.get("timeout")
+            return self
+
+    w = Watcher(SessionHistory())
+    client = _FakeClient()
+    w._client = client
+    w._format = "openai"
+    w._model = "deepseek-chat"
+    w._call_agent_llm(
+        "sys", [{"role": "user", "content": "hi"}], None, timeout=3.5,
+    )
+    assert client.applied_timeout == 3.5
