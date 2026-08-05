@@ -17,7 +17,7 @@ Backend
   ├─ transport       连接和消息收发
   ├─ supervision     实时监督编排中心
   ├─ engine          确定性规则求值与规则治理
-  ├─ watcher         LLM 语义研判
+  ├─ watcher         Watcher Agent 调查研判
   ├─ skill           静态扫描与运行时合约
   ├─ audit           防篡改审计
   ├─ setting         全局、主机组与主机设置
@@ -40,8 +40,13 @@ Frontend
 - Pointer 断连、审批超时、关键异常和无法记录的放行请求均 Fail-closed。
 - Watcher 只能建议候选规则，不能直接激活规则。
 - 审计记录关联主机组、配置版本、规则版本和操作者。
-- 审批分为 20 秒自动研判阶段和经 ACK 确认的 60 秒人工阶段；终态裁决可幂等重放。
+- Watcher 是带只读调查工具的 Agent，输出二态 `allow/deny`；不确定性编码为
+  `review_priority`，由事后审计队列按 SLA 消费（不再有实时人工审批）。
+- 自动研判有截止时间，超时/失败一律 Fail-closed `deny + critical`；终态裁决可幂等重放。
 - 授权结果与 Pointer 应用状态分开记录，未确认交付不会伪装成已执行或已拒绝。
+
+Watcher Agent 的改造设计与策略语义见
+[docs/watcher-agent-design.md](./docs/watcher-agent-design.md)。
 
 ## 快速开始
 
@@ -98,7 +103,7 @@ AgentJudge/
 ├── backend/
 │   ├── supervision/       # 编排、统一裁决、会话和待审批
 │   ├── engine/            # 确定性规则与中央规则库
-│   ├── watcher/           # LLM 研判
+│   ├── watcher/           # Watcher Agent 调查研判
 │   ├── skill/             # SkillScan、SkillDeployment 与合约
 │   ├── audit/             # 追加式审计和完整性查询
 │   ├── setting/           # 全局/主机组配置和主机注册

@@ -65,8 +65,8 @@ cd frontend && npm run dev              # 开发热更新: http://localhost:5173
 
 关键常量：`backend/server.py` `PORT=3001`；自动研判上限
 `supervision/pipeline.py` `_DEFAULT_APPROVAL_TIMEOUT_MS=20_000`、
-`_WATCHER_PHASE_MAX_SECONDS=10.0`、`_OPERATOR_TRANSITION_RESERVE_SECONDS=2.0`；
-人工审批窗口 60s 由 Pointer 侧确认。
+`_WATCHER_PHASE_MAX_SECONDS=15.0`、`_TRANSPORT_RESERVE_SECONDS=1.0`。
+v2 不再产生实时人工审批；需要复核的调用进入 `review_items` 事后审计队列。
 
 ## 4. 核心数据流
 
@@ -79,14 +79,17 @@ Pointer 上报 `approval_request` 后，`_handle_approval_request` 按固定顺�
 |---|---|---|---|
 | 1 | 诱捕令牌 | `engine/honeytokens.py` | deny（铁证恶意） |
 | 2 | 隐写扫描 | `engine/hidden_ascii.py` | deny（不可见 Unicode 注入） |
-| 3 | 确定性规则 | `engine/evaluator.py`（内置 + 中央库） | deny / ask |
-| 4 | Skill 合约 | `skill/guard.py`（permission + obligation） | deny / ask |
-| 5 | 数据流门 | `supervision/dataflow.py`（会话级污点台账） | deny / ask |
-| 6 | Watcher | `watcher/watcher.py`（LLM 语义研判） | allow / ask / deny |
-| 7 | 策略仲裁 | `supervision/policy.py`（只收紧） | 最终判定 |
+| 3 | 确定性规则 | `engine/evaluator.py`（内置 + 中央库） | deny / ask→PreContext |
+| 4 | Skill 合约 | `skill/guard.py`（permission + obligation） | deny / ask→PreContext |
+| 5 | 数据流门 | `supervision/dataflow.py`（会话级污点台账） | deny / ask→PreContext |
+| 6 | Watcher Agent | `watcher/agent.py` + `tools.py`（多轮工具调查） | allow / deny |
+| 7 | 策略仲裁 | `supervision/policy.py`（只收紧，二态） | allow / deny + review_priority |
 
 最终 `allow` 会经 `_dlp.observe` 把本次读取染入会话污点台账（被拦截的读取不污染），
-`deny` 直接送达 Pointer，`ask` 进入人工审批（`_escalate_to_operator`）。
+`deny` 直接送达 Pointer；`review_priority != none` 的调用写入
+`supervision/review_store.py`（表 `review_items`），由审计员按 SLA 消费。
+v2 消灭了 `ask`：规则/合约/数据流门的 ask 命中全部收集进 `PreContext` 交给
+watcher agent 综合研判，不再 `_escalate_to_operator`。
 
 试运行入口：`pipeline.simulate_event()`（DESIGN §15 第 5 项），复用同一套门但零副作用
 （不交付、不落库、不广播、不登记，使用合成会话）。
@@ -98,6 +101,10 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
                                                         └─────────────→ failed
 ```
 
+> v2 说明：正常裁决链已不再产生 `pending_operator`（watcher/Policy 恒输出
+> allow/deny）。本状态机与下面的窗口/SLA/双人复核/无人值守机制保留用于兼容
+> 旧前端与旧测试路径，Phase 2 将清理；新复核走 `review_items` 审计队列。
+
 - 实现：`supervision/approval_store.py`（表 `approval_states` + `approval_state_changes`）。
 - **终态不可重开**；`version` 单调递增，广播与 `/api/events` 投影都携带 version，
   前端按版本丢弃旧消息（`frontend/src/lib/store.ts` 的 `isStale`）。
@@ -108,15 +115,15 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
 - **运营参数**：人工窗口时长（`ops.approvalWindowSeconds`，15–300s）、审批 SLA
   （`ops.approvalSlaSeconds`，到期广播 `approval_escalated` 并再次通知）、窗口续期
   （`extend_operator_window`，累计上限 300s）与免审白名单（`ops.allowlist`，仅对
-  确定性门全部放行后的 ask/allow 生效，不豁免规则/合约/DLP）。
+  确定性门全部放行后的 allow 生效，不豁免规则/合约/DLP）。
 - **角色与留痕**：admin/approver/auditor 三角色（`AuthStore` + 服务端会话身份）；
   放行必填理由（WS 与签名入口均校验）；通知尝试写入 `notification_attempts`。
 - **运行租约与复核**：pending 注册表落 PG（`pending_asks`，原子 first-writer-wins），
   但 Backend 当前通过 PostgreSQL advisory lock 强制单运行实例；按主机组使用不可变用户 ID
   分配审批人（`agent_groups.config.approverIds`，旧 `approvers` 仅兼容读取）；高危事件双人
   复核（`ops.dualReviewSeverities`，两次复核分别写入 `approval_reviews`，首次放行广播
-  `approval_reviewed`）；
-  会话级免审（`ops.sessionAllow`，放行勾选后本会话相同调用自动放行）。
+  `approval_reviewed`）；会话级免审（`ops.sessionAllow`，v2 仅作为 PreContext
+  参考信号，不再自动放行）。
 - **无人值守判断**：Server 按认证会话维护在线身份，pipeline 对每条 pending 结合角色与
   `_approvers` 判断是否存在合格审批人；审计只读不计入。普通断连使用宽限期，主动退出、
   停用或凭据撤销只立即拒绝因此失去最后审批人的事件。
@@ -151,19 +158,23 @@ received → evaluating → pending_operator → decision_sent → pointer_ack �
   必须人工 approve 才生效，永不自动收紧、永不降级。
 - 风险定级：`skill/risk.py` 五信号加权 + 硬规则下限表（FLOOR_RULES）。
 
-### 4.5 Watcher（`watcher/watcher.py` + `watcher/diagnostics.py`）
+### 4.5 Watcher Agent（`watcher/`）
 
-- 配置：`configure(wcfg)` 从全局配置构建客户端；`fallback_models` 按序降级
-  （超时/调用错误/解析失败时切换，`watcher_attempts` 记录尝试链）。
-- 每次研判写入进程内诊断缓冲（模型、预算/实际耗时、降级原因、结构化错误、
-  脱敏后的发送字段）；`GET /api/watcher/diagnostics` 供系统页展示。
+- `agent.py`：多轮 tool-calling 推理循环；并行工具、全局超时 fail-close、
+  推理轨迹（`watcher_agent_trace`）与失败分类（timeout/llm_error/parse_failure）。
+- `tools.py`：四个只读调查工具（`check_rules` / `check_contract` /
+  `check_dataflow` / `get_session_context`），依赖缺失时返回显式提示。
+- `decision.py`：二态 `Decision` 与 `PreContext`（Phase 0 守卫发现的隐藏上下文）。
+- `watcher.py`：LLM 客户端、`_call_agent_llm` 方言适配（OpenAI/Anthropic）、
+  `evaluate(precontext/tools)`、备用模型降级链（`watcher_attempts` 记录尝试链）。
+- `diagnostics.py`：进程内诊断缓冲；`GET /api/watcher/diagnostics` 供系统页展示。
 - 会话记忆：`watcher/history.py` 维护每会话最近调用、意图、flagged 信号。
 
 ### 4.6 自学习回流
 
-Watcher 输出 `deny/ask` 时可能携带 `suggested_pattern`（由提示词约束为最小 Python
+Watcher 输出 `deny` 时可能携带 `suggested_pattern`（由提示词约束为最小 Python
 正则）；pipeline（`_handle_approval_request` 末尾）只对 `suggested_rule_type == "static"`
-的候选入队（DESIGN §6.2）。置信度 ≥0.75 的 deny/ask 同时会写入会话 flagged 信号，
+的候选入队（DESIGN §6.2）。置信度 ≥0.75 的 deny 同时会写入会话 flagged 信号，
 与规则入队是两条独立路径。Watcher 本身不激活任何规则。
 
 ### 4.7 审计链（`audit/store.py`）
@@ -222,6 +233,7 @@ Backend→Pointer：兼容 `host:port`（开发期映射为 `ws://.../pointer`�
 | 认证 | `admin_user` `admin_sessions` `auth_events` |
 | 通知留痕 | `notification_attempts` |
 | 在途审批 | `pending_asks`（重启恢复与 first-writer-wins；当前运行租约仍限制为单实例） |
+| 事后审计队列 | `review_items`（v2:按 review_priority/SLA 排序的待复核调用） |
 | 迁移 | `schema_migrations` |
 
 ## 7. 配置体系

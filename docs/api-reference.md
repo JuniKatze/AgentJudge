@@ -100,6 +100,36 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 ### GET /api/notifications?tool_call_id=
 审批通知发送留痕（通道、状态、错误、第几次尝试）。登录即可查看。
 
+### GET /api/reviews?priority=&limit=
+事后审计队列（v2）：列出 `state=pending` 的待复核调用，按
+critical → urgent → routine 与截止时间排序。需要 `admin`/`approver` 角色。
+
+响应：
+
+```json
+{
+  "reviews": [{
+    "tool_call_id": "call_01", "host_id": "host-a", "session_id": "sess-1",
+    "priority": "urgent", "state": "pending", "decision": "allow",
+    "reason": "...", "severity": "medium", "confidence": 0.55,
+    "agent_trace": [{"iteration": 1, "role": "tool_call", "content": "check_dataflow", "detail": []}],
+    "precontext": {"rules_ask_hits": [], "session_allow": false},
+    "created_at": "...", "due_at": "..."
+  }],
+  "count": 1
+}
+```
+
+### POST /api/reviews/{tool_call_id}/resolve
+审计员处置一条复核项。请求：
+
+```json
+{"resolution": "confirmed", "note": "人工复核确认无异常"}
+```
+
+`resolution ∈ {confirmed, rejected, false_positive, suggest_rule}`；成功返回
+`{"ok": true, "review": {...}}`，已处理/不存在返回 404。需要 `admin`/`approver` 角色。
+
 ## 用户管理（仅管理员）
 
 | 接口 | 说明 |
@@ -191,7 +221,7 @@ SSO 开立账户的默认角色：邮箱在 `AGENTJUDGE_OIDC_ADMIN_EMAILS` → a
 }
 ```
 
-`final_decision.action` 为 `allow|deny|ask`；跳过 Watcher 时可为 `null`。
+`final_decision.action` 为 `allow|deny`（v2 消灭了 ask）；跳过 Watcher 时可为 `null`。
 注意：试运行**无副作用**（不交付、不落库、不广播、不登记）。
 
 ## Skill
@@ -261,7 +291,7 @@ Prometheus 聚合指标。
     {"key": "watcher", "name": "Watcher", "status": "ok", "detail": "已配置 · 模型 ..."},
     {"key": "pointer", "name": "Pointer", "status": "warn", "detail": "0/2 台已连接"},
     {"key": "protocol_version", "name": "协议版本", "status": "ok", "detail": "v1"},
-    {"key": "approval_backlog", "name": "审批积压", "status": "ok", "detail": "待人工审批 0 条"},
+    {"key": "approval_backlog", "name": "审批积压", "status": "ok", "detail": "待复核 0 条"},
     {"key": "unconfirmed_decisions", "name": "未确认裁决", "status": "ok", "detail": "0 条"},
     {"key": "audit_integrity", "name": "审计完整性", "status": "ok", "detail": "N/N 条已校验"}
   ]
@@ -278,8 +308,10 @@ Prometheus 聚合指标。
               "apiKey": "********abcd", "apiFormat": "openai",
               "model": "deepseek-v4-pro", "concurrency": 5, "timeout": 10,
               "fallback_models": [], "credential": "watcher_api_key"},
-  "policy": {"maxAutoAllowSeverity": "low", "minAllowConfidence": 0.6,
-             "fallbackAction": "ask"},
+  "policy": {"maxAutoAllowSeverity": "medium", "minAllowConfidence": 0.6,
+             "lowConfidenceFloor": 0.4, "lowConfidenceAllowPriority": "urgent",
+             "lowConfidenceDenyPriority": "urgent",
+             "fallbackPriority": "critical", "minDenyHighSeverityPriority": "urgent"},
   "dlp": {"enabled": true, "trustedHosts": ["api.github.com"]},
   "ops": {"noViewerGraceSeconds": 20},
   "notify": {"enabled": false, "publicBaseUrl": "", "email": {}, "feishu": {}},

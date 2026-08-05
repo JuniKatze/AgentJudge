@@ -78,7 +78,7 @@ Pointer 只负责拦截、上报和执行裁决，不在本地复制完整的中
 - 获取本次调用的有效配置和规则快照。
 - 按固定顺序调用 Engine、Watcher、Skill Contract、DataFlow 等能力。
 - 执行提前退出、超时控制、Fail-closed 和最终策略仲裁。
-- 管理待人工审批事件。
+- 管理事后审计队列与遗留待审批事件。
 - 将最终裁决发送给 Pointer。
 - 向 Frontend 广播实时状态。
 - 将完整裁决链写入 Audit。
@@ -98,7 +98,7 @@ supervision/
 ├── pipeline.py          # 单次调用的编排流程
 ├── decision.py          # 统一裁决模型
 ├── session.py           # runId、sessionId 和调用归属
-├── pending.py           # 待人工审批队列
+├── pending.py           # 遗留待审批队列（v2 兼容；新复核在 review_store）
 └── policy.py            # 最终仲裁和 Fail-closed 策略
 ```
 
@@ -240,17 +240,18 @@ Supervision：身份、会话、配置和规则快照
         │
         ├─ allow ──> Pointer 执行
         ├─ deny  ──> Pointer 拒绝
-        └─ ask   ──> 人工审批 ──> allow / deny
+        └─ (v2 无 ask:不确定性编码为 review_priority,由事后审计队列消费)
         │
         ▼
 Audit 记录完整裁决链
 ```
 
-审批协议使用分阶段截止时间。Pointer 首先开启 **20 秒自动研判窗口**，Watcher
-单次最多使用 10 秒；预算不足、调用超时或解析失败时由组级 Policy 转人工或
-拒绝。只有 Policy 的最终动作为 `ask` 时，Backend 才向 Pointer 发送 `approval_window`，
-并在收到 `approval_window_ack` 后开启独立的 **60 秒人工审批窗口**。续期未确认时
-必须立即 fail-closed 拒绝，不得向操作员展示 Pointer 无法执行的虚假审批。
+审批协议保留 Pointer 的**自动研判截止时间**（默认 20 秒），Watcher Agent 单次最多
+使用 15 秒；预算不足、调用超时、解析失败或 Agent 失败时一律 fail-closed
+`deny + critical`。系统不再产生 `ask`，也不再向 Pointer 发送 `approval_window`；
+需要人参与的调用进入**事后审计队列**（`review_items`），按 `review_priority` 的
+SLA（routine 24h / urgent 1h / critical 即时 on-call）由安全审计员消费。旧的人工
+窗口、双人复核与无观众宽限机制保留在代码中仅作兼容，后续阶段清理。
 
 Backend 发出的 `approval_decision` 必须带 `decisionId`，Pointer 返回
 `approval_decision_ack`，明确 `applied / replay / conflict`。同一 `toolCallId` 的相同终态
@@ -439,7 +440,7 @@ Watcher 使用的 API Key 属于 AgentJudge 的系统设置，由管理员在管
 - 管理端只提供写入、替换、吊销和连接测试操作，写入后的值不可回显。
 - 主机组只能选择 Watcher 模型和运行参数，不复制或覆盖系统级密钥。
 - 凭据变更写入审计时只记录元数据，不能记录明文或可逆摘要。
-- 凭据缺失、吊销或解密失败时必须 Fail-closed，按 Policy 转人工或拒绝。
+- 凭据缺失、吊销或解密失败时必须 Fail-closed，按 Policy 拒绝或标记复核。
 
 生产环境优先使用 Vault、云厂商 Secret Manager 或 KMS。单机部署可使用信封加密：
 数据库保存密文，主密钥通过 Docker Secret、systemd credential 或等价的启动注入
@@ -688,7 +689,7 @@ WebSocket 均要求有效会话，操作者由服务端会话确定。
 
 ### 12.1 超时和断连
 
-- Watcher 超时：按组策略转人工或拒绝，不得静默允许。
+- Watcher 超时/失败：按组策略安全回退拒绝（review_priority=critical），不得静默允许。
 - Pointer 断连：取消或拒绝无法可靠回传的待处理调用。
 - 合格审批人全部断连：按角色和主机组逐事件计算；宽限期后只拒绝无人可处理的调用。
 - 审批人主动退出、停用或凭据撤销：撤销其 HTTP/Viewer 会话；若某事件因此失去最后一名
@@ -762,7 +763,8 @@ queued → scanning → completed | failed | stale
 
 - [x] 测试数据库与开发数据库物理隔离；测试入口拒绝任何非 `_test` 数据库。
 - [x] 本地 PostgreSQL 仅绑定 `127.0.0.1`，保留本机开发所需的 trust 认证边界。
-- [x] Pointer 与 Backend 使用分阶段时限：20 秒自动研判窗口、10 秒 Watcher 上限、60 秒人工审批窗口。
+- [x] Pointer 与 Backend 使用分阶段时限：20 秒自动研判窗口、15 秒 Watcher Agent 上限
+      （v2 无人工审批窗口；复核走事后审计队列）。
 - [x] Backend 到 Pointer 的裁决增加 `decisionId`、ACK、有限重试和终态幂等。
 - [x] 浏览器不再提交主机路由和自报操作者；服务端绑定原始主机和可信通道身份。
 - [x] 待审批到期由 Backend 主动回传拒绝，Pointer 自身超时继续作为最终安全地板。
