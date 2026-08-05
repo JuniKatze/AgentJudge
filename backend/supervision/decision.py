@@ -13,6 +13,7 @@ class Decision:
     source: str
     severity: str = "medium"
     confidence: float = 0.0
+    review_priority: str = "none"
     evidence: list[dict[str, Any]] = field(default_factory=list)
     adjusted: bool = False
     ask_level: str = ""
@@ -28,6 +29,7 @@ class Decision:
             "confidence": self.confidence,
             "evidence": self.evidence,
             "adjusted": self.adjusted,
+            "reviewPriority": self.review_priority,
             "askLevel": self.ask_level,
             "ruleVersion": self.rule_version,
             "configVersion": self.config_version,

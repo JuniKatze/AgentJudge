@@ -143,6 +143,7 @@ async def lifespan(app: FastAPI):
     from engine.honeytokens import HoneytokenRegistry
     from supervision.pipeline import ApprovalPipeline
     from supervision.approval_store import ApprovalStateStore
+    from supervision.review_store import ReviewStore
     from supervision.policy import Policy
     from engine.evaluator import RulesEngine
     from supervision.session import SessionResolver
@@ -175,11 +176,13 @@ async def lifespan(app: FastAPI):
     honeytokens = HoneytokenRegistry()
     session_resolver = SessionResolver()
     approval_store = ApprovalStateStore()
+    review_store = ReviewStore()
     pipeline = ApprovalPipeline(hub, watcher, cluster, rules, policy, audit, rules_store,
                                 skill_store=skill_store, contract_guard=contract_guard,
                                 history=history, honeytokens=honeytokens,
                                 session_resolver=session_resolver,
-                                approval_store=approval_store)
+                                approval_store=approval_store,
+                                review_store=review_store)
     cluster.set_message_handler(pipeline.handle_message)
 
     # Init
@@ -234,6 +237,7 @@ async def lifespan(app: FastAPI):
     config_store.set_watcher_api_key(watcher_key)
     await audit.init()
     await approval_store.init()
+    await review_store.init()
     await skill_store.init()
     await rules_store.init()
     await registry.init()
@@ -386,6 +390,7 @@ async def lifespan(app: FastAPI):
     _state.hub = hub
     _state.cluster = cluster
     _state.pipeline = pipeline
+    _state.review_store = review_store
     _state.approval_store = approval_store
     _state.viewer_sessions = viewer_sessions
     _state.viewer_identities = viewer_identities
@@ -1375,6 +1380,36 @@ async def watcher_diagnostics(limit: int = 50):
     """返回最近 Watcher 调用诊断（模型/预算/脱敏字段/错误/降级原因），进程内缓冲。"""
     entries = _state.watcher.diagnostics.recent(limit)
     return JSONResponse({"entries": entries, "count": len(entries)})
+
+
+@router.get("/api/reviews", tags=["Approvals"],
+            dependencies=[Depends(require_approver)])
+async def list_reviews(priority: str = "", limit: int = 200):
+    """事后审计队列(v2):按 review_priority 排序的待复核调用。"""
+    rows = await _state.review_store.list_pending(priority=priority, limit=limit)
+    return JSONResponse({"reviews": _mask_display(rows), "count": len(rows)})
+
+
+@router.post("/api/reviews/{tool_call_id}/resolve", tags=["Approvals"],
+             dependencies=[Depends(require_approver)])
+async def resolve_review(tool_call_id: str, request: Request):
+    """审计员处置一条复核项(confirmed/rejected/false_positive/suggest_rule)。"""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    resolution = str(body.get("resolution") or "confirmed").strip()[:64]
+    note = str(body.get("note") or "").strip()[:2000]
+    admin = request.state.admin
+    row = await _state.review_store.resolve(
+        tool_call_id, resolution,
+        reviewer=str(admin.get("username") or ""),
+        note=note,
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="待复核项不存在或已处理")
+    return JSONResponse({"ok": True, "review": _mask_display(row)})
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

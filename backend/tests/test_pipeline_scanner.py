@@ -51,6 +51,7 @@ class _Decision:
     adjusted = False
     reason = "ok"
     source = "watcher"
+    review_priority = "none"
 
 
 class FakePolicy:

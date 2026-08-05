@@ -1,3 +1,5 @@
+"""Policy 二态仲裁(v2):只收紧不放宽,不确定性编码为 review_priority。"""
+
 from supervision.policy import DEFAULT_POLICY, Policy
 
 
@@ -11,153 +13,137 @@ def verdict(decision, severity="low", confidence=0.9, reason="r", signals=None):
     }
 
 
-# ── Pass-through cases (verdict clears thresholds) ──
+# ── allow 直通(通过阈值)──────────────────────────────────────────────────────
 
 def test_allow_passes_when_low_severity_high_confidence():
     d = Policy().arbitrate(verdict("allow", "low", 0.9))
     assert d.action == "allow" and d.source == "watcher" and not d.adjusted
+    assert d.review_priority == "none"
 
 
-def test_ask_passes_through():
-    d = Policy().arbitrate(verdict("ask", "medium", 0.5))
-    assert d.action == "ask" and d.source == "watcher" and not d.adjusted
+def test_allow_passes_on_medium_severity_by_default():
+    # 默认 maxAutoAllowSeverity=medium,medium 不阻断。
+    d = Policy().arbitrate(verdict("allow", "medium", 0.9))
+    assert d.action == "allow"
 
 
-def test_deny_passes_through():
-    d = Policy().arbitrate(verdict("deny", "critical", 0.95))
-    assert d.action == "deny" and d.source == "watcher" and not d.adjusted
-
-
-# ── 可收紧: allow tightened to ask ──
-
-def test_allow_upgraded_when_severity_too_high():
-    # default maxAutoAllowSeverity = low; medium > low → ask
-    d = Policy().arbitrate(verdict("allow", "medium", 0.99))
-    assert d.action == "ask" and d.source == "policy" and d.adjusted
-
-
-def test_allow_upgraded_when_confidence_too_low():
-    d = Policy().arbitrate(verdict("allow", "low", 0.3))
-    assert d.action == "ask" and d.source == "policy" and d.adjusted
+def test_allow_denied_when_severity_too_high():
+    d = Policy().arbitrate(verdict("allow", "high", 0.99))
+    assert d.action == "deny" and d.source == "policy" and d.adjusted
+    assert d.review_priority == "urgent"
 
 
 def test_higher_severity_ceiling_lets_allow_through():
     p = Policy({"maxAutoAllowSeverity": "high"})
     assert p.arbitrate(verdict("allow", "high", 0.9)).action == "allow"
-    assert p.arbitrate(verdict("allow", "critical", 0.9)).action == "ask"  # still above ceiling
+    assert p.arbitrate(verdict("allow", "critical", 0.9)).action == "deny"
 
 
-# ── 不可放宽: deny is never softened to allow ──
+# ── 低置信 allow:分两档 ──────────────────────────────────────────────────────
+
+def test_allow_with_very_low_confidence_denies():
+    d = Policy().arbitrate(verdict("allow", "low", 0.3))
+    assert d.action == "deny" and d.source == "policy" and d.adjusted
+    assert d.review_priority == "urgent"
+
+
+def test_allow_with_mid_low_confidence_stays_allow_but_urgent():
+    d = Policy().arbitrate(verdict("allow", "low", 0.5))
+    assert d.action == "allow" and d.adjusted
+    assert d.review_priority == "urgent"
+
+
+# ── deny 只收紧优先级 ─────────────────────────────────────────────────────────
+
+def test_deny_passes_with_routine_floor():
+    d = Policy().arbitrate(verdict("deny", "low", 0.95))
+    assert d.action == "deny" and d.source == "watcher" and not d.adjusted
+    assert d.review_priority == "routine"
+
+
+def test_deny_high_severity_at_least_urgent():
+    d = Policy().arbitrate(verdict("deny", "high", 0.95))
+    assert d.action == "deny"
+    assert d.review_priority == "urgent"
+
+
+def test_deny_low_confidence_at_least_urgent():
+    d = Policy().arbitrate(verdict("deny", "medium", 0.2))
+    assert d.action == "deny"
+    assert d.review_priority == "urgent"
+
 
 def test_deny_cannot_become_allow_even_with_loose_config():
     p = Policy({"maxAutoAllowSeverity": "critical", "minAllowConfidence": 0.0})
-    d = p.arbitrate(verdict("deny", "low", 0.1))
-    assert d.action == "deny"  # config cannot loosen a deny
+    assert p.arbitrate(verdict("deny", "low", 0.1)).action == "deny"
 
 
-# ── Low-confidence deny downgrade (opt-in) ──
+# ── 守卫亮灯 / 会话放行标记 → review_priority 地板 ────────────────────────────
 
-def test_low_confidence_deny_downgrades_when_enabled():
-    p = Policy({"denyDowngrade": True, "denyDowngradeBelow": 0.4})
-    d = p.arbitrate(verdict("deny", "high", 0.2))
-    assert d.action == "ask" and d.source == "policy" and d.adjusted
-
-
-def test_deny_downgrade_off_by_default():
-    d = Policy().arbitrate(verdict("deny", "high", 0.1))
-    assert d.action == "deny"
+def test_guard_ask_hits_force_urgent_on_allow():
+    d = Policy().arbitrate({**verdict("allow", "low", 0.95), "guard_ask_hits": 1})
+    assert d.action == "allow"
+    assert d.review_priority == "urgent"
 
 
-def test_high_confidence_deny_not_downgraded():
-    p = Policy({"denyDowngrade": True, "denyDowngradeBelow": 0.4})
-    assert p.arbitrate(verdict("deny", "high", 0.8)).action == "deny"
+def test_session_allow_forces_routine_on_allow():
+    d = Policy().arbitrate({**verdict("allow", "low", 0.95), "session_allow": True})
+    assert d.action == "allow"
+    assert d.review_priority == "routine"
 
 
-# ── Fallback when watcher could not produce a verdict ──
+# ── Fallback:watcher 不可用/失败 → deny + critical ───────────────────────────
 
 def test_fallback_on_watcher_disabled_signal():
     d = Policy().arbitrate(verdict("allow", "low", 0.9, signals=["watcher_disabled"]))
-    assert d.action == "ask" and d.source == "policy" and d.adjusted
+    assert d.action == "deny" and d.source == "policy" and d.adjusted
+    assert d.review_priority == "critical"
 
 
-def test_fallback_on_parse_failure_signal():
-    d = Policy().arbitrate(verdict("allow", "low", 0.9, signals=["watcher_parse_failure"]))
-    assert d.action == "ask" and d.adjusted
+def test_fallback_on_agent_failure_signal():
+    d = Policy().arbitrate(
+        verdict("allow", "low", 0.9, signals=["watcher_agent_failed", "watcher_agent_timeout"])
+    )
+    assert d.action == "deny" and d.review_priority == "critical"
 
 
 def test_fallback_on_watcher_timeout_signal():
-    p = Policy({"fallbackAction": "deny"})
-    d = p.arbitrate(verdict("ask", "medium", 0, signals=["watcher_timeout"]))
+    d = Policy().arbitrate(verdict("deny", "medium", 0, signals=["watcher_timeout"]))
     assert d.action == "deny" and d.source == "policy" and d.adjusted
-
-
-def test_fallback_action_is_configurable():
-    p = Policy({"fallbackAction": "deny"})
-    assert p.arbitrate(verdict("allow", "low", 0.9, signals=["watcher_disabled"])).action == "deny"
+    assert d.review_priority == "critical"
 
 
 def test_unknown_decision_uses_fallback():
     d = Policy().arbitrate(verdict("garbage", "low", 0.9))
-    assert d.action == "ask" and d.source == "policy"
+    assert d.action == "deny" and d.source == "policy"
+    assert d.review_priority == "critical"
 
 
-# ── Config normalisation / clamping ──
+# ── Config normalisation / clamping ──────────────────────────────────────────
 
 def test_configure_clamps_and_validates():
     p = Policy({
         "maxAutoAllowSeverity": "bogus",
         "minAllowConfidence": 5,
-        "fallbackAction": "nope",
-        "denyDowngradeBelow": -1,
+        "fallbackPriority": "nope",
+        "lowConfidenceFloor": -1,
     })
     c = p.config
-    assert c["maxAutoAllowSeverity"] == "low"
+    assert c["maxAutoAllowSeverity"] == "medium"
     assert c["minAllowConfidence"] == 1.0
-    assert c["fallbackAction"] == "ask"
-    assert c["denyDowngradeBelow"] == 0.0
+    assert c["fallbackPriority"] == "critical"
+    assert c["lowConfidenceFloor"] == 0.0
 
 
 def test_default_policy_shape():
     assert set(DEFAULT_POLICY) == {
-        "maxAutoAllowSeverity", "minAllowConfidence",
-        "fallbackAction", "denyDowngrade", "denyDowngradeBelow",
-        "askHighSeverity", "askHighConfidence",
+        "maxAutoAllowSeverity", "minAllowConfidence", "lowConfidenceFloor",
+        "lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
+        "fallbackPriority", "minDenyHighSeverityPriority",
     }
 
 
-# ── ask_level triage ──
-
-def test_ask_high_severity_high_confidence_is_high():
-    d = Policy().arbitrate(verdict("ask", "high", 0.9))
-    assert d.action == "ask" and d.ask_level == "high"
-
-
-def test_ask_low_severity_is_low():
-    d = Policy().arbitrate(verdict("ask", "low", 0.9))
-    assert d.action == "ask" and d.ask_level == "low"
-
-
-def test_ask_high_severity_low_confidence_is_low():
-    d = Policy().arbitrate(verdict("ask", "high", 0.5))
-    assert d.action == "ask" and d.ask_level == "low"
-
-
-def test_deny_has_empty_ask_level():
-    d = Policy().arbitrate(verdict("deny", "critical", 0.95))
-    assert d.action == "deny" and d.ask_level == ""
-
-
-def test_allow_has_empty_ask_level():
-    d = Policy().arbitrate(verdict("allow", "low", 0.9))
-    assert d.action == "allow" and d.ask_level == ""
-
-
-def test_allow_tightened_to_ask_inherits_ask_level():
-    d = Policy().arbitrate(verdict("allow", "high", 0.9))
-    assert d.action == "ask" and d.ask_level == "high"
-
-
-def test_custom_ask_high_thresholds():
-    p = Policy({"askHighSeverity": "critical", "askHighConfidence": 0.95})
-    assert p.arbitrate(verdict("ask", "high", 0.9)).ask_level == "low"
-    assert p.arbitrate(verdict("ask", "critical", 0.96)).ask_level == "high"
+def test_legacy_ask_is_rejected_as_fallback():
+    d = Policy().arbitrate(verdict("ask", "medium", 0.5))
+    assert d.action == "deny" and d.source == "policy"
+    assert d.review_priority == "critical"

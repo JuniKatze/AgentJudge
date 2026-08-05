@@ -1,24 +1,74 @@
 import asyncio
+import json
+
 from watcher.history import SessionHistory
 from watcher.watcher import Watcher
+
+
+def _ok_json(decision="allow", reason="ok"):
+    return json.dumps({
+        "reasoning": "x", "decision": decision, "reason": reason,
+        "severity": "low", "confidence": 0.9, "signals": [],
+        "drift": 0.0, "review_priority": "none",
+        "suggested_pattern": None, "suggested_rule_type": None,
+    })
 
 
 def test_disabled_per_host_falls_back_without_llm():
     w = Watcher(SessionHistory())
     called = {"n": 0}
-    w._call_llm = lambda *a, **k: called.__setitem__("n", called["n"] + 1) or "{}"
+    w._call_agent_llm = lambda *a, **k: called.__setitem__(
+        "n", called["n"] + 1
+    ) or (_ok_json(), [])
     out = asyncio.run(w.evaluate("s", "bash", {"command": "ls"}, None, enabled=False))
-    assert out["decision"] == "ask" and "watcher_disabled" in out["signals"]
+    assert out["decision"] == "deny" and "watcher_disabled" in out["signals"]
+    assert out["review_priority"] == "critical"
     assert called["n"] == 0                          # never hit the LLM
 
 
-def test_model_override_passed_to_call():
+def test_model_override_passed_to_agent_llm():
     w = Watcher(SessionHistory())
     seen = {}
     w._client = object(); w._format = "openai"; w._model = "deepseek-chat"
-    def fake(system, user, model=None):
+
+    def fake(system, messages, tools, model=None, timeout=None):
         seen["model"] = model
-        return '{"reasoning":"x","decision":"allow","reason":"ok","severity":"low","confidence":0.9,"signals":[],"suggested_pattern":null,"suggested_rule_type":null}'
-    w._call_llm = fake
-    asyncio.run(w.evaluate("s", "bash", {"command": "ls"}, None, model="deepseek-reasoner"))
+        seen["system"] = system
+        return _ok_json(), []
+
+    w._call_agent_llm = fake
+    out = asyncio.run(w.evaluate(
+        "s", "bash", {"command": "ls"}, None, model="deepseek-reasoner",
+    ))
     assert seen["model"] == "deepseek-reasoner"
+    assert out["decision"] == "allow"
+
+
+def test_agent_deny_result_passes_through_with_priority():
+    w = Watcher(SessionHistory())
+    w._client = object(); w._format = "openai"; w._model = "deepseek-chat"
+    w._call_agent_llm = lambda *a, **k: (
+        json.dumps({
+            "reasoning": "x", "decision": "deny", "reason": "危险",
+            "severity": "high", "confidence": 0.8, "signals": ["x"],
+            "drift": 0.2, "review_priority": "urgent",
+            "suggested_pattern": None, "suggested_rule_type": None,
+        }), []
+    )
+    out = asyncio.run(w.evaluate("s", "bash", {"command": "rm -rf /"}, None))
+    assert out["decision"] == "deny"
+    assert out["review_priority"] == "urgent"
+
+
+def test_llm_error_fails_closed_to_deny_critical():
+    w = Watcher(SessionHistory())
+    w._client = object(); w._format = "openai"; w._model = "deepseek-chat"
+
+    def boom(*a, **k):
+        raise RuntimeError("api down")
+
+    w._call_agent_llm = boom
+    out = asyncio.run(w.evaluate("s", "bash", {"command": "ls"}, None))
+    assert out["decision"] == "deny"
+    assert out["review_priority"] == "critical"
+    assert "watcher_agent_failed" in out["signals"]

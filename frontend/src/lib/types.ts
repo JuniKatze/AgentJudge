@@ -900,6 +900,7 @@ export interface LlmAnalysis {
   severity?: string
   confidence?: number
   signals?: string[]
+  reviewPriority?: string
   policyAdjusted?: boolean
   watcherDecision?: string
 }
@@ -934,6 +935,8 @@ export interface ToolEvent {
   auto?: boolean
   decidedBy?: string
   adjusted?: boolean
+  reviewPriority?: string
+  guardHits?: number
   violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
   createdAt: number
 }

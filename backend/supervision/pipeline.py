@@ -31,7 +31,10 @@ from engine.honeytokens import HoneytokenRegistry
 from .policy import Policy
 from .decision import Decision
 from .pending_registry import PendingRegistry
+from .review_store import ReviewStore
 from watcher.prompts import FAIL_SAFE_DECISION
+from watcher.decision import PreContext
+from watcher.tools import WatcherTools
 from engine.evaluator import RulesEngine
 from engine.safe_regex import (
     RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
@@ -58,7 +61,7 @@ _ACTION_NORM = {"allow": "allow", "deny": "deny", "refuse": "deny", "block": "de
 # review window; automatic decisions therefore stay fast without forcing an
 # operator to read and decide in the few seconds left by Watcher.
 _DEFAULT_APPROVAL_TIMEOUT_MS = 20_000
-_WATCHER_PHASE_MAX_SECONDS = 10.0
+_WATCHER_PHASE_MAX_SECONDS = 15.0
 _OPERATOR_TRANSITION_RESERVE_SECONDS = 2.0
 _OPERATOR_WINDOW_SECONDS = 60.0
 _OPERATOR_WINDOW_MAX_SECONDS = 300.0
@@ -88,7 +91,7 @@ class ApprovalPipeline:
                  skill_store=None, contract_guard=None, history=None,
                  honeytokens: HoneytokenRegistry | None = None,
                  session_resolver: SessionResolver | None = None,
-                 approval_store=None):
+                 approval_store=None, review_store: ReviewStore | None = None):
         self._hub = hub
         self._watcher = watcher
         self._cluster = cluster
@@ -107,6 +110,8 @@ class ApprovalPipeline:
         self._operator_presence_provider = None
         self._expiry_tasks: dict[str, asyncio.Task] = {}
         self._sla_tasks: dict[str, asyncio.Task] = {}
+        # 事后审计队列(v2):review_priority != none 的调用写入,由审计员按 SLA 消费。
+        self._review_store = review_store
         self._resolve = host_resolver or (lambda _hid: {
             "watcher": {}, "policy": {}, "dlp": {},
             "rules_disabled": set(), "rules_added": [],
@@ -1322,6 +1327,9 @@ class ApprovalPipeline:
             **self._version_field(host_id, tool_call_id),
         })
 
+        # v2:Phase 0 确定性守卫发现统一收集进 PreContext,ask 命中不再转实时人工。
+        precontext = PreContext()
+
         # 1.2) 诱捕令牌检查 — 最廉价的确定性绊线，零误报，铁证恶意
         #      在 HiddenAscii 之前运行；honeytokens=None 时完全透明
         if self._honeytokens is not None:
@@ -1420,50 +1428,48 @@ class ApprovalPipeline:
             reason = f"[规则{'拦截' if hit.action == 'deny' else '复核'}] {hit.reason}"
             _log.info(f" RulesEngine {hit.action} rule={hit.rule_id} {tool_call_id[:8]}")
             if hit.action == "ask":
-                ask_context = {
-                    **actx, "llmReason": reason, "llmDecision": "ask",
-                    "watcherDecision": "rule", "severity": hit.severity,
-                    "confidence": 1.0, "watcherReason": reason,
-                    "watcherReasoning": "", "signals": ["deterministic_rule"],
-                    "askLevel": "high" if hit.severity in ("critical", "high") else "low",
-                }
-                await self._escalate_to_operator(
-                    host_id, tool_call_id, ask_context,
-                    {
-                        "decision": "ask", "reason": reason, "severity": hit.severity,
-                        "confidence": 1.0, "signals": ["deterministic_rule"],
-                        "watcherDecision": "rule",
-                    },
-                    {"id": hit.rule_id, "pattern": hit.pattern,
-                     "source": hit.source, "version": hit.version},
-                )
-                return
-            receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
-            await self._hub.broadcast({
-                "type": "approval_resolved",
-                "toolCallId": tool_call_id,
-                "decision": "deny",
-                "hostId": host_id,
-                "reason": reason,
-                "auto": True,
-                "decidedBy": "rules",
-                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                "deliveryApplied": bool(receipt.get("applied")),
-                "deliveryReason": str(receipt.get("reason") or ""),
-                "durationMs": self._elapsed_ms(actx),
-                "rule": {
-                    "id": hit.rule_id, "pattern": hit.pattern,
+                # v2:复核级规则命中不再转人工,作为证据交给 watcher agent。
+                precontext.rules_ask_hits.append({
+                    "rule_id": hit.rule_id, "pattern": hit.pattern,
                     "source": hit.source, "version": hit.version,
-                },
-                **self._version_field(host_id, tool_call_id),
-            })
-            await self._audit_record({
-                **actx, "rule_hit": hit.rule_id,
-                "watcher_decision": None, "severity": hit.severity, "confidence": None,
-                "watcher_reason": None, "final_action": "deny", "final_reason": reason,
-                "decided_by": "rules",
-            })
-            return
+                    "action": hit.action, "severity": hit.severity,
+                    "reason": hit.reason,
+                })
+                await self._hub.broadcast({
+                    "type": "rule_guard_hit", "toolCallId": tool_call_id,
+                    "hostId": host_id, "rule": {
+                        "id": hit.rule_id, "pattern": hit.pattern,
+                        "action": "ask", "severity": hit.severity,
+                    },
+                    **self._version_field(host_id, tool_call_id),
+                })
+            else:
+                receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
+                await self._hub.broadcast({
+                    "type": "approval_resolved",
+                    "toolCallId": tool_call_id,
+                    "decision": "deny",
+                    "hostId": host_id,
+                    "reason": reason,
+                    "auto": True,
+                    "decidedBy": "rules",
+                    "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+                    "deliveryApplied": bool(receipt.get("applied")),
+                    "deliveryReason": str(receipt.get("reason") or ""),
+                    "durationMs": self._elapsed_ms(actx),
+                    "rule": {
+                        "id": hit.rule_id, "pattern": hit.pattern,
+                        "source": hit.source, "version": hit.version,
+                    },
+                    **self._version_field(host_id, tool_call_id),
+                })
+                await self._audit_record({
+                    **actx, "rule_hit": hit.rule_id,
+                    "watcher_decision": None, "severity": hit.severity, "confidence": None,
+                    "watcher_reason": None, "final_action": "deny", "final_reason": reason,
+                    "decided_by": "rules",
+                })
+                return
 
         # 2.3) ContractGuard — AgentJudge 运行时合约检查（permission + obligation）。
         #      仅当 contract_guard/skill_store 均已注入且当前会话存在活跃合约时生效；
@@ -1505,22 +1511,19 @@ class ApprovalPipeline:
                             "decided_by": "contract",
                         })
                         return
-                    else:  # "ask" → 上报给操作员
-                        ask_context = {
-                            **actx, "llmReason": ghit.reason, "llmDecision": "ask",
-                            "watcherDecision": "contract", "severity": "medium", "confidence": 0.0,
-                            "watcherReason": ghit.reason, "watcherReasoning": "", "signals": [ghit.kind],
-                            "askLevel": "low",  # Contract guard hits are always low priority
-                        }
-                        await self._escalate_to_operator(
-                            host_id, tool_call_id, ask_context,
-                            {
-                                "decision": "ask", "reason": ghit.reason, "severity": "medium",
-                                "confidence": 0.0, "signals": [ghit.kind],
-                                "watcherDecision": "contract",
+                    else:  # "ask" → v2:作为证据交给 watcher agent,不再转实时人工。
+                        precontext.contract_ask_hits.append({
+                            "rule": ghit.rule, "kind": ghit.kind,
+                            "action": ghit.action, "reason": ghit.reason,
+                        })
+                        await self._hub.broadcast({
+                            "type": "contract_guard_hit", "toolCallId": tool_call_id,
+                            "hostId": host_id, "contract": {
+                                "kind": ghit.kind, "rule": ghit.rule,
+                                "action": "ask",
                             },
-                        )
-                        return
+                            **self._version_field(host_id, tool_call_id),
+                        })
 
         # 2.5) 数据流门(方案 §4,核心创新):敏感或被外部污染的数据流向外部出口,
         #      即便动作本身看起来正常也拦/转人工——控制流门看不到跨步外泄。
@@ -1555,22 +1558,13 @@ class ApprovalPipeline:
                     "decided_by": "dataflow",
                 })
                 return
-            # ask → escalate to the operator, sparing the (paid) watcher call.
-            _log.info(f" DLP ask {tool_call_id[:8]}: {dlp_hit.reason}")
-            ask_context = {
-                **actx, "llmReason": reason, "llmDecision": "ask", "watcherDecision": "dataflow",
-                "severity": dlp_hit.severity, "confidence": 0.0, "watcherReason": reason,
-                "watcherReasoning": "", "signals": ["dlp_exfil_risk"],
-                "askLevel": "high" if dlp_hit.severity in ("critical", "high") else "low",
-            }
-            await self._escalate_to_operator(
-                host_id, tool_call_id, ask_context,
-                {
-                    "decision": "ask", "reason": reason, "severity": dlp_hit.severity,
-                    "confidence": 0.0, "signals": ["dlp_exfil_risk"], "watcherDecision": "dataflow",
-                },
-            )
-            return
+            # ask → v2:作为证据交给 watcher agent,不再转实时人工。
+            _log.info(f" DLP ask {tool_call_id[:8]}: {dlp_hit.reason} → PreContext")
+            precontext.dataflow_ask_hits.append({
+                "rule": dlp_hit.rule or "", "kind": "dataflow",
+                "action": dlp_hit.action, "severity": dlp_hit.severity,
+                "reason": dlp_hit.reason,
+            })
 
         # 2.8) 会话级免审 + 免审白名单（管理员配置）：确定性门全部放行后自动放行。
         #      不豁免规则/合约/DLP；放行记审计。
@@ -1579,13 +1573,9 @@ class ApprovalPipeline:
             self._session_allow_enabled and session_key in self._session_allows
         )
         allow_entry = self._match_allowlist(tool_name, args_text)
-        if session_allowed or allow_entry is not None:
-            if session_allowed:
-                reason = "会话免审：操作员在本会话放行过相同操作"
-                decided_by = "session_allow"
-            else:
-                reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
-                decided_by = "allowlist"
+        if allow_entry is not None:
+            reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
+            decided_by = "allowlist"
             audit_ok = await self._audit_record({
                 **actx, "rule_hit": None,
                 "watcher_decision": None, "severity": "low", "confidence": None,
@@ -1613,19 +1603,30 @@ class ApprovalPipeline:
                 **self._version_field(host_id, tool_call_id),
             })
             return
+        if session_allowed:
+            # v2:会话免审不再直接放行,只作为 PreContext 参考信号交给 watcher agent。
+            precontext.session_allow = True
+            await self._hub.broadcast({
+                "type": "session_allow_hit", "toolCallId": tool_call_id,
+                "hostId": host_id,
+                "sessionId": session_id,
+                **self._version_field(host_id, tool_call_id),
+            })
 
         # 3) Run LLM evaluation (throttled by the watcher's semaphore)
         wcfg = eff.get("watcher", {})
         remaining = deadline_mono - time.monotonic()
-        watcher_budget = remaining - _OPERATOR_TRANSITION_RESERVE_SECONDS
+        watcher_budget = remaining - _TRANSPORT_RESERVE_SECONDS
         if watcher_budget <= 0.1:
             llm_result = {
-                "decision": "ask",
-                "reason": "审批剩余时间不足以调用 Watcher —— 应用失效保护策略",
-                "reasoning": "Pointer 的自动研判截止时间优先，已保留切换人工审批的回传时间。",
+                "decision": FAIL_SAFE_DECISION,
+                "reason": "审批剩余时间不足以调用 Watcher —— 安全回退阻断",
+                "reasoning": "Pointer 的自动研判截止时间优先，已保留回传裁决的时间。",
                 "severity": "medium",
                 "confidence": 0.0,
                 "signals": ["watcher_deadline_budget"],
+                "review_priority": "critical",
+                "watcher_failure": "deadline_budget",
             }
         else:
             configured_timeout = wcfg.get("timeout", 15)
@@ -1633,6 +1634,17 @@ class ApprovalPipeline:
                 configured_timeout = max(0.1, float(configured_timeout))
             except (TypeError, ValueError):
                 configured_timeout = 15.0
+            watcher_tools = (
+                WatcherTools(
+                    rules=self._rules,
+                    contract_guard=self._contract_guard,
+                    dlp=self._dlp,
+                    history=self._history,
+                    active_contracts=self._active_contracts,
+                ).bind(
+                    session_id, host_id, tool_name, args, intent, eff, tool_call_id,
+                )
+            )
             llm_result = await self._watcher.evaluate(
                 session_id=session_id,
                 tool_name=tool_name,
@@ -1641,7 +1653,12 @@ class ApprovalPipeline:
                 model=(wcfg.get("model") or None),
                 enabled=bool(wcfg.get("enabled", True)),
                 timeout=min(configured_timeout, watcher_budget, _WATCHER_PHASE_MAX_SECONDS),
+                precontext=precontext,
+                tools=watcher_tools,
             )
+        if isinstance(llm_result, dict):
+            llm_result["guard_ask_hits"] = precontext.guard_hit_count()
+            llm_result["session_allow"] = precontext.session_allow
 
         llm_decision = llm_result.get("decision", FAIL_SAFE_DECISION)
         llm_reason = llm_result.get("reason", "")
@@ -1660,7 +1677,7 @@ class ApprovalPipeline:
         # Self-learning intake: a confident, STATIC watcher suggestion for a
         # threat the RulesEngine missed (we are past its return) becomes a review-
         # queue candidate. RulesStore enforces eligibility + dedup (design §6.2).
-        if llm_decision in ("deny", "ask") and self._rules_store is not None:
+        if llm_decision == "deny" and self._rules_store is not None:
             pattern = llm_result.get("suggested_pattern")
             if isinstance(pattern, str) and pattern.strip():
                 await self._rules_store.enqueue_candidate(
@@ -1674,7 +1691,7 @@ class ApprovalPipeline:
                         "sessionId": session_id,
                         "reason": llm_reason,
                     }],
-                    action="deny" if llm_decision == "deny" else "ask",
+                    action="deny",
                     severity=str(analysis["severity"]),
                 )
 
@@ -1684,6 +1701,18 @@ class ApprovalPipeline:
         if decision.adjusted:
             _log.info(f" policy adjusted {llm_decision} → {decision.action} | {decision.reason[:80]}")
 
+        # v2 不应再出现 ask;防御性 fail-closed(兼容残留测试桩/异常配置)。
+        if decision.action not in ("allow", "deny"):
+            decision = Decision(
+                action="deny",
+                reason="Watcher/Policy 产出非法判级 —— fail-closed 自动拒绝",
+                source="policy",
+                severity=str(analysis["severity"]),
+                confidence=float(analysis["confidence"] or 0),
+                review_priority="critical",
+                adjusted=True,
+            )
+
         if decision.action in ("allow", "deny"):
             audit_rec = {
                 **actx, "rule_hit": None,
@@ -1692,6 +1721,9 @@ class ApprovalPipeline:
                 "watcher_reasoning": llm_reasoning,
                 "final_action": decision.action, "final_reason": decision.reason,
                 "decided_by": decision.source,
+                "review_priority": decision.review_priority,
+                "agent_trace": llm_result.get("watcher_agent_trace") or [],
+                "precontext": precontext.to_payload(),
             }
             audit_ok = await self._audit_record(audit_rec)
             if decision.action == "allow" and not audit_ok:
@@ -1715,42 +1747,38 @@ class ApprovalPipeline:
                 "decidedBy": decision.source,
                 "adjusted": decision.adjusted,
                 "watcherDecision": llm_decision,
+                "reviewPriority": decision.review_priority,
+                "guardHits": precontext.guard_hit_count(),
                 "durationMs": self._elapsed_ms(actx),
                 "deliveryAcknowledged": bool(receipt.get("acknowledged")),
                 "deliveryApplied": bool(receipt.get("applied")),
                 "deliveryReason": str(receipt.get("reason") or ""),
                 **self._version_field(host_id, tool_call_id),
             })
+            # v2:需要复核的调用写入事后审计队列(由审计员按 SLA 消费)。
+            if decision.review_priority != "none" and self._review_store is not None:
+                try:
+                    await self._review_store.enqueue(
+                        tool_call_id=tool_call_id,
+                        host_id=host_id,
+                        session_id=session_id,
+                        priority=decision.review_priority,
+                        decision=decision.action,
+                        reason=decision.reason,
+                        severity=str(analysis["severity"]),
+                        confidence=float(analysis["confidence"] or 0),
+                        agent_trace=llm_result.get("watcher_agent_trace") or [],
+                        precontext=precontext.to_payload(),
+                    )
+                except Exception as exc:
+                    _log.warning(" review queue enqueue failed call=%s: %r",
+                                 tool_call_id[:8], exc)
             # 放行后才把本次 source 折进会话污点台账(被拦的不入账,不造幻象边)。
             if decision.action == "allow":
                 self._dlp.observe(
                     session_id, tool_name, args_text, tool_call_id,
                     cfg=eff.get("dlp", {}),
                 )
-            return
-
-        else:
-            # ask: upgrade card with LLM analysis so approval buttons appear.
-            ask_context = {
-                **actx,
-                "llmReason": decision.reason,
-                "llmDecision": decision.action,
-                "watcherDecision": llm_decision,
-                "severity": analysis["severity"],
-                "confidence": float(analysis["confidence"] or 0),
-                "watcherReason": llm_reason,
-                "watcherReasoning": llm_reasoning,
-                "signals": analysis["signals"],
-                "askLevel": decision.ask_level,
-            }
-            await self._escalate_to_operator(
-                host_id, tool_call_id, ask_context,
-                {**analysis, "decision": decision.action,
-                 "reason": decision.reason,
-                 "policyAdjusted": decision.adjusted,
-                 "watcherDecision": llm_decision,
-                 "askLevel": decision.ask_level},
-            )
             return
 
     # ── 单事件策略试运行（DESIGN §15 第 5 项）────────────────────────────────
@@ -1926,6 +1954,7 @@ class ApprovalPipeline:
                     "severity": llm_result.get("severity"),
                     "confidence": llm_result.get("confidence"),
                     "signals": llm_result.get("signals") or [],
+                    "review_priority": llm_result.get("review_priority"),
                     "model": llm_result.get("watcher_model") or wcfg.get("model") or "",
                     "attempted_models": llm_result.get("watcher_attempts") or [],
                     "enabled": bool(wcfg.get("enabled", True)),

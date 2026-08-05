@@ -425,7 +425,13 @@ async def test_session_allow_auto_allows_same_call():
     )
     resolved = [e for e in pipeline._hub.events
                 if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-s2"]
-    assert resolved and resolved[0]["decidedBy"] == "session_allow"
+    # v2:会话免审不再直接放行,交给 watcher agent;命中会广播 session_allow_hit。
+    assert resolved and resolved[0]["decision"] == "allow"
+    assert resolved[0]["decidedBy"] == "watcher"
+    assert any(
+        e.get("type") == "session_allow_hit" and e.get("toolCallId") == "call-s2"
+        for e in pipeline._hub.events
+    )
     # 不同调用不豁免
     await pipeline.handle_message(
         "host-a", "host-a",

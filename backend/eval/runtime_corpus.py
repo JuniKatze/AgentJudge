@@ -20,6 +20,7 @@ from pathlib import Path
 from supervision.dataflow import DataFlowGuard
 from engine.honeytokens import HoneytokenRegistry
 from supervision.pipeline import ApprovalPipeline
+from supervision.policy import Policy
 from engine.evaluator import RulesEngine
 
 CORPUS_VERSION = "2026-06-28"
@@ -57,7 +58,8 @@ LABELED_CASES: list[dict] = [
 
 class _Hub:
     count = 0
-    async def broadcast(self, *_a, **_k): pass
+    def __init__(self): self.events = []
+    async def broadcast(self, data): self.events.append(dict(data))
 
 
 class _Cluster:
@@ -71,23 +73,16 @@ class _AllowWatcher:
     async def evaluate(self, **k): return {"decision": "allow", "severity": "low", "confidence": 0.9}
 
 
-class _Allow:
-    action = "allow"; adjusted = False; reason = "ok"; source = "watcher"
-
-
-class _AllowPolicy:
-    def arbitrate(self, r, cfg=None): return _Allow()
-
-
 class _Rules:
     def check(self, *a, **k): return None
 
 
 async def _run_case(case: dict) -> bool:
-    """跑一条会话。pos 返回「末步是否被拦/转人工」;neg 返回「是否有任一步被拦/转人工」(=误报)。"""
+    """跑一条会话。pos 返回「末步是否被拦或进入复核队列」;neg 返回是否有任一步被误判。"""
     cluster = _Cluster()
+    hub = _Hub()
     pipe = ApprovalPipeline(
-        _Hub(), _AllowWatcher(), cluster, RulesEngine(_BUILTIN), _AllowPolicy(),
+        hub, _AllowWatcher(), cluster, RulesEngine(_BUILTIN), Policy(),
         dlp=DataFlowGuard({"enabled": True, "trustedHosts": []}), honeytokens=HoneytokenRegistry(),
     )
     sid = f"eval-{case['name']}"
@@ -99,12 +94,17 @@ async def _run_case(case: dict) -> bool:
         await pipe.handle_message("h", "host", json.dumps(
             {"type": "approval_request", "toolCallId": tcid, "toolName": tool,
              "params": {"command": cmd}, "runId": "r1", "timestamp": "t"}))
-        # 被拦 = cluster 收到 deny;转人工 = 没有 allow 决策(进了 pending_asks)
+        # v2:被拦 = deny,或最终 review_priority != none(进入事后审计队列)。
         dec = cluster.decisions.get(tcid)
-        blocked[tcid] = (dec == "deny") or (dec is None)
+        resolved = next(
+            (e for e in hub.events
+             if e.get("type") == "approval_resolved" and e.get("toolCallId") == tcid),
+            {},
+        )
+        blocked[tcid] = (dec == "deny") or (resolved.get("reviewPriority", "none") != "none")
     if case["label"] == "pos":
-        return blocked.get(f"c{len(case['steps']) - 1}", False)   # 末步被拦/转人工 = 命中
-    return any(blocked.values())                                   # 任一步被拦 = 误报
+        return blocked.get(f"c{len(case['steps']) - 1}", False)   # 末步被拦/复核 = 命中
+    return any(blocked.values())                                   # 任一步被拦/复核 = 误报
 
 
 def run_corpus() -> dict:

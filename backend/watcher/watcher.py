@@ -1,14 +1,15 @@
-from log import get_logger
-_log = get_logger(__name__)
-"""The LLM Watcher: owns the watcher LLM client and evaluates tool calls.
+"""The LLM Watcher: owns the watcher LLM client and runs the agent loop.
 
-Replaces the module-globals `_watcher_client` / `_watcher_format` /
-`WATCHER_MODEL` / `_watcher_sem` and the functions `_init_watcher_from_config`,
-`_call_watcher_llm`, `_llm_evaluate`.
+v2 将 watcher 从"单次 LLM 调用判定器"升级为"带工具调用能力的 agent":
+- ``evaluate()`` 接受 pipeline 注入的 ``PreContext``(Phase 0 确定性守卫发现)
+  与 ``WatcherTools``(只读调查工具),并在内部驱动 ``WatcherAgent`` 推理循环。
+- 输出二态 ``allow | deny`` + ``review_priority``;任何失败路径 fail-close 为
+  ``deny + review_priority=critical``。
+- 保留备用模型降级链:主模型超时/失败/解析失败时按序尝试 fallback 模型。
+- 诊断记录 outcome/degradation 真实反映 agent 路径(ok/fallback_ok/timeout/
+  llm_error/parse_failure/disabled)。
 
-The concurrency semaphore now lives with the watcher and is acquired inside
-`evaluate()` (the original acquired it in the message handler immediately around
-the same call), so the throttle travels with the component.
+``complete()`` 单轮补全仍保留,供静态体检层「言」的 LLM 精修使用,与 agent 路径无关。
 """
 
 import asyncio
@@ -17,14 +18,15 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from .drift import presignal_drift
+from .agent import WatcherAgent
+from .decision import PreContext
 from .diagnostics import WatcherDiagnostics, mask_secrets
+from .drift import presignal_drift
 from .history import SessionHistory
 from .prompts import (
+    AGENT_SYSTEM_PROMPT,
     FAIL_SAFE_DECISION,
-    WATCHER_SYSTEM_PROMPT,
-    build_watcher_prompt,
-    extract_first_json,
+    build_agent_user_prompt,
     post_filter,
 )
 
@@ -38,6 +40,23 @@ try:
     from anthropic import Anthropic as AnthropicClient
 except ImportError:
     AnthropicClient = None
+
+
+def _fail_safe(reason: str, signals: list[str], *, failure: str = "") -> dict:
+    """统一 fail-safe 判定:二态 deny + critical,永不 ask。"""
+    return {
+        "reasoning": "Watcher 未能完成研判,按 fail-closed 原则拒绝并交人工审计。",
+        "decision": FAIL_SAFE_DECISION,
+        "reason": reason,
+        "severity": "medium",
+        "confidence": 0.0,
+        "signals": list(signals),
+        "drift": 0.0,
+        "review_priority": "critical",
+        "suggested_pattern": None,
+        "suggested_rule_type": None,
+        "watcher_failure": failure,
+    }
 
 
 class Watcher:
@@ -70,7 +89,7 @@ class Watcher:
             self._format = ""
             self._model = ""
             self._fallback_models = []
-            _log.info(" watcher not configured — LLM watcher disabled")
+            _log().info(" watcher not configured — LLM watcher disabled")
             return
 
         fmt = wcfg.get("apiFormat", "openai")
@@ -87,7 +106,7 @@ class Watcher:
 
         if fmt == "anthropic":
             if AnthropicClient is None:
-                _log.info(" anthropic not installed — LLM watcher disabled")
+                _log().info(" anthropic not installed — LLM watcher disabled")
                 self._client = None
                 self._format = ""
                 return
@@ -98,7 +117,7 @@ class Watcher:
             self._format = "anthropic"
         else:
             if OpenAIClient is None:
-                _log.info(" openai not installed — LLM watcher disabled")
+                _log().info(" openai not installed — LLM watcher disabled")
                 self._client = None
                 self._format = ""
                 return
@@ -109,7 +128,7 @@ class Watcher:
             self._format = "openai"
 
         self._model = model
-        _log.info(f" watcher ready: format={fmt} model={model} base_url={base_url}")
+        _log().info(f" watcher ready: format={fmt} model={model} base_url={base_url}")
 
     @property
     def diagnostics(self) -> WatcherDiagnostics:
@@ -133,7 +152,7 @@ class Watcher:
         try:
             return self._call_llm(sys_prompt, prompt)
         except Exception as e:
-            _log.info(f" skill「言」LLM 精修调用失败,回退正则: {e!r}")
+            _log().info(f" skill「言」LLM 精修调用失败,回退正则: {e!r}")
             return None
 
     # ── LLM call (synchronous; runs in asyncio.to_thread) ──
@@ -160,6 +179,133 @@ class Watcher:
             )
             return resp.choices[0].message.content or ""
 
+    # ── Agent 方言适配(OpenAI / Anthropic tool-calling)─────────────────────────
+    def _call_agent_llm(
+        self,
+        system_prompt: str,
+        messages: list[dict],
+        tools,
+        model: str | None = None,
+        timeout: float | None = None,
+    ) -> tuple[str, list[dict]]:
+        """把内部方言无关消息模型转成 LLM 厂商格式,返回 (text, tool_calls)。
+
+        tool_calls 为 ``[{id, name, arguments: dict}]`` 方言无关列表。
+        """
+        effective_model = model or self._model
+        schemas = tools.schemas() if hasattr(tools, "schemas") else (tools or [])
+        if self._format == "anthropic":
+            anth_messages: list[dict] = []
+            for m in messages:
+                role = m.get("role")
+                if role == "system":
+                    continue
+                if role == "tool":
+                    anth_messages.append({
+                        "role": "user",
+                        "content": [{
+                            "type": "tool_result",
+                            "tool_use_id": m.get("tool_call_id", ""),
+                            "content": str(m.get("content") or ""),
+                        }],
+                    })
+                elif role == "assistant" and m.get("tool_calls"):
+                    blocks: list[dict] = []
+                    if m.get("content"):
+                        blocks.append({"type": "text", "text": str(m["content"])})
+                    for tc in m["tool_calls"]:
+                        blocks.append({
+                            "type": "tool_use",
+                            "id": tc.get("id", ""),
+                            "name": tc.get("name", ""),
+                            "input": tc.get("arguments") or {},
+                        })
+                    anth_messages.append({"role": "assistant", "content": blocks})
+                else:
+                    anth_messages.append({"role": role, "content": str(m.get("content") or "")})
+            tools_spec = [{
+                "name": s["name"],
+                "description": s.get("description", ""),
+                "input_schema": s.get("parameters", {"type": "object", "properties": {}}),
+            } for s in schemas]
+            resp = self._client.messages.create(
+                model=effective_model,
+                system=system_prompt,
+                messages=anth_messages,
+                tools=tools_spec,
+                max_tokens=4096,
+                temperature=0.2,
+            )
+            text = ""
+            tool_calls: list[dict] = []
+            for block in resp.content:
+                btype = getattr(block, "type", "")
+                if btype == "text":
+                    text += getattr(block, "text", "") or ""
+                elif btype == "tool_use":
+                    tool_calls.append({
+                        "id": getattr(block, "id", ""),
+                        "name": getattr(block, "name", ""),
+                        "arguments": getattr(block, "input", {}) or {},
+                    })
+            return text, tool_calls
+
+        # OpenAI-compatible
+        openai_messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        for m in messages:
+            role = m.get("role")
+            if role == "tool":
+                openai_messages.append({
+                    "role": "tool",
+                    "tool_call_id": m.get("tool_call_id", ""),
+                    "content": str(m.get("content") or ""),
+                })
+            elif role == "assistant" and m.get("tool_calls"):
+                openai_messages.append({
+                    "role": "assistant",
+                    "content": m.get("content") or "",
+                    "tool_calls": [{
+                        "id": tc.get("id", ""),
+                        "type": "function",
+                        "function": {
+                            "name": tc.get("name", ""),
+                            "arguments": json.dumps(tc.get("arguments") or {}, ensure_ascii=False),
+                        },
+                    } for tc in m["tool_calls"]],
+                })
+            else:
+                openai_messages.append({"role": role, "content": str(m.get("content") or "")})
+        tools_spec = [{
+            "type": "function",
+            "function": {
+                "name": s["name"],
+                "description": s.get("description", ""),
+                "parameters": s.get("parameters", {"type": "object", "properties": {}}),
+            },
+        } for s in schemas]
+        resp = self._client.chat.completions.create(
+            model=effective_model,
+            messages=openai_messages,
+            tools=tools_spec,
+            tool_choice="auto",
+            max_tokens=4096,
+            temperature=0.2,
+        )
+        msg = resp.choices[0].message
+        text = getattr(msg, "content", None) or ""
+        tool_calls = []
+        for tc in (getattr(msg, "tool_calls", None) or []):
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except (json.JSONDecodeError, TypeError):
+                args = {}
+            tool_calls.append({
+                "id": tc.id,
+                "name": tc.function.name,
+                "arguments": args if isinstance(args, dict) else {},
+            })
+        return text, tool_calls
+
     # ── Evaluation ──
     async def evaluate(
         self,
@@ -170,10 +316,15 @@ class Watcher:
         model: str | None = None,
         enabled: bool = True,
         timeout: float | None = None,
+        precontext: PreContext | None = None,
+        tools=None,
     ) -> dict:
-        """Run a single LLM call to evaluate a proposed tool call. Returns a decision dict."""
+        """运行 Watcher Agent 对一次工具调用做二态判定(永不抛异常)。"""
         async with self._sem:
-            return await self._evaluate(session_id, tool_name, args, intent, model, enabled, timeout)
+            return await self._evaluate(
+                session_id, tool_name, args, intent,
+                model, enabled, timeout, precontext, tools,
+            )
 
     async def _evaluate(
         self,
@@ -181,9 +332,11 @@ class Watcher:
         tool_name: str,
         args: dict | None,
         intent: str | None,
-        model: str | None = None,
-        enabled: bool = True,
-        timeout: float | None = None,
+        model: str | None,
+        enabled: bool,
+        timeout: float | None,
+        precontext: PreContext | None,
+        tools,
     ) -> dict:
         t0 = time.perf_counter()
         call_timeout = self._timeout
@@ -201,8 +354,13 @@ class Watcher:
         }
 
         if not enabled or self._client is None:
-            reason = ("Watcher 未启用 —— 升级人工复核" if not enabled
-                      else "Watcher 未配置 —— 升级人工复核")
+            reason = ("Watcher 未启用 —— 安全回退阻断" if not enabled
+                      else "Watcher 未配置 —— 安全回退阻断")
+            final = _fail_safe(reason, ["watcher_disabled"], failure="disabled")
+            final["watcher_latency_ms"] = int((time.perf_counter() - t0) * 1000)
+            final["watcher_model"] = ""
+            final["watcher_attempts"] = []
+            final["watcher_agent_trace"] = []
             self._diagnostics.record({
                 "id": uuid.uuid4().hex[:12],
                 "ts": datetime.now(timezone.utc).isoformat(),
@@ -211,28 +369,18 @@ class Watcher:
                 "model": "",
                 "attempted_models": [],
                 "budget_ms": budget_ms,
-                "latency_ms": None,
+                "latency_ms": final["watcher_latency_ms"],
                 "outcome": "disabled",
                 "degradation": "disabled",
                 "decision": FAIL_SAFE_DECISION,
-                "severity": "medium",
+                "severity": final["severity"],
                 "confidence": 0.0,
                 "signals": ["watcher_disabled"],
                 "reason": reason,
                 "error": "",
                 "sent": sent_summary,
             })
-            return {
-                "reasoning": "本机 Watcher 未启用,无法研判。" if not enabled else "Watcher 未配置,无法对该调用进行研判。",
-                "decision": FAIL_SAFE_DECISION,
-                "reason": reason,
-                "severity": "medium",
-                "signals": ["watcher_disabled"],
-                "confidence": 0.0,
-                "suggested_pattern": None,
-                "suggested_rule_type": None,
-                "watcher_model": "",
-            }
+            return final
 
         if intent:
             self._history.set_intent(session_id, intent)
@@ -247,12 +395,20 @@ class Watcher:
             args_str = str(args.get("command") or args.get("url") or json.dumps(args, ensure_ascii=False))
         elif args is not None:
             args_str = str(args)
-
-        prompt = build_watcher_prompt(
-            stated, recent, tool_name, args_str, active_flagged, self._history.turn_summaries(session_id)
-        )
         sent_summary["args"] = mask_secrets(args_str, 300)
         sent_summary["recent_calls"] = len(recent)
+
+        precontext = precontext or PreContext()
+        if precontext.drift_pre is None:
+            precontext.drift_pre = presignal_drift(
+                stated, recent + [{"tool_name": tool_name, "args": args_str}]
+            )
+
+        system_prompt = AGENT_SYSTEM_PROMPT
+        user_prompt = build_agent_user_prompt(
+            stated, recent, tool_name, args_str, active_flagged,
+            self._history.turn_summaries(session_id), precontext,
+        )
 
         # 主模型 + 备用模型顺序；任一模型成功解析即终止，否则按序降级。
         primary_model = model or self._model
@@ -261,94 +417,74 @@ class Watcher:
             if fallback != primary_model
         ]
         attempts: list[dict] = []
-        raw_text = ""
-        proposal = None
+        final = None
+        last_agent: WatcherAgent | None = None
         last_error_type = ""
-        last_error_detail = ""
         actual_model = primary_model
         attempt_deadline = time.monotonic() + call_timeout
 
-        for index, candidate in enumerate(candidates):
-            remaining_timeout = attempt_deadline - time.monotonic()
-            if remaining_timeout <= 0:
+        for candidate in candidates:
+            remaining = attempt_deadline - time.monotonic()
+            if remaining <= 0.2:
                 last_error_type = "timeout"
-                last_error_detail = f"Watcher 自动研判总预算耗尽(>{call_timeout:.1f}s)"
                 break
+            agent = WatcherAgent(self, model=candidate)
             try:
-                # Hard cap: a slow/hanging model (e.g. a heavy reasoning model
-                # that can take minutes per call) must never freeze the card at
-                # 研判中. On timeout we escalate to human review instead of
-                # blocking forever (or try the next fallback model first).
-                raw_text = await asyncio.wait_for(
-                    asyncio.to_thread(self._call_llm, WATCHER_SYSTEM_PROMPT, prompt, candidate),
-                    timeout=remaining_timeout,
+                result = await asyncio.wait_for(
+                    agent.run(system_prompt, user_prompt, tools, call_timeout=remaining),
+                    timeout=remaining,
                 )
-            except (asyncio.TimeoutError, TimeoutError):
+            except asyncio.TimeoutError:
                 attempts.append({"model": candidate, "status": "timeout"})
                 last_error_type = "timeout"
-                last_error_detail = f"Watcher 自动研判超时(>{call_timeout:.1f}s)"
+                continue
             except Exception as exc:
-                attempts.append({"model": candidate, "status": "error",
-                                 "detail": mask_secrets(repr(exc), 200)})
+                attempts.append({
+                    "model": candidate, "status": "error",
+                    "detail": mask_secrets(repr(exc), 200),
+                })
                 last_error_type = "llm_error"
-                last_error_detail = mask_secrets(repr(exc), 200)
-            else:
-                attempts.append({"model": candidate, "status": "ok"})
-                actual_model = candidate
-                proposal = extract_first_json(raw_text)
-                if proposal is not None:
-                    break
-                attempts[-1]["status"] = "parse_failure"
-                last_error_type = "parse_failure"
-                last_error_detail = f"Watcher 输出无法解析（模型 {candidate}）"
-            if index < len(candidates) - 1:
-                _log.warning(f" watcher {candidate} 失败({attempts[-1]['status']})，降级到下一个备用模型")
+                continue
 
-        if not isinstance(proposal, dict) or proposal.get("decision") not in {"allow", "ask", "deny"}:
-            if last_error_type == "timeout":
-                _log.info(" watcher 研判超时 — 升级人工复核")
-                proposal = {
-                    "reasoning": f"Watcher 在自动研判阶段超过 {call_timeout:.1f}s，未形成结论，已转人工审批。",
-                    "decision": FAIL_SAFE_DECISION,
-                    "reason": f"Watcher 自动研判超时(>{call_timeout:.1f}s) —— 已转人工审批",
-                    "severity": "medium",
-                    "signals": ["watcher_timeout"],
-                    "confidence": 0.0,
-                    "suggested_pattern": None,
-                    "suggested_rule_type": None,
-                }
-            elif last_error_type == "llm_error":
-                _log.info(" watcher 调用失败 — 升级人工复核")
-                proposal = {
-                    "reasoning": "Watcher 调用失败，未形成结论，已转人工审批。",
-                    "decision": FAIL_SAFE_DECISION,
-                    "reason": "Watcher 调用失败 —— 升级人工复核",
-                    "severity": "medium",
-                    "signals": ["watcher_llm_error"],
-                    "confidence": 0.0,
-                    "suggested_pattern": None,
-                    "suggested_rule_type": None,
-                }
-            else:
-                _log.info(f" watcher parse failure, raw: {raw_text[:200]!r}")
-                proposal = {
-                    "reasoning": "Watcher 返回的内容无法解析为有效判定。",
-                    "decision": FAIL_SAFE_DECISION,
-                    "reason": "Watcher 输出无法解析 —— 升级人工复核",
-                    "severity": "medium",
-                    "signals": ["watcher_parse_failure"],
-                    "confidence": 0.0,
-                    "suggested_pattern": None,
-                    "suggested_rule_type": None,
-                }
+            failure = result.get("watcher_failure", "")
+            if failure:
+                status = {
+                    "timeout": "timeout", "llm_error": "llm_error",
+                    "parse_failure": "parse_failure",
+                }.get(failure, "error")
+                attempts.append({"model": candidate, "status": status})
+                last_error_type = failure
+                continue
 
-        # 漂移地板折叠器:确定性预信号(看本轮已有调用 + 当前提议调用)折进 LLM 判定,只收紧。
-        traj = recent + [{"tool_name": tool_name, "args": args_str}]
-        presignal = presignal_drift(stated, traj)
-        final = post_filter(proposal, {"tool_name": tool_name, "args": args_str,
-                                       "drift_presignal": presignal})
+            attempts.append({"model": candidate, "status": "ok"})
+            actual_model = candidate
+            final = result
+            last_agent = agent
+            break
 
-        decision = final.get("decision", FAIL_SAFE_DECISION)
+        if final is None:
+            watcher_signals = [f"watcher_{last_error_type or 'failed'}"]
+            if "watcher_agent_failed" not in watcher_signals:
+                watcher_signals.append("watcher_agent_failed")
+            final = _fail_safe(
+                {
+                    "timeout": f"Watcher 自动研判超时(>{call_timeout:.1f}s) —— 安全回退阻断",
+                    "llm_error": "Watcher 调用失败 —— 安全回退阻断",
+                    "parse_failure": "Watcher 输出无法解析 —— 安全回退阻断",
+                }.get(last_error_type, "Watcher 无法完成研判 —— 安全回退阻断"),
+                watcher_signals,
+                failure=last_error_type or "unknown",
+            )
+        else:
+            # 漂移地板折叠器:确定性预信号折进 LLM 判定,只收紧。
+            presignal = presignal_drift(
+                stated, recent + [{"tool_name": tool_name, "args": args_str}]
+            )
+            final = post_filter(final, {
+                "tool_name": tool_name, "args": args_str,
+                "drift_presignal": presignal,
+            })
+
         try:
             confidence = max(0.0, min(1.0, float(final.get("confidence", 0) or 0)))
         except (TypeError, ValueError):
@@ -358,16 +494,23 @@ class Watcher:
             final["severity"] = "medium"
         if not isinstance(final.get("signals"), list):
             final["signals"] = []
-        if decision in ("deny", "ask") and confidence >= 0.75:
+
+        decision = final.get("decision", FAIL_SAFE_DECISION)
+        if decision == "deny" and confidence >= 0.75:
             reason = str(final.get("reason", "") or "")
-            self._history.add_flagged(session_id, tool_name, args_str, reason, str(final.get("severity", "medium")))
-            # Note: promotion of suggested_pattern into the review queue happens in
-            # the pipeline (via RulesStore), so the watcher stays side-effect-light.
+            self._history.add_flagged(
+                session_id, tool_name, args_str,
+                reason, str(final.get("severity", "medium")),
+            )
 
         latency_ms = int((time.perf_counter() - t0) * 1000)
         final["watcher_latency_ms"] = latency_ms
         final["watcher_model"] = actual_model
         final["watcher_attempts"] = attempts
+        final["watcher_agent_trace"] = (
+            last_agent.trace if last_agent is not None
+            else final.get("watcher_agent_trace") or []
+        )
 
         if attempts and any(a.get("status") == "ok" for a in attempts):
             outcome = "fallback_ok" if len(attempts) > 1 else "ok"
@@ -392,7 +535,15 @@ class Watcher:
             "confidence": final.get("confidence"),
             "signals": final.get("signals") or [],
             "reason": mask_secrets(final.get("reason"), 200),
-            "error": mask_secrets(last_error_detail if last_error_type else "", 240),
+            "error": mask_secrets(
+                (attempts[-1].get("detail") if attempts and attempts[-1].get("detail") else last_error_type),
+                240,
+            ),
             "sent": sent_summary,
         })
         return final
+
+
+def _log():
+    from log import get_logger
+    return get_logger(__name__)

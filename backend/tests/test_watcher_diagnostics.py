@@ -44,20 +44,23 @@ class _FlakyWatcher(Watcher):
         self._client = object()   # 假装已配置
         self._format = "openai"
 
-    def _call_llm(self, system_prompt, user_prompt, model=None):
+    def _call_agent_llm(self, system_prompt, messages, tools,
+                        model=None, timeout=None):
         behavior = self._plan.get(model or self._model)
         if behavior is None:
             raise RuntimeError(f"unknown model {model}")
         exc, text = behavior
         if exc:
             raise exc
-        return text
+        return text, []
 
 
 def _ok_json(decision="allow", reason="ok"):
     return json.dumps({
         "decision": decision, "reason": reason, "severity": "low",
-        "confidence": 0.9, "signals": [],
+        "confidence": 0.9, "signals": [], "drift": 0.0,
+        "review_priority": "none",
+        "suggested_pattern": None, "suggested_rule_type": None,
     })
 
 

@@ -39,6 +39,7 @@ class _AllowWatcher:
 
 class _Allow:
     action = "allow"; adjusted = False; reason = "ok"; source = "watcher"
+    review_priority = "none"
 
 
 class _AllowPolicy:

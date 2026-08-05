@@ -6,5 +6,6 @@ def test_percall_cfg_tightens_without_mutating_global():
     verdict = {"decision": "allow", "severity": "high", "confidence": 0.9}
     assert p.arbitrate(verdict).action == "allow"           # global allows high
     strict = p.arbitrate(verdict, cfg={"maxAutoAllowSeverity": "low"})
-    assert strict.action == "ask" and strict.adjusted       # per-call tightened
+    assert strict.action == "deny" and strict.adjusted      # per-call tightened
+    assert strict.review_priority == "urgent"
     assert p.config["maxAutoAllowSeverity"] == "critical"   # global untouched

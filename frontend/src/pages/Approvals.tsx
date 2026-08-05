@@ -515,6 +515,13 @@ function watcherVerdict(item: ToolEvent) {
   return '无 Watcher 结论'
 }
 
+function priorityLabel(priority?: string) {
+  const labels: Record<string, string> = {
+    none: '无需复核', routine: '24h 内复核', urgent: '1h 内复核', critical: '即时 on-call',
+  }
+  return labels[priority || ''] || '—'
+}
+
 function deciderName(item: ToolEvent) {
   const names: Record<string, string> = { rules: '确定性规则', contract: 'Skill 契约', dataflow: '数据流策略', watcher: 'Watcher', policy: '默认策略', pointer_timeout: 'Pointer 超时保护', backend_timeout: '审批超时保护', approval_window: '人工审批窗口保护', operator_logout: '管理员退出保护', audit: '审计故障保护', scanner: '安全扫描器', operator: '人工操作员', 'local-dashboard': '人工操作员', 'dashboard-token': '人工操作员' }
   return names[item.decidedBy || ''] || item.decidedBy || '—'
@@ -543,8 +550,8 @@ function Inspector({ item, connected, canApprove, decisionEnabled, deciding = fa
       ]} />
     </div>
     {item.kind === 'tool' && <InspectorSection title="匹配规则"><DetailRows rows={[[ '规则', ruleId || '未命中确定性规则' ], ['规则来源', item.rule?.source || (item.violation ? 'Skill 契约' : '—')], ['规则版本', item.rule?.version != null ? String(item.rule.version) : '—'], ['匹配策略', source(item)], ['严重性', severityText[level] || level]]} /></InspectorSection>}
-    {item.kind === 'tool' && <InspectorSection title="Watcher 结论"><DetailRows rows={[[ '判定', watcherVerdict(item) ], ['理由', item.analysis?.reasoning || item.analysis?.reason || (item.analysis?.signals?.includes('watcher_disabled') ? 'Watcher 未配置，本次进入默认人工复核流程' : '—')], ['置信度', item.analysis?.confidence != null ? `${Math.round(item.analysis.confidence * 100)}%` : '—']]} /></InspectorSection>}
-    {item.kind === 'tool' && item.status === 'resolved' && <InspectorSection title="裁决结果"><DetailRows rows={[[ '结果', status(item) ], ['裁决方', deciderName(item) ], ['理由', item.decisionReason || '—'], ['Pointer 应用', item.deliveryApplied === true ? '已确认应用' : item.deliveryAcknowledged === true ? '已确认未应用' : item.deliveryAcknowledged === false ? '未收到确认' : '—'], ['交付说明', item.deliveryReason || '—'], ['耗时', durationText(item)]]} /></InspectorSection>}
+    {item.kind === 'tool' && <InspectorSection title="Watcher 结论"><DetailRows rows={[[ '判定', watcherVerdict(item) ], ['理由', item.analysis?.reasoning || item.analysis?.reason || (item.analysis?.signals?.includes('watcher_disabled') ? 'Watcher 未配置，本次进入默认人工复核流程' : '—')], ['置信度', item.analysis?.confidence != null ? `${Math.round(item.analysis.confidence * 100)}%` : '—'], ['复核优先级', priorityLabel(item.analysis?.reviewPriority)]]} /></InspectorSection>}
+    {item.kind === 'tool' && item.status === 'resolved' && <InspectorSection title="裁决结果"><DetailRows rows={[[ '结果', status(item) ], ['裁决方', deciderName(item) ], ['理由', item.decisionReason || '—'], ['复核优先级', priorityLabel(item.reviewPriority || item.analysis?.reviewPriority)], ['Pointer 应用', item.deliveryApplied === true ? '已确认应用' : item.deliveryAcknowledged === true ? '已确认未应用' : item.deliveryAcknowledged === false ? '未收到确认' : '—'], ['交付说明', item.deliveryReason || '—'], ['耗时', durationText(item)]]} /></InspectorSection>}
     {item.kind === 'api' && <InspectorSection title="模型运行"><DetailRows rows={[[ '运行结果', status(item) ], ['意图', item.intent || '—'], ['耗时', durationText(item) ], ['Token', item.usage?.total != null ? String(item.usage.total) : '—']]} /></InspectorSection>}
     {item.kind === 'tool' && <InspectorSection title="审计上下文"><DetailRows rows={[[ '系统配置', versions.system ? `v${versions.system}` : '—' ], ['主机组配置', versions.group ? `${hostGroup(item)} · v${versions.group}` : '—' ], ['生效规则', item.ruleVersions?.length ? <div key="effective-rules" className="flex flex-wrap gap-1">{item.ruleVersions.map((value) => { const ruleVersion = splitRuleVersion(value); return <span key={value} className="rounded bg-bg-subtle px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">#{ruleVersion.id}{ruleVersion.version ? ` · v${ruleVersion.version}` : ''}</span> })}</div> : '无生效规则' ], ['会话关联', item.sessionReliable === true ? '可靠' : item.sessionReliable === false ? '回退关联' : item.sessionSource || '—' ]]}/></InspectorSection>}
     {awaitsOperator(item) && <div className="sticky bottom-0 flex gap-2 border-t border-border bg-card p-4">

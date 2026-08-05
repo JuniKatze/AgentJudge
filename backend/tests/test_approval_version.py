@@ -97,7 +97,7 @@ async def test_auto_decision_broadcasts_carry_monotonic_versions():
     assert versions[-1] == row["version"]  # 终态广播与权威状态行一致
 
 
-async def test_ask_then_operator_decision_versions_increase():
+async def test_legacy_ask_fails_closed_with_monotonic_versions():
     store = ApprovalStateStore()
     await store.init()
     hub = _Hub()
@@ -105,12 +105,11 @@ async def test_ask_then_operator_decision_versions_increase():
         hub, _Watcher(), _Cluster(), _Rules(), _AskPolicy(), approval_store=store,
     )
     await pipeline.handle_message("host-A", "A", _request_msg("v-ask"))
-    assert await pipeline.resolve_operator_decision("v-ask", "allow", "admin") is True
 
     events = _lifecycle_events(hub, "v-ask")
-    assert [e["type"] for e in events] == [
-        "approval_request", "approval_analysis", "approval_resolved",
-    ]
+    # v2:ask 不再产生人工窗口,直接 fail-closed deny。
+    assert [e["type"] for e in events] == ["approval_request", "approval_resolved"]
+    assert events[-1]["decision"] == "deny"
     versions = _assert_strictly_increasing_versions(events)
     row = await store.get("host-A", "v-ask")
     assert versions[-1] == row["version"]

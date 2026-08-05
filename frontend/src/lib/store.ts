@@ -7,6 +7,7 @@ export interface LlmAnalysis {
   severity?: string
   confidence?: number
   askLevel?: string
+  reviewPriority?: string
   signals?: string[]
   policyAdjusted?: boolean
   watcherDecision?: string
@@ -49,6 +50,8 @@ export interface ToolEvent {
   auto?: boolean
   decidedBy?: string
   adjusted?: boolean
+  reviewPriority?: string
+  guardHits?: number
   rule?: EventRuleMeta
   ruleHit?: string
   configVersion?: string

@@ -35,6 +35,7 @@ class FakeRules:
 
 class _Decision:
     action = "allow"; adjusted = False; reason = "ok"; source = "watcher"
+    review_priority = "none"
 
 
 class FakePolicy:
