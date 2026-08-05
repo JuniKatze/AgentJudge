@@ -30,6 +30,7 @@ import type {
   SkillVersionSummary,
   SkillDiff,
   AdminUser,
+  ManualRuleInput,
 } from './types'
 import type { EventItem } from './store'
 
@@ -291,6 +292,13 @@ export function getRules(groupId?: string): Promise<RulesBundle> {
   return request(`/api/rules${qs}`)
 }
 
+export function createRuleCandidate(input: ManualRuleInput): Promise<RuleCandidate> {
+  return request('/api/rules', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
 export function startShadow(id: string, scopeId?: string): Promise<RuleCandidate> {
   return request(`/api/rules/candidates/${encodeURIComponent(id)}/shadow`, {
     method: 'POST',
@@ -410,8 +418,9 @@ export function auditExportUrl(format: 'json' | 'html', range = '24h'): string {
 
 // ── Skills ──
 
-export async function listSkills(): Promise<SkillSummary[]> {
-  const r: { skills: SkillSummary[] } = await request('/api/skills')
+export async function listSkills(hostId?: string): Promise<SkillSummary[]> {
+  const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
+  const r: { skills: SkillSummary[] } = await request(`/api/skills${qs}`)
   return r.skills
 }
 

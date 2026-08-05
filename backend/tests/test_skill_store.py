@@ -96,6 +96,20 @@ async def test_list_includes_upserted_skill(skill_store):
     assert item["scanner_version"] == "2"
 
 
+async def test_list_filters_by_active_host_deployment(skill_store):
+    await skill_store.upsert(_make_contract("host-alpha", "hash-host-a"), [], "low")
+    await skill_store.upsert(_make_contract("host-beta", "hash-host-b"), [], "high")
+    await skill_store.record_deployment("host-1", "host-alpha", "hash-host-a")
+    await skill_store.record_deployment("host-2", "host-beta", "hash-host-b")
+
+    host_one = await skill_store.list(host_id="host-1")
+    assert [item["name"] for item in host_one] == ["host-alpha"]
+    assert host_one[0]["deployment_count"] == 1
+
+    await skill_store.mark_deployment_removed("host-1", "host-alpha")
+    assert await skill_store.list(host_id="host-1") == []
+
+
 # ── 测试 5: get_by_hash ────────────────────────────────────────────────────────
 
 async def test_get_by_hash_returns_correct_skill(skill_store):

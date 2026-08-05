@@ -3,16 +3,21 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
-import { listSkills } from '../lib/api'
+import { getHosts, listSkills } from '../lib/api'
 
 const riskOrder: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 }
 
 export default function SkillReports() {
   const [query, setQuery] = useState('')
   const [risk, setRisk] = useState('')
+  const [hostId, setHostId] = useState('')
+  const { data: hosts = [] } = useQuery({
+    queryKey: ['hosts'],
+    queryFn: getHosts,
+  })
   const { data: skills = [], isLoading } = useQuery({
-    queryKey: ['skills'],
-    queryFn: listSkills,
+    queryKey: ['skills', hostId],
+    queryFn: () => listSkills(hostId || undefined),
     refetchInterval: 5000,
   })
   const filtered = useMemo(
@@ -38,6 +43,17 @@ export default function SkillReports() {
             className="w-full rounded-lg border border-border bg-surface-1 py-2 pl-9 pr-3 text-sm"
           />
         </label>
+        <select
+          value={hostId}
+          onChange={(event) => setHostId(event.target.value)}
+          aria-label="按主机筛选"
+          className="min-w-[170px] rounded-lg border border-border bg-surface-1 px-3 py-2 text-sm text-text"
+        >
+          <option value="">全部主机</option>
+          {hosts.map((host) => (
+            <option key={host.id} value={host.id}>{host.name}{host.address ? ` · ${host.address}` : ''}</option>
+          ))}
+        </select>
         <select value={risk} onChange={(event) => setRisk(event.target.value)} className="rounded-lg border border-border bg-surface-1 px-3 py-2 text-sm">
           <option value="">全部风险</option>
           <option value="critical">严重</option>
@@ -74,7 +90,11 @@ export default function SkillReports() {
             <Icon name="chevron-right" size={16} className="text-text-muted group-hover:translate-x-1 group-hover:text-accent transition-all" />
           </Link>
         ))}
-        {!isLoading && !filtered.length && <div className="py-16 text-center text-sm text-text-secondary">没有符合条件的 Skill 报告</div>}
+        {!isLoading && !filtered.length && (
+          <div className="py-16 text-center text-sm text-text-secondary">
+            {hostId ? '该主机没有符合条件的 Skill 报告' : '没有符合条件的 Skill 报告'}
+          </div>
+        )}
         {isLoading && <div className="py-16 text-center text-sm text-text-secondary">正在加载扫描结果…</div>}
       </div>
     </div>

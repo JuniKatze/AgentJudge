@@ -221,12 +221,24 @@ class RulesStore:
     @staticmethod
     def _normalise_active(row: dict) -> dict:
         row["evidence"] = _json(row.get("evidence")) or []
+        manual_entry = next(
+            (entry for entry in row["evidence"] if entry.get("type") == "manual_creation"),
+            None,
+        )
+        row["origin"] = "manual" if manual_entry else "learned"
+        row["created_by"] = str((manual_entry or {}).get("createdBy") or "")
         row["id"] = str(row["id"])
         return row
 
     @staticmethod
     def _normalise_candidate(row: dict) -> dict:
         row["evidence"] = _json(row.get("evidence")) or []
+        manual_entry = next(
+            (entry for entry in row["evidence"] if entry.get("type") == "manual_creation"),
+            None,
+        )
+        row["origin"] = "manual" if manual_entry else "learned"
+        row["created_by"] = str((manual_entry or {}).get("createdBy") or "")
         row["id"] = str(row["id"])
         return row
 
@@ -378,6 +390,91 @@ class RulesStore:
             await self._reload(conn)
         _log.info("rule candidate enqueued for group %s: %s", group_id, pattern[:60])
         return True
+
+    async def create_manual_candidate(
+        self,
+        pattern: str,
+        source_tool: str,
+        reason: str,
+        group_id: str,
+        created_by: str,
+        action: str = "deny",
+        severity: str = "high",
+    ) -> dict:
+        """Create an operator-authored rule at the governed candidate stage."""
+        pattern = str(pattern or "")
+        source_tool = str(source_tool or "*").strip() or "*"
+        reason = str(reason or "").strip()
+        group_id = str(group_id or "").strip()
+        created_by = str(created_by or "").strip()
+
+        valid, validation_error = validate_pattern(pattern)
+        if not valid:
+            messages = {
+                "empty pattern": "匹配表达式不能为空",
+                "pattern too long": "匹配表达式不能超过 1000 个字符",
+                "nested quantifier is not allowed": "匹配表达式包含可能导致性能问题的嵌套量词",
+            }
+            detail = messages.get(validation_error, validation_error)
+            if validation_error.startswith("invalid regex:"):
+                detail = f"正则表达式无效：{validation_error.removeprefix('invalid regex:').strip()}"
+            raise ValueError(detail)
+        if not reason:
+            raise ValueError("规则说明不能为空")
+        if not group_id:
+            raise ValueError("请选择用于验证规则的主机组")
+        if len(source_tool) > 100:
+            raise ValueError("工具名称不能超过 100 个字符")
+        if action not in ("deny", "ask"):
+            raise ValueError("不支持的处置动作")
+        if severity not in ("low", "medium", "high", "critical"):
+            raise ValueError("不支持的风险等级")
+
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            active = await conn.fetchrow(
+                "SELECT 1 FROM rules_active WHERE pattern=$1 AND status='active' LIMIT 1",
+                pattern,
+            )
+            peers = await conn.fetch(
+                "SELECT pattern, source_tool FROM rule_candidates "
+                "WHERE status IN ('candidate','shadow')"
+            )
+        if active or any(
+            same_candidate_key(source_tool, pattern, peer["source_tool"], peer["pattern"])
+            for peer in peers
+        ):
+            raise ValueError("相同或相似的规则已经存在")
+
+        created_at = _now()
+        created = await self.enqueue_candidate(
+            pattern=pattern,
+            source_tool=source_tool,
+            reason=reason,
+            confidence=1.0,
+            rule_type="static",
+            group_id=group_id,
+            evidence=[{
+                "type": "manual_creation",
+                "createdBy": created_by,
+                "at": created_at,
+            }],
+            action=action,
+            severity=severity,
+        )
+        if not created:
+            raise ValueError("规则未创建；相同或相似的规则可能已经存在")
+
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM rule_candidates "
+                "WHERE pattern=$1 AND source_tool=$2 AND status='candidate' "
+                "ORDER BY id DESC LIMIT 1",
+                pattern, source_tool,
+            )
+        if not row:
+            raise RuntimeError("规则已保存，但无法读取创建结果")
+        return self._normalise_candidate(dict(row))
 
     async def list_rules(self, group_id: str = "") -> dict:
         pool = await get_pool()

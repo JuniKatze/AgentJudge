@@ -26,7 +26,7 @@ const NAV_GROUPS: Array<{
     firstTo: '/supervision/approvals',
     items: [
       { to: '/supervision/approvals', label: '实时事务审批', icon: 'overview' },
-      { to: '/supervision/rules', label: '规则自学习', icon: 'rules' },
+      { to: '/supervision/rules', label: '规则学习', icon: 'rules' },
       { to: '/supervision/trial', label: '策略试运行', icon: 'bolt' },
     ],
   },
@@ -78,7 +78,7 @@ type BreadcrumbItem = { label: string; to?: string; title?: string }
 const BREAD: Record<string, BreadcrumbItem[]> = {
   '/reports/skills': [{ label: '报告' }, { label: 'Skill 报告' }],
   '/supervision/approvals': [{ label: '监管' }, { label: '实时事务审批' }],
-  '/supervision/rules': [{ label: '监管' }, { label: '规则自学习' }],
+  '/supervision/rules': [{ label: '监管' }, { label: '规则学习与治理' }],
   '/supervision/trial': [{ label: '监管' }, { label: '策略试运行' }],
   '/audit/sessions': [{ label: '审计' }, { label: '会话审计' }],
   '/settings/hosts': [{ label: '设置' }, { label: '主机' }],

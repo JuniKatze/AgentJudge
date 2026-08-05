@@ -546,6 +546,11 @@ export interface BuiltinRule {
   id: string
   pattern: string
   reason: string
+  tool_selector?: string
+  action?: 'deny' | 'ask'
+  severity?: Severity
+  mandatory?: boolean
+  version?: number
 }
 
 export interface ActiveRule extends BuiltinRule {
@@ -564,6 +569,9 @@ export interface ActiveRule extends BuiltinRule {
   version?: number
   reviewed_by?: string
   updated_at?: string
+  evidence?: Array<Record<string, unknown>>
+  origin?: 'manual' | 'learned'
+  created_by?: string
 }
 
 export interface PromotionAdvice {
@@ -619,6 +627,17 @@ export interface RuleCandidate {
   explanation?: RuleExplanation
   reviewed_by?: string
   updated_at?: string
+  origin?: 'manual' | 'learned'
+  created_by?: string
+}
+
+export interface ManualRuleInput {
+  pattern: string
+  source_tool: string
+  reason: string
+  group_id: string
+  action: 'deny' | 'ask'
+  severity: Severity
 }
 
 export interface RulesBundle {

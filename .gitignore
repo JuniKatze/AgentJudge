@@ -36,6 +36,8 @@ node_modules/
 /.aider-desk/
 
 # Local agent caches
+/.npm-cache/
+/.uv-cache/
 /.aider.tags.cache.v4/
 /.aider.input.history
 /.codewhale/

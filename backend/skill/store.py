@@ -321,13 +321,31 @@ class SkillStore:
                 return None
             return await self._assemble(conn, dict(info))
 
-    async def list(self) -> list[dict]:
-        """Return content-addressed scan summaries, newest first."""
+    async def list(self, host_id: str = "") -> list[dict]:
+        """Return content-addressed scan summaries, optionally for one host.
+
+        ``host_id`` matches active deployments of the exact Skill name and
+        package hash.  ``deployment_count`` remains the total active deployment
+        count across all hosts so filtering does not change the column's meaning.
+        """
         pool = await get_pool()
 
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
+            host_clause = ""
+            params: tuple[str, ...] = ()
+            if host_id:
+                host_clause = """
+                WHERE EXISTS (
+                    SELECT 1 FROM skill_deployments selected
+                    WHERE selected.host_id=$1
+                      AND selected.skill_name=s.skill_name
+                      AND selected.package_hash=s.package_hash
+                      AND selected.status='active'
+                )
                 """
+                params = (host_id,)
+            rows = await conn.fetch(
+                f"""
                 SELECT s.scan_id, s.skill_name AS name, s.package_hash AS hash,
                        s.risk, s.status, s.scanner_version, s.scanned_at,
                        COUNT(d.host_id)::int AS deployment_count
@@ -335,12 +353,16 @@ class SkillStore:
                 LEFT JOIN skill_deployments d
                   ON d.skill_name=s.skill_name AND d.package_hash=s.package_hash
                  AND d.status='active'
+                {host_clause}
                 GROUP BY s.scan_id
                 ORDER BY s.scan_id DESC
-                """
+                """,
+                *params,
             )
             if rows:
                 return [dict(r) for r in rows]
+            if host_id:
+                return []
             legacy = await conn.fetch(
                 "SELECT name, risk, status, hash FROM skill_info ORDER BY skill_id DESC"
             )

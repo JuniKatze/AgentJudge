@@ -1736,6 +1736,35 @@ async def get_rules(group_id: str = ""):
     return JSONResponse(rules)
 
 
+@router.post("/api/rules", tags=["Rules"], status_code=201, dependencies=[Depends(require_admin)])
+async def create_rule(request: Request):
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="请求内容不是有效的 JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="请求内容必须是对象")
+
+    group_id = str(body.get("group_id") or "").strip()
+    if not group_id or _state.registry.get_group(group_id) is None:
+        raise HTTPException(status_code=400, detail="请选择有效的验证主机组")
+
+    try:
+        rule = await _state.rules_store.create_manual_candidate(
+            pattern=body.get("pattern", ""),
+            source_tool=body.get("source_tool", "*"),
+            reason=body.get("reason", ""),
+            group_id=group_id,
+            created_by=request.state.admin["username"],
+            action=str(body.get("action") or "deny"),
+            severity=str(body.get("severity") or "high"),
+        )
+    except ValueError as exc:
+        status = 409 if "已经存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return JSONResponse(rule, status_code=201)
+
+
 @router.post("/api/rules/candidates/{candidate_id}/shadow", tags=["Rules"], dependencies=[Depends(require_admin)])
 async def shadow_candidate(candidate_id: str, request: Request):
     try:
@@ -2046,8 +2075,8 @@ async def skill_scan(request: Request):
 
 
 @router.get("/api/skills", tags=["Skills"])
-async def skill_list():
-    items = await _state.skill_store.list()
+async def skill_list(host_id: str = ""):
+    items = await _state.skill_store.list(host_id=host_id)
     return JSONResponse({"skills": items})
 
 

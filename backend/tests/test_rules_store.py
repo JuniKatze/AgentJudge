@@ -88,6 +88,39 @@ async def test_empty_pattern_rejected(store):
     assert await store.enqueue_candidate("  ", "exec", "r", 0.95, "static") is False
 
 
+async def test_manual_rule_is_created_as_governed_candidate(store):
+    row = await store.create_manual_candidate(
+        pattern=r"curl\s+.+--data",
+        source_tool="bash",
+        reason="检测命令行中的外发请求",
+        group_id="production",
+        created_by="security-admin",
+        action="ask",
+        severity="medium",
+    )
+    assert row["status"] == "candidate"
+    assert row["origin"] == "manual"
+    assert row["created_by"] == "security-admin"
+    assert row["origin_group_id"] == "production"
+    assert row["action"] == "ask"
+    assert row["severity"] == "medium"
+
+
+async def test_manual_rule_rejects_duplicate_and_invalid_input(store):
+    kwargs = {
+        "pattern": r"secret\s*=",
+        "source_tool": "*",
+        "reason": "检测明文凭据赋值",
+        "group_id": "production",
+        "created_by": "admin",
+    }
+    await store.create_manual_candidate(**kwargs)
+    with pytest.raises(ValueError, match="已经存在"):
+        await store.create_manual_candidate(**kwargs)
+    with pytest.raises(ValueError, match="正则表达式无效"):
+        await store.create_manual_candidate(**{**kwargs, "pattern": "(["})
+
+
 # ── Dedup across tiers ──
 
 async def test_dedup_against_active(store):
