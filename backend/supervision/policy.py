@@ -112,6 +112,9 @@ class Policy:
         reason = str(verdict.get("reason", "") or "")
         signals = set(verdict.get("signals", []) or [])
         review_priority = str(verdict.get("review_priority", "none")).lower()
+        if review_priority not in PRIORITY_RANK:
+            # L2: 未知优先级按 routine 兜底,避免"不 deny 也不送审"。
+            review_priority = "routine"
         cfg = self._normalize(cfg) if cfg is not None else self._cfg
         guard_ask_hits = int(verdict.get("guard_ask_hits") or 0)
         session_allow = bool(verdict.get("session_allow"))

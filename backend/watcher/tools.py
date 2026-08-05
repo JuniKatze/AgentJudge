@@ -15,6 +15,7 @@ v2 将线性审核流程中的部分审批节点扁平化为 watcher agent 可�
 
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Coroutine, Optional
 
 from .history import SessionHistory
@@ -72,11 +73,8 @@ class WatcherTools:
         self._args = args
         self._args_text = ""
         if isinstance(args, dict):
-            self._args_text = str(
-                args.get("command") or args.get("url")
-                or args.get("path") or args.get("prompt")
-                or args
-            )
+            # M6: 与 pipeline/_args_text 一致,使用完整参数 JSON。
+            self._args_text = json.dumps(args, ensure_ascii=False)
         elif args is not None:
             self._args_text = str(args)
         self._intent = intent or ""
@@ -279,9 +277,11 @@ class WatcherTools:
 
     async def dispatch(self, name: str, arguments: dict) -> str:
         """agent 循环执行工具时的统一入口。"""
-        fn = getattr(self, name, None)
-        if fn is None:
+        # 显式白名单:只暴露四个调查工具,防止 agent 被注入诱导调用 bind() 等
+        # 内部方法伪造守卫上下文(H3)。
+        if name not in {"check_rules", "check_contract", "check_dataflow", "get_session_context"}:
             return f"[工具] 未知工具: {name}"
+        fn = getattr(self, name, None)
         try:
             if arguments:
                 return await fn(**arguments)

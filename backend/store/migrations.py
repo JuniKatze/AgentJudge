@@ -132,6 +132,12 @@ MIGRATIONS: list[tuple[str, str]] = [
         ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS agent_trace JSONB NOT NULL DEFAULT '[]'::jsonb;
         """,
     ),
+    (
+        "2026-08-05-tool-calls-confidence-double",
+        """
+        ALTER TABLE tool_calls ALTER COLUMN confidence TYPE DOUBLE PRECISION;
+        """,
+    ),
 ]
 
 

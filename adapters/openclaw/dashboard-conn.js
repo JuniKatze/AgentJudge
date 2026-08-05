@@ -20,6 +20,22 @@ export function registerDashboardConn(api) {
         return true;
       },
       handleUpgrade: (req, socket, head) => {
+        // C2: 只接受携带正确 Bearer token 的合法 Backend 连接。
+        // token 来源:插件配置 authToken,或环境变量 POINTER_AUTH_TOKEN。
+        const expectedToken = (
+          (api.config && api.config.authToken)
+          || process.env.POINTER_AUTH_TOKEN
+          || ""
+        ).trim();
+        const header = String(req.headers.authorization || "");
+        if (!expectedToken || header !== `Bearer ${expectedToken}`) {
+          api.logger.warn("[pointer] dashboard connection rejected: missing/invalid auth token");
+          socket.write(
+            "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"
+          );
+          socket.destroy();
+          return;
+        }
         wss.handleUpgrade(req, socket, head, (ws) => {
           const connId = ++state.nextConnId;
           dashboards.set(connId, ws);

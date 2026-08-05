@@ -88,7 +88,7 @@ class ReviewStore:
                 "reason=EXCLUDED.reason, severity=EXCLUDED.severity, "
                 "confidence=EXCLUDED.confidence, agent_trace=EXCLUDED.agent_trace, "
                 "precontext=EXCLUDED.precontext, due_at=EXCLUDED.due_at, "
-                "state='pending'",
+                "state='pending' WHERE review_items.state='pending'",
                 tool_call_id, host_id, session_id, priority, decision,
                 (reason or "")[:2000], severity, max(0.0, min(1.0, float(confidence))),
                 json.dumps(agent_trace or [], ensure_ascii=False, default=str),

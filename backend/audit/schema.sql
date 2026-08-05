@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     rule_hit         TEXT,
     watcher_decision TEXT,
     severity         TEXT,
-    confidence       REAL,
+    confidence       DOUBLE PRECISION,
     watcher_reason   TEXT,
     watcher_reasoning TEXT,
     final_action     TEXT,
@@ -42,6 +42,7 @@ ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS config_version TEXT;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS rule_versions JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS review_priority TEXT NOT NULL DEFAULT '';
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS agent_trace JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tool_calls ALTER COLUMN confidence TYPE DOUBLE PRECISION;
 ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS hmac_version INTEGER NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id);
 DROP INDEX IF EXISTS idx_tool_calls_session_seq;

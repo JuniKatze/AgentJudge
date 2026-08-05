@@ -14,6 +14,11 @@
         "maximum": 20000,
         "default": 20000
       },
+      "authToken": {
+        "type": "string",
+        "description": "Bearer token Backend 连接 /pointer 时必须携带(与主机注册 token 保持一致);也支持 POINTER_AUTH_TOKEN 环境变量",
+        "default": ""
+      },
       "skillsDir": {
         "type": "string",
         "description": "Optional highest-priority Skill root to synchronize to AgentJudge"

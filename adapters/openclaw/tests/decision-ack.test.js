@@ -22,10 +22,51 @@ function connectDashboard() {
   const originalUpgrade = wss.handleUpgrade;
   wss.handleUpgrade = (_req, _socket, _head, callback) => callback(ws);
   registerDashboardConn(api);
-  route.handleUpgrade({}, {}, null);
+  process.env.POINTER_AUTH_TOKEN = "test-token";
+  route.handleUpgrade(
+    { headers: { authorization: "Bearer test-token" } },
+    {},
+    null,
+  );
+  delete process.env.POINTER_AUTH_TOKEN;
   wss.handleUpgrade = originalUpgrade;
   return ws;
 }
+
+test("C2: connection without matching token is rejected", () => {
+  dashboards.clear();
+  pending.clear();
+  terminalDecisions.clear();
+  state.registered = false;
+
+  let route;
+  const api = { logger: { info() {}, warn() {} }, registerHttpRoute(value) { route = value; } };
+  registerDashboardConn(api);
+  let destroyed = 0;
+  let written = "";
+  const socket = {
+    write(chunk) { written += chunk; },
+    destroy() { destroyed += 1; },
+  };
+  const originalUpgrade = wss.handleUpgrade;
+  wss.handleUpgrade = () => { throw new Error("must not upgrade"); };
+  process.env.POINTER_AUTH_TOKEN = "secret";
+  route.handleUpgrade({ headers: {} }, socket, null);
+  delete process.env.POINTER_AUTH_TOKEN;
+  wss.handleUpgrade = originalUpgrade;
+
+  assert.equal(destroyed, 1);
+  assert.match(written, /401/);
+  assert.equal(dashboards.size, 0);
+});
+
+test("C1: broadcast with non-serializable params fails closed (returns 0)", () => {
+  dashboards.clear();
+  const ws = { OPEN: 1, readyState: 1, send() { throw new Error("must not send"); }, close() {} };
+  dashboards.set(1, ws);
+  assert.equal(broadcast({ type: "approval_request", params: { big: 10n } }), 0);
+  dashboards.clear();
+});
 
 test("terminal outcome is idempotent across ACK loss and new decision IDs", () => {
   dashboards.clear();

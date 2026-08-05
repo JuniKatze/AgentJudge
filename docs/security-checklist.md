@@ -11,7 +11,7 @@
 | 1.2 | 密码不以明文落盘/落环境变量 | 密码 scrypt 哈希；推荐交互式初始化而非 `.env` |
 | 1.3 | 登录失败有防护 | 连续失败触发 429 限流（`auth_login`），失败事件入审计（`auth_events`） |
 | 1.4 | 会话可撤销、退出即失效 | 点右上角"退出"后旧 Cookie 立即 401 |
-| 1.5 | 会话 Cookie 安全属性 | HttpOnly、SameSite=Strict，仅 HTTPS 下发 |
+| 1.5 | 会话 Cookie 安全属性 | HttpOnly、SameSite=Strict；HTTPS 或 `AGENTJUDGE_COOKIE_SECURE=1` 时带 Secure |
 | 1.6 | 未认证不可访问任何管理接口 | 除 `/login`、`/approve/*` 与静态资源外均需会话 |
 
 ## 2. 传输与网络
@@ -54,6 +54,8 @@
 | 5.3 | 无人值守宽限与合格审批人判断生效 | `ops.noViewerGraceSeconds`（默认 20s）；只登录审计只读账户不能阻止拒绝，分组事件只接受该组审批人或管理员 |
 | 5.4 | 审批持久化与对账 | 重启 Backend 后待审批可恢复、未确认裁决幂等重放（自检"未确认裁决"） |
 | 5.5 | 阻断规则不可被 LLM 放宽 | 地板原则：确定性 deny 先于 Watcher 生效 |
+| 5.6 | Pointer 通道认证 | `/pointer` WebSocket 校验 `Authorization: Bearer`（插件 authToken/POINTER_AUTH_TOKEN）；非法连接拒绝并销毁 |
+| 5.7 | 强制规则例外免疫 | mandatory 规则不能创建例外；`effective_rules` 不因例外剔除强制规则 |
 
 ## 6. 审计与合规
 

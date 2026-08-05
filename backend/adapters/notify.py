@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 import smtplib
 from email.header import Header
 from email.mime.text import MIMEText
@@ -91,7 +92,8 @@ async def _send_email(cfg: dict, message: dict) -> None:
                 smtp.sendmail(from_addr, recipients, mail.as_string())
         else:
             with smtplib.SMTP(host, port, timeout=10) as smtp:
-                smtp.starttls()
+                # H4: STARTTLS 必须校验证书,否则 MITM 可截获签名审批令牌。
+                smtp.starttls(context=ssl.create_default_context())
                 if username:
                     smtp.login(username, password)
                 smtp.sendmail(from_addr, recipients, mail.as_string())

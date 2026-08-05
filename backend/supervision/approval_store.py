@@ -137,7 +137,8 @@ class ApprovalStateStore:
                 host_id, tool_call_id,
             )
             from_state = str(current["state"] if current else "")
-            if current and from_state in TERMINAL_STATES and to_state not in TERMINAL_STATES:
+            # M4: 终态不可被任何迟到消息重开或覆盖(closed→closed / closed→failed 均拒绝)。
+            if current and from_state in TERMINAL_STATES:
                 return self._normalise(dict(current))
             version = int(current["version"] if current else 0) + 1
             row = await conn.fetchrow(

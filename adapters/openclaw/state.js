@@ -67,7 +67,14 @@ export const runtimeIdentity = (() => {
 
 // ── Helper: broadcast a payload to all connected dashboards ──
 export function broadcast(payload) {
-  const str = JSON.stringify({ protocolVersion: 1, ...payload });
+  // JSON.stringify 对 BigInt/循环引用/toJSON 抛错等攻击性参数单独兜底:
+  // 序列化失败视为"没有可送达的连接",由调用方 fail-closed 拒绝,绝不逃逸成放行。
+  let str;
+  try {
+    str = JSON.stringify({ protocolVersion: 1, ...payload });
+  } catch {
+    return 0;
+  }
   let sent = 0;
   for (const [connId, ws] of dashboards) {
     if (ws.readyState === ws.OPEN) {

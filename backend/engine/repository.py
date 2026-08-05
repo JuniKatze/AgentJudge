@@ -271,6 +271,9 @@ class RulesStore:
 
     def _excepted(self, rule: dict, group_id: str) -> bool:
         """规则例外：全局例外或命中主机组/规则自身范围的例外使其不生效。"""
+        # 强制规则是安全地板,任何例外都不能使其失效(DESIGN §6.2)。
+        if bool(rule.get("mandatory")):
+            return False
         rule_id = int(rule.get("id") or 0)
         for exc in self._exceptions:
             if int(exc.get("rule_id") or 0) != rule_id:
@@ -699,12 +702,14 @@ class RulesStore:
         scope_type = scope_type if scope_type in ("global", "group") else "group"
         pool = await get_pool()
         async with pool.acquire() as conn:
-            exists = await conn.fetchval(
-                "SELECT 1 FROM rules_active WHERE id=$1 AND status='active'",
+            row = await conn.fetchrow(
+                "SELECT mandatory FROM rules_active WHERE id=$1 AND status='active'",
                 int(rule_id),
             )
-            if not exists:
+            if row is None:
                 return None
+            if bool(row["mandatory"]):
+                raise ValueError("强制规则不允许创建例外")
             row = await conn.fetchrow(
                 "INSERT INTO rule_exceptions "
                 "(rule_id,scope_type,scope_id,reason,expires_at,created_by,created_at) "

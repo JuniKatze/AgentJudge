@@ -82,6 +82,18 @@ async def test_terminal_approval_cannot_be_reopened_by_late_message():
     assert row["state"] == "closed"
 
 
+async def test_terminal_cannot_be_overwritten_by_another_terminal():
+    """M4: closed→closed / closed→failed 的迟到消息不得覆盖终态。"""
+    store = ApprovalStateStore()
+    await store.init()
+    await store.transition("host-a", "call-t", "received")
+    await store.transition("host-a", "call-t", "closed", outcome="deny", reason="first")
+    again = await store.transition("host-a", "call-t", "closed", outcome="allow", reason="late")
+    assert again["state"] == "closed" and again["outcome"] == "deny"
+    failed = await store.transition("host-a", "call-t", "failed", reason="late")
+    assert failed["state"] == "closed"
+
+
 async def test_reserve_rejects_call_id_collision_across_hosts():
     store = ApprovalStateStore()
     await store.init()

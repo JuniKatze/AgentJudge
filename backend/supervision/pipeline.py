@@ -909,15 +909,21 @@ class ApprovalPipeline:
 
     async def extend_operator_window(
         self, tool_call_id: str, extra_seconds: int = 30,
-        operator: str = "", role: str = "",
+        operator: str = "", role: str = "", operator_id: str = "",
     ) -> bool:
         """给待审批事件延长人工窗口（有上限），并广播新截止时间。"""
         ask_info = await self._pending_asks.get(tool_call_id)
         if ask_info is None:
             return False
         approvers = ask_info.get("_approvers") or []
-        if role != "admin" and approvers and operator not in approvers:
-            return False
+        approver_ids = [str(value) for value in (ask_info.get("_approver_ids") or [])]
+        if role != "admin":
+            # M12: v2 approverIds 优先;旧 approvers 名单仅兼容。
+            if approver_ids:
+                if str(operator_id or "") not in approver_ids:
+                    return False
+            elif approvers and operator not in approvers:
+                return False
         host_id = str(ask_info.get("host_id") or "")
         remaining = max(0.0, float(ask_info.get("_deadline_mono") or 0) - time.monotonic())
         new_timeout = min(
@@ -1170,12 +1176,12 @@ class ApprovalPipeline:
                 analysis_event = row.get("analysis_event") or {}
                 if request_event:
                     await self._hub.broadcast({
-                        **request_event,
+                        **self._mask_event(request_event),
                         **self._version_field(host_id, tool_call_id),
                     })
                 if analysis_event:
                     analysis_event = {
-                        **analysis_event,
+                        **self._mask_event(analysis_event),
                         "operatorDeadlineAt": deadline_text or None,
                         "operatorWindowExtended": True,
                         **self._version_field(host_id, tool_call_id),
@@ -1811,7 +1817,9 @@ class ApprovalPipeline:
         def note_decision(action: str, stage: str, reason: str,
                           detail: dict | None = None) -> None:
             nonlocal final
-            if final is None:
+            # M5: v2 中 ask 不再是终态——确定性 ask 只进 PreContext 交 watcher,
+            # 只有 allow/deny 才会冻结试运行终态。
+            if final is None and action != "ask":
                 final = {"action": action, "decided_by": stage, "reason": reason}
                 if detail is not None:
                     final["detail"] = detail

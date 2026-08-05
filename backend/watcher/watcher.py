@@ -372,7 +372,8 @@ class Watcher:
 
         args_str = ""
         if isinstance(args, dict):
-            args_str = str(args.get("command") or args.get("url") or json.dumps(args, ensure_ascii=False))
+            # M6: 研判必须看到完整参数(script/argv/env 等),不能只投影 command/url。
+            args_str = json.dumps(args, ensure_ascii=False)
         elif args is not None:
             args_str = str(args)
 

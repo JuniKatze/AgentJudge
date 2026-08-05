@@ -175,6 +175,9 @@ docker run --read-only --tmpfs /tmp --user 10001:10001 \
    `openclaw-plugin-pointer`；加载方式按所用 Agent 运行时版本的本地插件安装命令）。
    安装后 Gateway 会暴露 `ws://<agent-host>/pointer` 端点。生产在管理端登记完整的
    `wss://<agent-host>:<port>/pointer` URI；私有 PKI/mTLS 变量见 §3.3。
+   为 Pointer 插件配置 `authToken`（或环境变量 `POINTER_AUTH_TOKEN`），值必须与
+   管理端登记该主机时使用的 Token 一致——Backend 连接 `/pointer` 会携带
+   `Authorization: Bearer <token>`，插件只接受匹配的连接。
 3. 可选插件参数（在适配插件配置中设置）：
    - `approvalTimeoutMs`：初始自动研判时限，默认 20000ms（上限 20000）。
    - `skillsDir`：额外 Skill 根目录（最高优先级）。

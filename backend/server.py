@@ -114,7 +114,8 @@ async def _request_session(request: Request, touch: bool = True) -> dict | None:
 def _set_session_cookie(response: Response, request: Request, token: str) -> None:
     # Uvicorn applies proxy headers only from trusted proxy addresses.  Use the
     # resulting request scheme instead of trusting a client-supplied header.
-    secure = request.url.scheme == "https"
+    # H5: 生产强制 TLS;本地 HTTP 开发可通过 AGENTJUDGE_COOKIE_SECURE=1 显式开启。
+    secure = request.url.scheme == "https" or os.environ.get("AGENTJUDGE_COOKIE_SECURE") == "1"
     response.set_cookie(
         _SESSION_COOKIE, token, max_age=12 * 60 * 60,
         httponly=True, secure=secure, samesite="strict", path="/",
@@ -1490,6 +1491,7 @@ async def extend_approval_window(tool_call_id: str, request: Request):
         tool_call_id, extra,
         operator=admin.get("username", ""),
         role=admin.get("role", ""),
+        operator_id=str(admin.get("userId") or ""),
     )
     if not ok:
         raise HTTPException(status_code=404, detail="待审批事件不存在或已处理")
@@ -1950,14 +1952,18 @@ async def create_rule_exception(rule_id: str, request: Request):
     except Exception:
         body = {}
     body = body if isinstance(body, dict) else {}
-    row = await _state.rules_store.create_exception(
-        rule_id,
-        scope_type=str(body.get("scope_type") or "group"),
-        scope_id=str(body.get("scope_id") or ""),
-        reason=str(body.get("reason") or ""),
-        expires_at=str(body.get("expires_at") or ""),
-        actor=request.state.admin["username"],
-    )
+    try:
+        row = await _state.rules_store.create_exception(
+            rule_id,
+            scope_type=str(body.get("scope_type") or "group"),
+            scope_id=str(body.get("scope_id") or ""),
+            reason=str(body.get("reason") or ""),
+            expires_at=str(body.get("expires_at") or ""),
+            actor=request.state.admin["username"],
+        )
+    except ValueError as exc:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Active rule not found")

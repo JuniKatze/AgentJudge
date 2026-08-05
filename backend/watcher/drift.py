@@ -116,6 +116,10 @@ def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
         # 中段 LLM 漂移:保持 allow,但审查优先级至少 urgent。
         if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
             priority = "urgent"
+    if action == "allow" and "drift_suppressed" in signals:
+        # M8: LLM 把已点亮的确定性预信号压下仍判 allow → 至少 urgent 复核。
+        if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
+            priority = "urgent"
 
     out["decision"] = action
     # 缺省优先级:deny → 至少 routine(与 policy 一致,policy 会再收紧)。

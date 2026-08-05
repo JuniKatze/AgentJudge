@@ -16,7 +16,7 @@ from supervision.review_store import ReviewStore
 _ALL_TABLES = [
     "approval_state_changes", "approval_states", "approval_reviews",
     "decision_deliveries", "tool_calls", "sessions", "model_runs", "dataflow_edges",
-    "alerts", "audit_tips", "eval_runs", "review_items",
+    "alerts", "audit_tips", "eval_runs", "review_items", "pending_asks",
     "rules_active", "rule_candidates",
     "agents", "agent_groups", "setting_changes",
     "credential_changes", "system_credentials",

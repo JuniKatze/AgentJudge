@@ -86,6 +86,8 @@ def test_fold_flags_injection_when_llm_suppresses_presignal():
         DriftResult(0.6, ["say_do_mismatch"]),
     )
     assert "drift_suppressed" in out["signals"]
+    # M8: 确定性预信号被压下仍判 allow → 至少 urgent 复核。
+    assert out["review_priority"] == "urgent"
 
 
 def test_fold_high_drift_auto_denies_in_v2():

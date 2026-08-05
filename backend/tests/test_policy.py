@@ -151,6 +151,13 @@ def test_legacy_ask_is_rejected_as_fallback():
     assert d.review_priority == "critical"
 
 
+def test_unknown_review_priority_defaults_to_routine():
+    """L2: 未知 review_priority 按 routine 兜底,避免不 deny 也不送审。"""
+    d = Policy().arbitrate({**verdict("allow", "low", 0.9), "review_priority": "high"})
+    assert d.action == "allow"
+    assert d.review_priority == "routine"
+
+
 # ── 两层 Decision 模型命名对齐 ───────────────────────────────────────────────
 
 def test_supervision_decision_exposes_decision_alias():

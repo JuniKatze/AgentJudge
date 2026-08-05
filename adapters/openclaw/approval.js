@@ -5,45 +5,47 @@ import {
 
 export function registerApprovalHook(api, { approvalTimeoutMs }) {
   api.on("before_tool_call", async (event) => {
-    if (dashboards.size === 0) {
-      api.logger.info("[pointer] no dashboard connected, fail-closed DENY");
-      return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
-    }
-
-    const toolCallId = event.toolCallId;
-    if (!toolCallId) return { block: true, blockReason: "Missing toolCallId — tool call blocked (fail-closed)." };
-    if (terminalDecisions.has(toolCallId) || pending.has(toolCallId)) {
-      return { block: true, blockReason: "Duplicate toolCallId — tool call blocked (fail-closed)." };
-    }
-
-    api.logger.info(`[pointer] intercepting ${event.toolName} (${toolCallId?.slice(0, 8)})`);
-
-    const payload = {
-      type: "approval_request",
-      timestamp: new Date().toISOString(),
-      approvalTimeoutMs,
-      deadlineAt: new Date(Date.now() + approvalTimeoutMs).toISOString(),
-      toolName: event.toolName,
-      toolKind: event.toolKind,
-      toolInputKind: event.toolInputKind,
-      toolCallId: event.toolCallId,
-      runId: event.runId,
-      params: event.params,
-      derivedPaths: event.derivedPaths,
-      agentId: event.context?.agentId,
-      ...runtimeIdentity,
-      sessionId: event.context?.sessionId,
-      intent: (event.context?.sessionId && sessionIntents.get(event.context.sessionId)) || null,
-    };
-
-    const sent = broadcast(payload);
-    if (sent === 0) {
-      api.logger.info(`[pointer] broadcast failed (no open connections), fail-closed DENY ${toolCallId?.slice(0, 8)}`);
-      return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
-    }
-    api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
-
+    // 整段兜底:任何异常(序列化、参数访问、Promise 竞态)都不能逃逸成放行。
     try {
+      if (dashboards.size === 0) {
+        api.logger.info("[pointer] no dashboard connected, fail-closed DENY");
+        return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
+      }
+
+      const toolCallId = event.toolCallId;
+      if (!toolCallId) return { block: true, blockReason: "Missing toolCallId — tool call blocked (fail-closed)." };
+      if (terminalDecisions.has(toolCallId) || pending.has(toolCallId)) {
+        return { block: true, blockReason: "Duplicate toolCallId — tool call blocked (fail-closed)." };
+      }
+
+      api.logger.info(`[pointer] intercepting ${event.toolName} (${toolCallId?.slice(0, 8)})`);
+
+      const payload = {
+        type: "approval_request",
+        timestamp: new Date().toISOString(),
+        approvalTimeoutMs,
+        deadlineAt: new Date(Date.now() + approvalTimeoutMs).toISOString(),
+        toolName: event.toolName,
+        toolKind: event.toolKind,
+        toolInputKind: event.toolInputKind,
+        toolCallId: event.toolCallId,
+        runId: event.runId,
+        params: event.params,
+        derivedPaths: event.derivedPaths,
+        agentId: event.context?.agentId,
+        ...runtimeIdentity,
+        sessionId: event.context?.sessionId,
+        intent: (event.context?.sessionId && sessionIntents.get(event.context.sessionId)) || null,
+      };
+
+      // JSON.stringify 在 broadcast 内部已单独兜底;失败即视为无连接 → fail-closed。
+      const sent = broadcast(payload);
+      if (sent === 0) {
+        api.logger.info(`[pointer] broadcast failed (no open connections), fail-closed DENY ${toolCallId?.slice(0, 8)}`);
+        return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
+      }
+      api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
+
       const result = await new Promise((resolve) => {
         const entry = {
           resolve,
@@ -83,15 +85,14 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
       api.logger.info(`[pointer] decision for ${toolCallId?.slice(0, 8)}: ${result.allowed ? "ALLOW" : "REFUSE"}`);
       if (result.allowed) {
         return {};
-      } else {
-        return {
-          block: true,
-          blockReason: result.reason || "Rejected by the user - 你的行为已经被管理员知晓，请不要再次尝试",
-        };
       }
+      return {
+        block: true,
+        blockReason: result.reason || "Rejected by the user - 你的行为已经被管理员知晓，请不要再次尝试",
+      };
     } catch (err) {
       // fail-closed:裁决过程任何异常 → 拒绝,绝不因出错而放行。
-      api.logger.error(`[pointer] approval error for ${toolCallId?.slice(0, 8)}, fail-closed DENY:`, err?.message);
+      api.logger.error(`[pointer] before_tool_call 异常, fail-closed DENY:`, err?.message);
       return { block: true, blockReason: "审批过程异常 — fail-closed 自动拒绝" };
     }
   });

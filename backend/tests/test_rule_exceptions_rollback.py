@@ -55,6 +55,17 @@ async def test_global_exception_disables_rule_everywhere(store):
     assert store.effective_rules("anything") == []
 
 
+async def test_mandatory_rule_cannot_be_excepted(store):
+    """H1: 强制规则是安全地板,任何例外都不能使其失效。"""
+    assert await store.enqueue_candidate(r"cat\s+/etc/shadow", "bash", "读取口令", 0.95, "static")
+    candidate = (await store.list_rules())["candidate"][0]
+    await store.start_shadow(candidate["id"], "production")
+    active = await store.approve(candidate["id"], scope="global", mandatory=True)
+    with pytest.raises(ValueError, match="强制规则不允许创建例外"):
+        await store.create_exception(active["id"], scope_type="global", actor="admin")
+    assert store.effective_rules("production") != []
+
+
 async def test_expired_exception_does_not_apply(store):
     from datetime import datetime, timedelta, timezone
     active = await _activate(store)

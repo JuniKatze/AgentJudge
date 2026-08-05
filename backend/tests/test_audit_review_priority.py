@@ -45,3 +45,18 @@ async def test_record_defaults_empty_for_missing_fields():
     assert decision["payload"].get("review_priority", "") == ""
     verify = await store.verify_integrity()
     assert verify["ok"] is True
+
+
+async def test_confidence_float32_boundary_verifies():
+    """M2: confidence 用 DOUBLE PRECISION 存储后,float64/float32 舍入边界不再产生假篡改。"""
+    store = AuditStore()
+    await store.init()
+    await store.record({
+        "session_id": "s-rp3", "host_id": "h", "ts": "2026-08-05T00:00:00+00:00",
+        "tool_name": "bash", "args": "ls",
+        "confidence": 0.1234565,
+        "final_action": "allow", "final_reason": "ok", "decided_by": "watcher",
+        "review_priority": "none",
+    })
+    verify = await store.verify_integrity()
+    assert verify["ok"] is True

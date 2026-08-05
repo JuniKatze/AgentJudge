@@ -66,6 +66,9 @@
       },
       "pointer": {
         "enabled": true,
+        "config": {
+          "authToken": "CHANGE_ME_主机注册token"
+        },
         "hooks": {
           "allowConversationAccess": true
         }
