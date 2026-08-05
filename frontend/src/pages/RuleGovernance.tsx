@@ -45,7 +45,7 @@ const severityLabel: Record<Severity, string> = {
   critical: '严重',
 }
 
-const actionLabel = { deny: '拦截', ask: '人工确认' } as const
+const actionLabel = { deny: '拦截', ask: '复核（交 Watcher）' } as const
 
 const adviceMeta: Record<PromotionAdvice['recommendation'], { label: string; className: string }> = {
   promote: { label: '建议晋升', className: 'border-signal-green/40 text-signal-green' },

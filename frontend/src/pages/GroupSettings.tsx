@@ -20,7 +20,7 @@ export default function GroupSettings() {
   const [model, setModel] = useState('')
   const [timeout, setTimeoutValue] = useState('')
   const [enabled, setEnabled] = useState<OverrideMode>('inherit')
-  const [fallback, setFallback] = useState('inherit')
+  const [fallbackPriority, setFallbackPriority] = useState('inherit')
   const [maxSeverity, setMaxSeverity] = useState('inherit')
   const [minConfidence, setMinConfidence] = useState('')
   const [approverIds, setApproverIds] = useState<string[]>([])
@@ -35,7 +35,7 @@ export default function GroupSettings() {
     setModel(String(cfg?.watcher?.model || ''))
     setTimeoutValue(cfg?.watcher?.timeout == null ? '' : String(cfg.watcher.timeout))
     setEnabled(cfg?.watcher?.enabled == null ? 'inherit' : cfg.watcher.enabled ? 'on' : 'off')
-    setFallback(cfg?.policy?.fallbackAction == null ? 'inherit' : String(cfg.policy.fallbackAction))
+    setFallbackPriority(cfg?.policy?.fallbackPriority == null ? 'inherit' : String(cfg.policy.fallbackPriority))
     setMaxSeverity(cfg?.policy?.maxAutoAllowSeverity == null ? 'inherit' : String(cfg.policy.maxAutoAllowSeverity))
     setMinConfidence(cfg?.policy?.minAllowConfidence == null ? '' : String(cfg.policy.minAllowConfidence))
     if (Array.isArray(cfg?.approverIds)) {
@@ -60,10 +60,10 @@ export default function GroupSettings() {
     const policy = {
       ...((group.config.policy as Record<string, unknown> | undefined) || {}),
     }
-    delete policy.fallbackAction
+    delete policy.fallbackPriority
     delete policy.maxAutoAllowSeverity
     delete policy.minAllowConfidence
-    if (fallback !== 'inherit') policy.fallbackAction = fallback
+    if (fallbackPriority !== 'inherit') policy.fallbackPriority = fallbackPriority
     if (maxSeverity !== 'inherit') policy.maxAutoAllowSeverity = maxSeverity
     if (minConfidence) policy.minAllowConfidence = Number(minConfidence)
     if (Object.keys(policy).length) next.policy = policy
@@ -97,7 +97,7 @@ export default function GroupSettings() {
             <div>
               {isAdmin && (
                 <div className="mb-5">
-                  <h4 className="mb-3 text-xs font-semibold text-text-secondary">审批人（可处理本组待审批）</h4>
+                  <h4 className="mb-3 text-xs font-semibold text-text-secondary">审批人（兼容：处理本组遗留待审批）</h4>
                   <div className="flex flex-wrap gap-2">
                     {users.filter((u) => u.role === 'approver' || u.role === 'admin').map((u) => (
                       <label key={u.userId} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${approverIds.includes(String(u.userId)) ? 'border-primary/40 bg-primary-pale text-primary' : 'border-border text-text-secondary'}`}>
@@ -137,11 +137,13 @@ export default function GroupSettings() {
                 </select>
               </label>
               <label className="text-xs text-text-secondary">
-                <span className="mb-2 block">Watcher 不可用时</span>
-                <select value={fallback} onChange={(event) => setFallback(event.target.value)} className="field">
-                  <option value="inherit">继承系统（{systemConfig?.policy.fallbackAction === 'deny' ? '拒绝' : '转人工'}）</option>
-                  <option value="ask">转人工</option>
-                  <option value="deny">拒绝</option>
+                <span className="mb-2 block">Watcher 失败时复核优先级</span>
+                <select value={fallbackPriority} onChange={(event) => setFallbackPriority(event.target.value)} className="field">
+                  <option value="inherit">继承系统（{systemConfig?.policy.fallbackPriority || 'critical'}）</option>
+                  <option value="critical">critical（即时 on-call）</option>
+                  <option value="urgent">urgent（1h 内）</option>
+                  <option value="routine">routine（24h 内）</option>
+                  <option value="none">none（不复核）</option>
                 </select>
               </label>
               <label className="text-xs text-text-secondary">

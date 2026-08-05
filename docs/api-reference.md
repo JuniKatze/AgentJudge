@@ -102,7 +102,7 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 
 ### GET /api/reviews?priority=&limit=
 事后审计队列（v2）：列出 `state=pending` 的待复核调用，按
-critical → urgent → routine 与截止时间排序。需要 `admin`/`approver` 角色。
+critical → urgent → routine 与截止时间排序。需要 `admin`/`approver`/`auditor` 角色。
 
 响应：
 
@@ -128,7 +128,8 @@ critical → urgent → routine 与截止时间排序。需要 `admin`/`approver
 ```
 
 `resolution ∈ {confirmed, rejected, false_positive, suggest_rule}`；成功返回
-`{"ok": true, "review": {...}}`，已处理/不存在返回 404。需要 `admin`/`approver` 角色。
+`{"ok": true, "review": {...}}`，已处理/不存在返回 404。需要
+`admin`/`approver`/`auditor` 角色。
 
 ## 用户管理（仅管理员）
 

@@ -8,7 +8,7 @@ const sevBorder = (s?: string) => s === 'high' || s === 'critical' ? 'border-l-2
 
 const DECIDED: Record<string, { label: string; cls: string }> = {
   rules: { label: '规则', cls: 'text-signal-red' }, watcher: { label: 'AI', cls: 'text-accent' },
-  policy: { label: '策略', cls: 'text-signal-amber' }, operator: { label: '人工', cls: 'text-text' },
+  policy: { label: '策略', cls: 'text-signal-amber' }, operator: { label: '人工(兼容)', cls: 'text-text' },
   scanner: { label: '扫描', cls: 'text-signal-red' }, dataflow: { label: '数据流', cls: 'text-accent' },
   contract: { label: '契约', cls: 'text-accent' }, honeytoken: { label: '诱捕', cls: 'text-signal-red' },
   operator_logout: { label: '退出保护', cls: 'text-signal-red' },
@@ -42,7 +42,7 @@ export function ToolCallCard({ ev, onDecision }: { ev: ToolEvent; onDecision?: (
             {ev.status === 'pending' && <span className="text-[11px] font-semibold text-signal-amber animate-dot-pulse">待分析</span>}
             {ev.status === 'analyzed' && ev.analysis && (
               <span className={`text-[11px] font-semibold ${ev.analysis.decision === 'deny' ? 'text-signal-red' : ev.analysis.decision === 'ask' ? 'text-signal-amber' : 'text-signal-green'}`}>
-                {ev.analysis.decision === 'allow' ? 'AI:放行' : ev.analysis.decision === 'deny' ? 'AI:拒绝' : 'AI:需人工'}
+                {ev.analysis.decision === 'allow' ? 'AI:放行' : ev.analysis.decision === 'deny' ? 'AI:拒绝' : 'AI:需复核'}
               </span>
             )}
             {ev.status === 'resolved' && ev.decision === 'allow' && <span className="text-[11px] font-semibold text-signal-green">已放行</span>}

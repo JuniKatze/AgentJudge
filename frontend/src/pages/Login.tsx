@@ -108,7 +108,7 @@ export default function Login() {
               <span className="login-headline-plain">工具执行之前，</span>
               <span className="login-headline-art">先经过<em>监管边界</em>。</span>
             </h1>
-            <p className="login-lead">工具调用在执行前进入监管流程，必要时等待人工审批；决策应用后保留事件与审计记录。</p>
+            <p className="login-lead">工具调用在执行前进入监管流程，由 Watcher Agent 自动裁决；需要复核的调用进入审计队列，决策应用后保留事件与审计记录。</p>
           </div>
 
           <div className="login-process">

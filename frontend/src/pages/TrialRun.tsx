@@ -9,7 +9,7 @@ import { toast } from '../lib/toast-store'
 const VERDICT_META: Record<string, { label: string; className: string }> = {
   clear: { label: '放行', className: 'bg-success-light text-signal-green' },
   deny: { label: '阻断', className: 'bg-danger-light text-signal-red' },
-  ask: { label: '转人工', className: 'bg-warning-light text-signal-amber' },
+  ask: { label: '复核', className: 'bg-warning-light text-signal-amber' },
   shadow: { label: '影子命中', className: 'bg-accent-soft text-accent' },
   skipped: { label: '跳过', className: 'bg-surface-2 text-text-muted' },
   unknown: { label: '未知', className: 'bg-surface-2 text-text-muted' },
@@ -79,7 +79,7 @@ function LayerCard({ layer }: { layer: TrialLayer }) {
 
 function FinalBanner({ result }: { result: TrialRunResult }) {
   const action = result.final_decision.action
-  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : action === 'ask' ? '转人工' : '未判定'
+  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : action === 'ask' ? '复核' : '未判定'
   const className = action === 'deny'
     ? 'border-signal-red/40 bg-danger-light/40 text-signal-red'
     : action === 'ask'

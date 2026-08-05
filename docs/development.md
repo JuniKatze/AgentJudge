@@ -24,7 +24,7 @@ AgentJudge 是面向企业全时助手型 Agent 集群（当前接入 OpenClaw�
 ```text
 AgentJudge/
 ├── backend/
-│   ├── supervision/    # 实时监督编排中心：裁决链、审批状态机、待审批、试运行
+│   ├── supervision/    # 实时监督编排中心：裁决链、审批状态机、复核队列、试运行
 │   ├── engine/         # 确定性规则求值、中央规则库、规则自学习质量（学习/回放/解释）
 │   ├── watcher/        # LLM 语义研判、会话记忆、诊断缓冲、备用模型降级
 │   ├── skill/          # SkillScan（内容寻址）、合约、风险定级、版本 diff、重定级候选
@@ -284,7 +284,7 @@ BASE_DN/BIND_TEMPLATE/ADMIN_DNS/APPROVER_DNS`（LDAP 绑定，DN 列表用分号
 | `/login` | 登录（公开） |
 | `/approve/:hostId/:toolCallId` | 签名审批（公开，免登录） |
 | `/reports/skills` `/reports/skills/:scanId` | Skill 报告 / 详情 |
-| `/supervision/approvals` `/supervision/rules` `/supervision/trial` | 实时事务审批 / 规则自学习 / 策略试运行 |
+| `/supervision/approvals` `/supervision/rules` `/supervision/trial` | 自动裁决与复核 / 规则自学习 / 策略试运行 |
 | `/audit/sessions` `/audit/sessions/:sessionId` | 会话审计 |
 | `/settings/hosts` `/settings/groups` `/settings/selfcheck` | 主机 / 主机组 / 系统自检 |
 | `/settings/system/watcher` `/settings/system/notify` `/settings/system/account` | 系统（左侧二级导航）：Watcher 与策略 / 通知与集成 / 管理员账户 |

@@ -232,7 +232,7 @@ export default function SkillReportDetail() {
           </Section>
 
           <Section title="禁止事项" note="Cannot">
-            {contract.cannot.length ? <div className="divide-y divide-border border-y border-border">{contract.cannot.map((item, index) => <div key={`${item.rule}-${index}`} className="grid gap-2 py-3 text-xs md:grid-cols-[minmax(0,1fr)_90px_110px]"><span className="font-mono text-text">{item.rule}</span><span className="text-text-secondary">{item.action === 'block' ? '阻断' : '转人工'}</span><span className="text-text-muted">{VERIFIABILITY[item.verifiability || ''] || item.verifiability || '未分级'}</span></div>)}</div> : <EmptyEvidence>未生成禁止规则。这表示扫描器没有从当前声明和风险面合成 Cannot 条目，不代表系统对该 Skill 不设任何全局策略。</EmptyEvidence>}
+            {contract.cannot.length ? <div className="divide-y divide-border border-y border-border">{contract.cannot.map((item, index) => <div key={`${item.rule}-${index}`} className="grid gap-2 py-3 text-xs md:grid-cols-[minmax(0,1fr)_90px_110px]"><span className="font-mono text-text">{item.rule}</span><span className="text-text-secondary">{item.action === 'block' ? '阻断' : '复核'}</span><span className="text-text-muted">{VERIFIABILITY[item.verifiability || ''] || item.verifiability || '未分级'}</span></div>)}</div> : <EmptyEvidence>未生成禁止规则。这表示扫描器没有从当前声明和风险面合成 Cannot 条目，不代表系统对该 Skill 不设任何全局策略。</EmptyEvidence>}
           </Section>
 
           <Section title="静态扫描发现" note={`${scan.findings.length} 条`}>

@@ -67,7 +67,7 @@ export default function SignedApprove() {
               </p>
             </div>
             <p className="mt-3 text-xs leading-5 text-text-muted">
-              该链接为一次性签名审批入口，24 小时内有效，只作用于上面这一条待审批事件。
+              该链接为一次性签名审批入口（v2 兼容），24 小时内有效，只作用于上面这一条遗留待审批事件。
             </p>
             {action === 'allow' && (
               <label className="mt-3 block text-xs text-text-secondary">

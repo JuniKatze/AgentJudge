@@ -195,7 +195,7 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
         items: state.items.map((it) => {
           if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
           if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
-          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, approvers: msg.approvers, approverIds: msg.approverIds, dualReview: msg.dualReview, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, askLevel: a.askLevel, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
+          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, approvers: msg.approvers, approverIds: msg.approverIds, dualReview: msg.dualReview, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, askLevel: a.askLevel, reviewPriority: a.reviewPriority, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
         }),
       }
     }
@@ -206,7 +206,7 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
         items: state.items.map((it) => {
           if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
           if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
-          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, rule: msg.rule || it.rule, analysis: msg.watcherDecision ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision } : it.analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
+          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, reviewPriority: msg.reviewPriority ?? it.reviewPriority, guardHits: msg.guardHits ?? it.guardHits, rule: msg.rule || it.rule, analysis: msg.watcherDecision ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision, reviewPriority: msg.reviewPriority ?? it.analysis?.reviewPriority } : it.analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
         }),
       }
 

@@ -190,7 +190,7 @@ export default function AccountSettings() {
         <section>
           <div className="mb-4">
             <h3 className="text-sm font-semibold text-text">审批人管理</h3>
-            <p className="mt-1 text-xs text-text-muted">创建审批人（可处理待审批）或审计只读账户；管理员拥有全部权限。停用会立即使其会话失效。</p>
+            <p className="mt-1 text-xs text-text-muted">创建审批人（处理遗留待审批）或审计员（消费复核队列）；管理员拥有全部权限。停用会立即使其会话失效。</p>
           </div>
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full min-w-[520px] text-xs">

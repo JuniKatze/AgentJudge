@@ -11,11 +11,12 @@ from audit.store import AuditStore
 from engine.repository import RulesStore
 from skill.store import SkillStore
 from supervision.approval_store import ApprovalStateStore
+from supervision.review_store import ReviewStore
 
 _ALL_TABLES = [
     "approval_state_changes", "approval_states", "approval_reviews",
     "decision_deliveries", "tool_calls", "sessions", "model_runs", "dataflow_edges",
-    "alerts", "audit_tips", "eval_runs",
+    "alerts", "audit_tips", "eval_runs", "review_items",
     "rules_active", "rule_candidates",
     "agents", "agent_groups", "setting_changes",
     "credential_changes", "system_credentials",
@@ -50,7 +51,8 @@ _assert_test_database()
 async def _init_schema() -> None:
     """Create all tables so TRUNCATE works even before a store is used."""
     # Each store's init() is idempotent (CREATE TABLE IF NOT EXISTS).
-    for cls in (ConfigStore, CredentialStore, AuthStore, HostRegistry, AuditStore, RulesStore, SkillStore, ApprovalStateStore):
+    for cls in (ConfigStore, CredentialStore, AuthStore, HostRegistry, AuditStore,
+                RulesStore, SkillStore, ApprovalStateStore, ReviewStore):
         store = cls()
         await store.init()
 

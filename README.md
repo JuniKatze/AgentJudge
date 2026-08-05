@@ -101,7 +101,7 @@ Vite，只运行后端并打开 3001 即可。
 ```text
 AgentJudge/
 ├── backend/
-│   ├── supervision/       # 编排、统一裁决、会话和待审批
+│   ├── supervision/       # 编排、统一裁决、会话与复核队列
 │   ├── engine/            # 确定性规则与中央规则库
 │   ├── watcher/           # Watcher Agent 调查研判
 │   ├── skill/             # SkillScan、SkillDeployment 与合约
@@ -127,7 +127,7 @@ AgentJudge/
 | 领域 | 路由 | 用途 |
 |---|---|---|
 | 报告 | `/reports/skills` | 按内容哈希查看 Skill 扫描与部署影响 |
-| 监管 | `/supervision/approvals` | 固定待审批区与实时事件流 |
+| 监管 | `/supervision/approvals` | 复核队列与实时事件流 |
 | 监管 | `/supervision/rules` | 候选、影子、生效、拒绝和退役 |
 | 监管 | `/supervision/trial` | 对单个合成事件执行无副作用的完整策略试运行 |
 | 审计 | `/audit/sessions` | 会话列表、裁决链与完整性 |

@@ -218,29 +218,43 @@ export default function WatcherSettings() {
         {policy && dlp && ops && (
           <>
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Watcher 不可用时">
-                <select value={policy.fallbackAction} onChange={(event) => setPolicy({ ...policy, fallbackAction: event.target.value as 'ask' | 'deny' })} className="field">
-                  <option value="ask">转人工</option>
-                  <option value="deny">拒绝</option>
+              <Field label="Watcher 失败时复核优先级">
+                <select value={policy.fallbackPriority ?? 'critical'} onChange={(event) => setPolicy({ ...policy, fallbackPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
+                  <option value="critical">critical（即时 on-call）</option>
+                  <option value="urgent">urgent（1h 内）</option>
+                  <option value="routine">routine（24h 内）</option>
+                  <option value="none">none（不复核）</option>
                 </select>
               </Field>
               <Field label="最低自动放行置信度">
                 <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
               </Field>
-              <Field label="无人值守宽限（秒）">
-                <input type="number" min={0} max={300} value={ops.noViewerGraceSeconds} onChange={(event) => setOps({ ...ops, noViewerGraceSeconds: Number(event.target.value) })} className="field" />
+              <Field label="极低置信底线（低于此值拒绝）">
+                <input type="number" min={0} max={1} step={0.05} value={policy.lowConfidenceFloor ?? 0.4} onChange={(event) => setPolicy({ ...policy, lowConfidenceFloor: Number(event.target.value) })} className="field" />
               </Field>
-              <Field label="人工审批窗口（秒）">
-                <input type="number" min={15} max={300} value={ops.approvalWindowSeconds ?? 60} onChange={(event) => setOps({ ...ops, approvalWindowSeconds: Number(event.target.value) })} className="field" />
+              <Field label="中低置信放行的复核优先级">
+                <select value={policy.lowConfidenceAllowPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, lowConfidenceAllowPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
+                  <option value="urgent">urgent（1h 内）</option>
+                  <option value="routine">routine（24h 内）</option>
+                  <option value="critical">critical（即时）</option>
+                  <option value="none">none（不复核）</option>
+                </select>
               </Field>
-              <Field label="审批 SLA（秒，到期升级并再次通知）">
-                <input type="number" min={10} max={295} value={ops.approvalSlaSeconds ?? 45} onChange={(event) => setOps({ ...ops, approvalSlaSeconds: Number(event.target.value) })} className="field" />
+              <Field label="低置信拒绝的复核优先级">
+                <select value={policy.lowConfidenceDenyPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, lowConfidenceDenyPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
+                  <option value="urgent">urgent（1h 内）</option>
+                  <option value="routine">routine（24h 内）</option>
+                  <option value="critical">critical（即时）</option>
+                  <option value="none">none（不复核）</option>
+                </select>
               </Field>
-              <Field label="高危双人复核（严重度，逗号分隔）">
-                <input value={(ops.dualReviewSeverities || ['high', 'critical']).join(', ')} onChange={(event) => {
-                  const list = event.target.value.split(/[,，]/).map((item) => item.trim().toLowerCase()).filter(Boolean)
-                  setOps({ ...ops, dualReviewSeverities: list })
-                }} className="field" placeholder="high, critical（留空关闭）" />
+              <Field label="高严重度 deny 的最低复核优先级">
+                <select value={policy.minDenyHighSeverityPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, minDenyHighSeverityPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
+                  <option value="urgent">urgent（1h 内）</option>
+                  <option value="routine">routine（24h 内）</option>
+                  <option value="critical">critical（即时）</option>
+                  <option value="none">none（不复核）</option>
+                </select>
               </Field>
               <Field label="数据流保护">
                 <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
@@ -249,9 +263,23 @@ export default function WatcherSettings() {
                 </select>
               </Field>
             </div>
+            <details className="mt-4 rounded-md border border-border bg-bg-subtle px-3 py-2 text-[11px] text-text-secondary">
+              <summary className="cursor-pointer font-medium text-text">兼容设置（v2 正常流程不再使用）</summary>
+              <div className="mt-2 grid gap-4 md:grid-cols-3">
+                <Field label="人工审批窗口（秒）">
+                  <input type="number" min={15} max={300} value={ops.approvalWindowSeconds ?? 60} onChange={(event) => setOps({ ...ops, approvalWindowSeconds: Number(event.target.value) })} className="field" />
+                </Field>
+                <Field label="审批 SLA（秒）">
+                  <input type="number" min={10} max={295} value={ops.approvalSlaSeconds ?? 45} onChange={(event) => setOps({ ...ops, approvalSlaSeconds: Number(event.target.value) })} className="field" />
+                </Field>
+                <Field label="无人值守宽限（秒）">
+                  <input type="number" min={0} max={300} value={ops.noViewerGraceSeconds} onChange={(event) => setOps({ ...ops, noViewerGraceSeconds: Number(event.target.value) })} className="field" />
+                </Field>
+              </div>
+            </details>
             <div className="mt-6">
               <div className="mb-4 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
-                <div><div className="text-xs font-medium text-text">会话级免审</div><div className="mt-0.5 text-[11px] text-text-muted">放行时勾选"允许本会话相同操作"后，本会话相同调用自动放行（不豁免安全门）。</div></div>
+                <div><div className="text-xs font-medium text-text">会话级免审（v2 参考信号）</div><div className="mt-0.5 text-[11px] text-text-muted">命中后不再直接放行，仅作为 PreContext 参考信号交给 Watcher Agent 独立研判。</div></div>
                 <button type="button" role="switch" aria-checked={ops.sessionAllow === true} onClick={() => setOps({ ...ops, sessionAllow: !(ops.sessionAllow === true) })} className={`relative h-5 w-9 rounded-full transition-colors ${ops.sessionAllow === true ? 'bg-primary' : 'bg-border-strong'}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${ops.sessionAllow === true ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
                 </button>

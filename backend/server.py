@@ -738,10 +738,17 @@ async def require_admin(request: Request):
 
 
 async def require_approver(request: Request):
-    """审批动作需要管理员或审批人角色。"""
+    """审批动作需要管理员或审批人角色（v2 兼容路径）。"""
     role = (request.state.admin or {}).get("role")
     if role not in ("admin", "approver"):
         raise HTTPException(status_code=403, detail="需要审批权限")
+
+
+async def require_auditor(request: Request):
+    """事后审计复核需要管理员、审批人或审计员角色。"""
+    role = (request.state.admin or {}).get("role")
+    if role not in ("admin", "approver", "auditor"):
+        raise HTTPException(status_code=403, detail="需要审计权限")
 
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -1383,7 +1390,7 @@ async def watcher_diagnostics(limit: int = 50):
 
 
 @router.get("/api/reviews", tags=["Approvals"],
-            dependencies=[Depends(require_approver)])
+            dependencies=[Depends(require_auditor)])
 async def list_reviews(priority: str = "", limit: int = 200):
     """事后审计队列(v2):按 review_priority 排序的待复核调用。"""
     rows = await _state.review_store.list_pending(priority=priority, limit=limit)
@@ -1391,7 +1398,7 @@ async def list_reviews(priority: str = "", limit: int = 200):
 
 
 @router.post("/api/reviews/{tool_call_id}/resolve", tags=["Approvals"],
-             dependencies=[Depends(require_approver)])
+             dependencies=[Depends(require_auditor)])
 async def resolve_review(tool_call_id: str, request: Request):
     """审计员处置一条复核项(confirmed/rejected/false_positive/suggest_rule)。"""
     try:

@@ -31,6 +31,7 @@ import type {
   SkillDiff,
   AdminUser,
   ManualRuleInput,
+  ReviewItem,
 } from './types'
 import type { EventItem } from './store'
 
@@ -380,6 +381,25 @@ export function extendApproval(toolCallId: string, seconds = 30): Promise<{ ok: 
   return request(`/api/approvals/${encodeURIComponent(toolCallId)}/extend`, {
     method: 'POST',
     body: JSON.stringify({ seconds }),
+  })
+}
+
+// ── 事后审计队列(v2)──────────────────────────────────────────────────────────
+
+export function getReviews(priority = '', limit = 200): Promise<{ reviews: ReviewItem[]; count: number }> {
+  const qs = new URLSearchParams({ limit: String(limit) })
+  if (priority) qs.set('priority', priority)
+  return request(`/api/reviews?${qs.toString()}`)
+}
+
+export function resolveReview(
+  toolCallId: string,
+  resolution: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule',
+  note = '',
+): Promise<{ ok: boolean; review: ReviewItem }> {
+  return request(`/api/reviews/${encodeURIComponent(toolCallId)}/resolve`, {
+    method: 'POST',
+    body: JSON.stringify({ resolution, note }),
   })
 }
 

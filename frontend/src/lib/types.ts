@@ -89,6 +89,7 @@ export interface ApprovalAnalysisMsg {
     policyAdjusted?: boolean
     watcherDecision?: string
     askLevel?: string
+    reviewPriority?: string
     reasoning?: string
   }
   rule?: EventRuleMeta
@@ -102,12 +103,35 @@ export interface ApprovalReviewedMsg {
   message?: string
 }
 
+export interface RuleGuardHitMsg {
+  type: 'rule_guard_hit'
+  toolCallId: string
+  hostId: string
+  rule?: { id?: string; pattern?: string; action?: string; severity?: string }
+}
+
+export interface ContractGuardHitMsg {
+  type: 'contract_guard_hit'
+  toolCallId: string
+  hostId: string
+  contract?: { kind?: string; rule?: string; action?: string }
+}
+
+export interface SessionAllowHitMsg {
+  type: 'session_allow_hit'
+  toolCallId: string
+  hostId: string
+  sessionId?: string
+}
+
 export interface ApprovalResolvedMsg {
   type: 'approval_resolved'
   toolCallId: string
   hostId: string
   version?: number
   decision: string
+  reviewPriority?: string
+  guardHits?: number
   reason: string
   auto?: boolean
   decidedBy?: string
@@ -264,6 +288,9 @@ export type WsMessage =
   | ApprovalRequestMsg
   | ApprovalAnalysisMsg
   | ApprovalResolvedMsg
+  | RuleGuardHitMsg
+  | ContractGuardHitMsg
+  | SessionAllowHitMsg
   | LlmInputMsg
   | LlmOutputMsg
   | ModelCallEndedMsg
@@ -424,15 +451,44 @@ export interface DlpConfig {
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical'
 export type PolicyAction = 'allow' | 'ask' | 'deny'
+export type ReviewPriority = 'none' | 'routine' | 'urgent' | 'critical'
 
 export interface PolicyConfig {
   maxAutoAllowSeverity: Severity
   minAllowConfidence: number
-  fallbackAction: PolicyAction
-  denyDowngrade: boolean
-  denyDowngradeBelow: number
-  askHighSeverity?: Severity
-  askHighConfidence?: number
+  lowConfidenceFloor: number
+  lowConfidenceAllowPriority: ReviewPriority
+  lowConfidenceDenyPriority: ReviewPriority
+  fallbackPriority: ReviewPriority
+  minDenyHighSeverityPriority: ReviewPriority
+}
+
+// ── 事后审计队列(v2)──────────────────────────────────────────────────────────
+
+export interface ReviewItem {
+  id: number
+  tool_call_id: string
+  host_id: string
+  session_id: string
+  priority: Exclude<ReviewPriority, 'none'>
+  state: 'pending' | 'resolved'
+  decision: 'allow' | 'deny'
+  reason: string
+  severity: Severity
+  confidence: number
+  agent_trace: Array<{
+    iteration: number
+    role: string
+    content: string
+    detail?: unknown
+  }>
+  precontext: Record<string, unknown>
+  created_at: string
+  due_at: string
+  resolved_by?: string
+  resolution?: string
+  note?: string
+  resolved_at?: string
 }
 
 // ── Audit / stats ──

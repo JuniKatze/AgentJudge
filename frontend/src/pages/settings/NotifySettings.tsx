@@ -35,7 +35,7 @@ export default function NotifySettings() {
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-text">通知与集成</h3>
-            <p className="mt-1 text-xs text-text-muted">待审批事件发生时通过邮件/飞书推送，并附带一次性签名审批链接（不登录即可对该事件裁决）。</p>
+            <p className="mt-1 text-xs text-text-muted">critical/urgent 复核事件发生时通过邮件/飞书推送提醒审计员；签名审批链接为 v2 兼容入口。</p>
           </div>
           <label className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
             <input type="checkbox" checked={notify.enabled} onChange={(event) => setNotify({ ...notify, enabled: event.target.checked })} />

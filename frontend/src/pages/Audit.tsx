@@ -37,7 +37,7 @@ const SYSTEM_DECIDERS: Record<string, string> = {
   audit: '审计故障保护',
   pointer_timeout: 'Pointer 超时保护',
   backend_timeout: '审批超时保护',
-  approval_window: '人工审批窗口保护',
+  approval_window: '人工窗口保护(兼容)',
   operator_logout: '管理员退出保护',
   honeytoken: '诱捕规则',
   pipeline_error: '监管故障保护',
@@ -53,13 +53,13 @@ function dateTime(value?: string) {
 
 function sourceLabel(value?: string | null) {
   if (!value) return '未知来源'
-  return SYSTEM_DECIDERS[value] || `人工 · ${value}`
+  return SYSTEM_DECIDERS[value] || `人工(兼容) · ${value}`
 }
 
 function actionLabel(action?: string) {
   if (action === 'deny' || action === 'refuse') return '已阻断'
   if (action === 'allow') return '已放行'
-  if (action === 'ask') return '转人工'
+  if (action === 'ask') return '复核(旧版)'
   return action || '未知'
 }
 
@@ -207,7 +207,7 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
         <div className="grid grid-cols-3 divide-x divide-border border-y border-border py-3 text-center">
           <div><div className="font-mono text-lg font-semibold text-text">{session.tool_total}</div><div className="mt-1 text-[10px] text-text-muted">调用</div></div>
           <div><div className="font-mono text-lg font-semibold text-danger">{session.denied}</div><div className="mt-1 text-[10px] text-text-muted">阻断</div></div>
-          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[10px] text-text-muted">人工</div></div>
+          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[10px] text-text-muted">人工介入(兼容)</div></div>
         </div>
 
         <dl className="mt-4 grid gap-2 text-[11px]">
@@ -264,7 +264,7 @@ function SessionsView({ active, onChoose }: { active: string | null; onChoose: (
         { label: '最近会话', value: sessions.length },
         { label: '工具调用', value: totals.calls },
         { label: '已阻断', value: totals.denied, tone: 'danger' },
-        { label: '人工介入', value: totals.escalated },
+        { label: '人工介入(兼容)', value: totals.escalated },
       ]} />
 
       <div className="my-5 flex flex-wrap items-center gap-3 border-y border-border py-3">
@@ -274,7 +274,7 @@ function SessionsView({ active, onChoose }: { active: string | null; onChoose: (
         <select value={outcome} onChange={(event) => setOutcome(event.target.value as OutcomeFilter)} className="field h-9 min-h-9 w-auto text-xs">
           <option value="all">全部结果</option>
           <option value="blocked">包含阻断</option>
-          <option value="manual">人工介入</option>
+          <option value="manual">人工介入(兼容)</option>
           <option value="allowed">全部放行</option>
         </select>
         <span className="font-mono text-[11px] text-text-muted">{filtered.length} / {sessions.length}</span>

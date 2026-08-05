@@ -157,7 +157,7 @@ function MustDiff({ diff }: { diff: SkillDiff['contracts']['must'] }) {
 function CannotDiff({ diff }: { diff: SkillDiff['contracts']['cannot'] }) {
   const empty = !diff.added.length && !diff.removed.length && !diff.changed.length
   if (empty) return <div className="text-xs text-text-muted">禁止事项（Cannot）没有变化。</div>
-  const action = (item: { action: string }) => (item.action === 'block' ? '阻断' : '转人工')
+  const action = (item: { action: string }) => (item.action === 'block' ? '阻断' : '复核')
   return (
     <div className="divide-y divide-border border-y border-border">
       {diff.added.map((item, index) => (

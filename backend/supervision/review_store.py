@@ -136,6 +136,14 @@ class ReviewStore:
 
     @staticmethod
     def _row(row: Any) -> dict:
+        def _load(value: Any, default):
+            if isinstance(value, str):
+                try:
+                    return json.loads(value)
+                except json.JSONDecodeError:
+                    return default
+            return value if value is not None else default
+
         return {
             "id": row["id"],
             "tool_call_id": row["tool_call_id"],
@@ -147,8 +155,8 @@ class ReviewStore:
             "reason": row["reason"],
             "severity": row["severity"],
             "confidence": row["confidence"],
-            "agent_trace": row["agent_trace"] if isinstance(row["agent_trace"], list) else [],
-            "precontext": row["precontext"] if isinstance(row["precontext"], dict) else {},
+            "agent_trace": _load(row["agent_trace"], []),
+            "precontext": _load(row["precontext"], {}),
             "created_at": row["created_at"].isoformat() if row["created_at"] else "",
             "due_at": row["due_at"].isoformat() if row["due_at"] else "",
             "resolved_by": row["resolved_by"],
