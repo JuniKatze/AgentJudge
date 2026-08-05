@@ -91,8 +91,8 @@ pending_operator / decision_sent / pointer_ack / closed / failed`。
 ```
 
 响应：`{"ok": true, "decision": "allow", "tool_call_id": "call_01"}`。
-错误：400 allow 未填理由；403 令牌无效/过期/不匹配；409 事件已处理或不存在；
-503 签名密钥未初始化。
+错误：400 allow 未填理由；403 令牌无效/过期/不匹配；409 令牌已被使用或事件已处理；
+503 签名密钥未初始化。令牌一次性消费，同一链接只能裁决一次。
 
 ### POST /api/approvals/{tool_call_id}/extend
 延长人工窗口（`{seconds}` 默认 30，累计上限 300s）；需要 `admin`/`approver` 角色。

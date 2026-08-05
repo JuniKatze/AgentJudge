@@ -202,7 +202,7 @@ class AuthStore:
             row = await conn.fetchrow(
                 "SELECT s.session_id,s.expires_at,s.user_id,u.* FROM admin_sessions s "
                 "JOIN admin_user u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.revoked_at IS NULL "
-                "AND s.expires_at>NOW()", token_hash,
+                "AND s.expires_at>NOW() AND u.active=TRUE", token_hash,
             )
             if row and touch:
                 await conn.execute("UPDATE admin_sessions SET last_seen_at=NOW() WHERE token_hash=$1", token_hash)

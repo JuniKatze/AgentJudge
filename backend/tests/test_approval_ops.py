@@ -285,6 +285,22 @@ async def test_pending_registry_db_first_writer_wins():
     assert await registry.has() is False
 
 
+async def test_pending_registry_concurrent_claim_single_winner():
+    """D2: 真实并发下也只有一个提交者胜出。"""
+    await migrate()
+    registry = PendingRegistry(use_db=True)
+    await registry.clear()
+    await registry.add("call-conc", {"host_id": "h1", "tool_call_id": "call-conc"})
+    results = await asyncio.gather(
+        registry.claim("call-conc", "alice"),
+        registry.claim("call-conc", "bob"),
+    )
+    winners = [result for result in results if result[0] is not None]
+    assert len(winners) == 1
+    assert [result[1] for result in results if result[0] is None] == [winners[0][1]]
+    await registry.clear()
+
+
 # ── 分组审批权限 ──
 
 async def test_group_approver_enforced_on_resolve():

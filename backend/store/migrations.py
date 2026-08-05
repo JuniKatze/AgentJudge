@@ -138,6 +138,15 @@ MIGRATIONS: list[tuple[str, str]] = [
         ALTER TABLE tool_calls ALTER COLUMN confidence TYPE DOUBLE PRECISION;
         """,
     ),
+    (
+        "2026-08-05-signed-decision-uses",
+        """
+        CREATE TABLE IF NOT EXISTS signed_decision_uses (
+            token_hash   TEXT PRIMARY KEY,
+            used_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+    ),
 ]
 
 

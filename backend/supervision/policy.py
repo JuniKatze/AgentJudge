@@ -88,6 +88,11 @@ class Policy:
                     "fallbackPriority", "minDenyHighSeverityPriority"):
             if str(merged[key]).lower() not in PRIORITY_RANK:
                 merged[key] = "critical" if key == "fallbackPriority" else "urgent"
+        # L3: 低置信/高严重度相关优先级至少 routine,禁止配置成 none 取消复核。
+        for key in ("lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
+                    "minDenyHighSeverityPriority"):
+            if _prio_rank(merged[key]) < _prio_rank("routine"):
+                merged[key] = "routine"
         return merged
 
     def configure(self, cfg: dict) -> None:

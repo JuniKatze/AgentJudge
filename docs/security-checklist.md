@@ -56,6 +56,7 @@
 | 5.5 | 阻断规则不可被 LLM 放宽 | 地板原则：确定性 deny 先于 Watcher 生效 |
 | 5.6 | Pointer 通道认证 | `/pointer` WebSocket 校验 `Authorization: Bearer`（插件 authToken/POINTER_AUTH_TOKEN）；非法连接拒绝并销毁 |
 | 5.7 | 强制规则例外免疫 | mandatory 规则不能创建例外；`effective_rules` 不因例外剔除强制规则 |
+| 5.8 | 签名审批令牌一次性 | `signed_decision_uses` 台账原子消费，同一令牌重复提交返回 409；前端读取后清除 URL token |
 
 ## 6. 审计与合规
 

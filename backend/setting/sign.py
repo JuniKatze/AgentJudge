@@ -1,7 +1,8 @@
-"""一次性签名审批令牌（HMAC-SHA256）。
+"""一次性签名审批令牌（HMAC-SHA256 + 消费台账）。
 
 用于"手机/IM 里点开链接即可对**单个**待审批事件裁决"的场景：令牌绑定
 host_id + tool_call_id + action，并带有效期；验签通过才允许不登录审批。
+一次性由服务端 `signed_decision_uses` 台账原子消费保证：同一令牌只能裁决一次。
 
 签名密钥只取独立环境变量 ``AGENTJUDGE_SIGNING_SECRET``，不与审计密钥复用。
 """

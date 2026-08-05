@@ -158,6 +158,18 @@ def test_unknown_review_priority_defaults_to_routine():
     assert d.review_priority == "routine"
 
 
+def test_low_confidence_priorities_cannot_be_none():
+    """L3: 低置信/高严重度复核优先级至少 routine,禁止配置取消复核。"""
+    p = Policy({
+        "lowConfidenceAllowPriority": "none",
+        "lowConfidenceDenyPriority": "none",
+        "minDenyHighSeverityPriority": "none",
+    })
+    assert p.config["lowConfidenceAllowPriority"] == "routine"
+    assert p.config["lowConfidenceDenyPriority"] == "routine"
+    assert p.config["minDenyHighSeverityPriority"] == "routine"
+
+
 # ── 两层 Decision 模型命名对齐 ───────────────────────────────────────────────
 
 def test_supervision_decision_exposes_decision_alias():

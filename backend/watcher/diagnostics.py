@@ -21,6 +21,12 @@ _SECRET_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r"(xox[baprs]-[0-9A-Za-z-]{10,})"),
     re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,200})", re.I),
     re.compile(r"(\b(?:authorization|api[_-]?key|password|secret|token)\b\s*[:=]\s*\S+)", re.I),
+    # 常见环境变量形态(export DB_PASSWORD=... / AWS_SECRET_ACCESS_KEY=...)与裸 JWT。
+    re.compile(
+        r"(?i)(AWS_SECRET_ACCESS_KEY|DB_PASSWORD|MYSQL_PWD|PGPASSWORD|REDIS_PASSWORD|"
+        r"SMTP_PASSWORD|FEISHU_WEBHOOK|GITHUB_TOKEN|SLACK_TOKEN)\s*[:=]\s*\S+"
+    ),
+    re.compile(r"(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
 )
 
 

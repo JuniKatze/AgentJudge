@@ -137,6 +137,16 @@ async def test_signed_decision_endpoint(monkeypatch):
             "call-1", "allow", "signed:host-a"
         )
         assert pipeline.calls[0][3] == "操作员电话确认"
+        # M13: 同一令牌只能消费一次。
+        try:
+            await server.signed_approval_decision(_FakeRequest({
+                "host_id": "host-a", "tool_call_id": "call-1",
+                "action": "allow", "token": token, "reason": "重复使用",
+            }))
+        except Exception as exc:
+            assert getattr(exc, "status_code", None) == 409
+        else:
+            raise AssertionError("expected 409 for reused token")
     finally:
         _restore_state(old)
         monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)

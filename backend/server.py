@@ -642,8 +642,13 @@ async def oidc_authorize():
         raise HTTPException(status_code=503, detail="无法解析 OIDC 配置")
     _oidc_states[state] = (time.monotonic(), nonce)
     if len(_oidc_states) > 500:
+        # M15: 只清理过期/最旧 state,不能 clear() 抹掉所有人合法登录。
         now = time.monotonic()
-        _oidc_states.clear()
+        for stale in [key for key, (ts, _n) in _oidc_states.items() if now - ts > 600]:
+            _oidc_states.pop(stale, None)
+        while len(_oidc_states) >= 500:
+            oldest = min(_oidc_states, key=lambda key: _oidc_states[key][0])
+            _oidc_states.pop(oldest, None)
         _oidc_states[state] = (now, nonce)
     return RedirectResponse(url)
 
@@ -1383,7 +1388,8 @@ async def list_models(request: Request):
         return JSONResponse({"ok": False, "error": str(e)[:300], "models": []}, status_code=400)
 
 
-@router.get("/api/watcher/diagnostics", tags=["Watcher"])
+@router.get("/api/watcher/diagnostics", tags=["Watcher"],
+            dependencies=[Depends(require_auditor)])
 async def watcher_diagnostics(limit: int = 50):
     """返回最近 Watcher 调用诊断（模型/预算/脱敏字段/错误/降级原因），进程内缓冲。"""
     entries = _state.watcher.diagnostics.recent(limit)
@@ -1464,6 +1470,23 @@ async def signed_approval_decision(request: Request):
     ok, verification_reason = verify_decision(secret, token, host_id, tool_call_id, action)
     if not ok:
         raise HTTPException(status_code=403, detail=verification_reason)
+    # M13: 令牌一次性消费(原子 INSERT,重复使用返回 409)。
+    import hashlib
+    from store.pg import get_pool
+    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS signed_decision_uses ("
+            " token_hash TEXT PRIMARY KEY, used_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
+        )
+        used = await conn.fetchval(
+            "INSERT INTO signed_decision_uses (token_hash) VALUES ($1) "
+            "ON CONFLICT (token_hash) DO NOTHING RETURNING used_at",
+            token_hash,
+        )
+    if used is None:
+        raise HTTPException(status_code=409, detail="该签名链接已被使用")
     resolved = await _state.pipeline.resolve_operator_decision(
         tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason,
         role="approver", allow_session=False,

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import Btn from '../components/Btn'
 import { submitSignedDecision } from '../lib/api'
@@ -15,6 +15,15 @@ export default function SignedApprove() {
   const [reason, setReason] = useState('')
 
   const invalid = !hostId || !toolCallId || !token || !action || !['allow', 'deny'].includes(action)
+
+  // M18: 读取后立即把 token/action 从地址栏清掉,避免留在浏览器历史/日志。
+  useEffect(() => {
+    if (!token) return
+    const url = new URL(window.location.href)
+    url.searchParams.delete('token')
+    url.searchParams.delete('action')
+    window.history.replaceState(null, '', url.toString())
+  }, [token])
 
   const submit = async (decision: 'allow' | 'deny') => {
     setSubmitting(true)
@@ -67,7 +76,7 @@ export default function SignedApprove() {
               </p>
             </div>
             <p className="mt-3 text-xs leading-5 text-text-muted">
-              该链接为一次性签名审批入口（v2 兼容），24 小时内有效，只作用于上面这一条遗留待审批事件。
+              该链接为一次性签名审批入口（v2 兼容），15 分钟内有效且只能使用一次，只作用于上面这一条遗留待审批事件。
             </p>
             {action === 'allow' && (
               <label className="mt-3 block text-xs text-text-secondary">
