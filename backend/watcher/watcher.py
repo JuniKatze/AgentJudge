@@ -1,15 +1,8 @@
 """The LLM Watcher: owns the watcher LLM client and runs the agent loop.
-
-v2 将 watcher 从"单次 LLM 调用判定器"升级为"带工具调用能力的 agent":
-- ``evaluate()`` 接受 pipeline 注入的 ``PreContext``(Phase 0 确定性守卫发现)
-  与 ``WatcherTools``(只读调查工具),并在内部驱动 ``WatcherAgent`` 推理循环。
-- 输出二态 ``allow | deny`` + ``review_priority``;任何失败路径 fail-close 为
-  ``deny + review_priority=critical``。
-- 保留备用模型降级链:主模型超时/失败/解析失败时按序尝试 fallback 模型。
-- 诊断记录 outcome/degradation 真实反映 agent 路径(ok/fallback_ok/timeout/
-  llm_error/parse_failure/disabled)。
-
-``complete()`` 单轮补全仍保留,供静态体检层「言」的 LLM 精修使用,与 agent 路径无关。
+``evaluate()`` 接受 ``PreContext`` 与只读 ``WatcherTools``,驱动 ``WatcherAgent``
+推理循环,输出二态 ``allow | deny`` + ``review_priority``;失败路径 fail-close
+为 ``deny + review_priority=critical``,并按序尝试备用模型降级链。
+``complete()`` 单轮补全供静态体检层「言」的 LLM 精修使用。
 """
 
 import asyncio
@@ -76,6 +69,8 @@ class Watcher:
         self._format = ""           # "openai" | "anthropic"
         self._model = ""
         self._fallback_models: list[str] = []
+        # 模型名 → (format, client) 映射;备用模型跨服务调用时按模型解析。
+        self._model_clients: dict[str, tuple] = {}
         self._timeout = max(1.0, float(timeout))   # hard cap per LLM call (seconds)
         self._sem = asyncio.Semaphore(concurrency)
         self._diagnostics = WatcherDiagnostics()
@@ -92,6 +87,28 @@ class Watcher:
             pass
 
     # ── Client lifecycle ──
+    def _build_client(self, base_url: str, api_format: str, api_key: str):
+        """按格式构造 LLM client;不支持时返回 (None, "")。"""
+        if api_format == "anthropic":
+            if AnthropicClient is None:
+                return None, ""
+            return (
+                AnthropicClient(
+                    api_key=api_key, base_url=base_url or None,
+                    timeout=self._timeout, max_retries=1,
+                ),
+                "anthropic",
+            )
+        if OpenAIClient is None:
+            return None, ""
+        return (
+            OpenAIClient(
+                api_key=api_key, base_url=base_url,
+                timeout=self._timeout, max_retries=1,
+            ),
+            "openai",
+        )
+
     def configure(self, wcfg: dict) -> None:
         """(Re)initialise the watcher LLM client from a watcher config dict."""
         if not wcfg.get("enabled") or not wcfg.get("apiKey", "").strip():
@@ -114,31 +131,39 @@ class Watcher:
                 fallbacks.append(name)
         self._fallback_models = fallbacks[:5]
 
-        if fmt == "anthropic":
-            if AnthropicClient is None:
-                _log().info(" anthropic not installed — LLM watcher disabled")
-                self._client = None
-                self._format = ""
-                return
-            self._client = AnthropicClient(
-                api_key=api_key, base_url=base_url or None,
-                timeout=self._timeout, max_retries=1,
-            )
-            self._format = "anthropic"
-        else:
-            if OpenAIClient is None:
-                _log().info(" openai not installed — LLM watcher disabled")
-                self._client = None
-                self._format = ""
-                return
-            self._client = OpenAIClient(
-                api_key=api_key, base_url=base_url,
-                timeout=self._timeout, max_retries=1,
-            )
-            self._format = "openai"
+        self._client, self._format = self._build_client(base_url, fmt, api_key)
+        if self._client is None:
+            _log().info(f" {fmt} client unavailable — LLM watcher disabled")
+            self._format = ""
+            return
 
         self._model = model
         _log().info(f" watcher ready: format={fmt} model={model} base_url={base_url}")
+
+    def set_model_clients(self, mapping: dict[str, dict]) -> None:
+        """设置「模型名 → 服务」映射,支持备用模型跨服务调用。
+
+        mapping: {model_name: {"base_url", "api_format", "api_key"}}。
+        调用时按模型名解析专属 client,未命中则回退主 client。
+        模型服务页变更后由 server 层重建并重新注入。
+        """
+        built: dict[str, tuple] = {}
+        for model, info in (mapping or {}).items():
+            client, fmt = self._build_client(
+                str(info.get("base_url") or ""),
+                str(info.get("api_format") or "openai"),
+                str(info.get("api_key") or ""),
+            )
+            if client is not None:
+                built[model] = (fmt, client)
+        self._model_clients = built
+
+    def client_for(self, model: str) -> tuple[str, object]:
+        """返回模型对应的 (format, client);未命中回退主 client。"""
+        entry = self._model_clients.get(model)
+        if entry is not None:
+            return entry
+        return self._format, self._client
 
     @property
     def diagnostics(self) -> WatcherDiagnostics:
@@ -206,8 +231,11 @@ class Watcher:
         """
         effective_model = model or self._model
         schemas = tools.schemas() if hasattr(tools, "schemas") else (tools or [])
-        client = _client_with_timeout(self._client, timeout)
-        if self._format == "anthropic":
+        # 按模型名解析其所属服务的 client（备用模型可跨服务）；
+        # 未命中映射的模型回退主 client。
+        fmt, client = self.client_for(effective_model)
+        client = _client_with_timeout(client, timeout)
+        if fmt == "anthropic":
             return self._anthropic_agent_completion(
                 client, effective_model, system_prompt, messages, schemas,
             )
@@ -372,7 +400,7 @@ class Watcher:
 
         args_str = ""
         if isinstance(args, dict):
-            # M6: 研判必须看到完整参数(script/argv/env 等),不能只投影 command/url。
+            # 研判必须看到完整参数(script/argv/env 等),不能只投影 command/url。
             args_str = json.dumps(args, ensure_ascii=False)
         elif args is not None:
             args_str = str(args)

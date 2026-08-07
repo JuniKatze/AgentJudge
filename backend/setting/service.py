@@ -1,17 +1,8 @@
 """AgentJudge settings, host groups, and effective configuration.
 
-Replaces the file-based ``store/config.py`` (ConfigStore) and
-``store/hosts.py`` (HostRegistry) with async PostgreSQL counterparts
-using ``asyncpg`` via ``store.pg.get_pool()``.
-
-Schema:
-
-    config_global  (id=1, config JSONB)
-    agent_groups   (id TEXT, name TEXT, config JSONB)
-    agents         (id TEXT, name TEXT, address TEXT, token TEXT,
-                    enabled BOOLEAN, group_id TEXT)
-
-All public methods are async.
+Tables: config_global (id=1, config JSONB), agent_groups (id TEXT, name TEXT,
+config JSONB), agents (id TEXT, name TEXT, address TEXT, token TEXT,
+enabled BOOLEAN, group_id TEXT). All public methods are async.
 """
 
 from __future__ import annotations
@@ -127,7 +118,7 @@ def active_skills(system_prompt: str, known: list[str] | None = None) -> list[st
         found_set.add(m.group(1))
     return sorted(found_set)
 
-# ── Default configuration (same shape as store/config.py) ───────────────────
+# ── Default configuration ─────────────────────────────────────────────────────
 
 DEFAULT_CONFIG: dict = {
     "watcher": {
@@ -136,17 +127,20 @@ DEFAULT_CONFIG: dict = {
         "apiKey": "",
         "apiFormat": "openai",
         "model": "deepseek-v4-pro",
+        "provider_id": "builtin-deepseek",
         "concurrency": 5,
         "timeout": 10,
     },
     "policy": {
-        "maxAutoAllowSeverity": "low",
+        # 与 supervision/policy.py 的 DEFAULT_POLICY 使用同一套键,
+        # 管理端调整的复核优先级/置信度门槛才能真正生效。
+        "maxAutoAllowSeverity": "medium",
         "minAllowConfidence": 0.6,
-        "fallbackAction": "ask",
-        "denyDowngrade": False,
-        "denyDowngradeBelow": 0.4,
-        "askHighSeverity": "high",
-        "askHighConfidence": 0.8,
+        "lowConfidenceFloor": 0.4,
+        "lowConfidenceAllowPriority": "urgent",
+        "lowConfidenceDenyPriority": "urgent",
+        "fallbackPriority": "critical",
+        "minDenyHighSeverityPriority": "urgent",
     },
     "dlp": {
         "enabled": True,
@@ -157,11 +151,7 @@ DEFAULT_CONFIG: dict = {
         ],
     },
     "ops": {
-        "noViewerGraceSeconds": 20,
-        "approvalWindowSeconds": 60,
-        "approvalSlaSeconds": 45,
         "allowlist": [],
-        "dualReviewSeverities": ["high", "critical"],
         "sessionAllow": False,
     },
     "notify": {
@@ -191,6 +181,7 @@ DEFAULT_CONFIG: dict = {
 }
 
 _SEVERITIES = {"low", "medium", "high", "critical"}
+_PRIORITIES = {"none", "routine", "urgent", "critical"}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS config_global (
@@ -409,6 +400,7 @@ class ConfigStore:
             "baseUrl": str(w.get("baseUrl", cur.get("baseUrl", ""))).strip(),
             "apiFormat": str(w.get("apiFormat", cur.get("apiFormat", "openai"))).strip(),
             "model": str(w.get("model", cur.get("model", ""))).strip(),
+            "provider_id": str(w.get("provider_id", cur.get("provider_id", ""))).strip(),
             "credential": (
                 str(w.get("credential", cur.get("credential", "watcher_api_key"))).strip()
                 or "watcher_api_key"
@@ -515,27 +507,6 @@ class ConfigStore:
                 ops = body.get("ops")
                 if isinstance(ops, dict):
                     cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
-                    if "noViewerGraceSeconds" in ops:
-                        try:
-                            cur_ops["noViewerGraceSeconds"] = max(
-                                0, min(300, int(ops["noViewerGraceSeconds"]))
-                            )
-                        except (TypeError, ValueError):
-                            pass
-                    if "approvalWindowSeconds" in ops:
-                        try:
-                            cur_ops["approvalWindowSeconds"] = max(
-                                15, min(300, int(ops["approvalWindowSeconds"]))
-                            )
-                        except (TypeError, ValueError):
-                            pass
-                    if "approvalSlaSeconds" in ops:
-                        try:
-                            cur_ops["approvalSlaSeconds"] = max(
-                                10, min(295, int(ops["approvalSlaSeconds"]))
-                            )
-                        except (TypeError, ValueError):
-                            pass
                     if "allowlist" in ops and isinstance(ops["allowlist"], list):
                         cleaned = []
                         for entry in ops["allowlist"]:
@@ -552,13 +523,6 @@ class ConfigStore:
                         cur_ops["allowlist"] = cleaned[:100]
                     if "sessionAllow" in ops:
                         cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
-                    if "dualReviewSeverities" in ops and isinstance(
-                        ops["dualReviewSeverities"], list
-                    ):
-                        cur_ops["dualReviewSeverities"] = [
-                            str(level).lower() for level in ops["dualReviewSeverities"]
-                            if str(level).lower() in ("low", "medium", "high", "critical")
-                        ]
                 notify = body.get("notify")
                 if isinstance(notify, dict):
                     self._apply_notify(notify)
@@ -576,31 +540,24 @@ class ConfigStore:
 
     def set_policy(self, p: dict) -> None:
         """Set the policy section directly (synchronous — updates in-memory cache only).
-        Call ``save()`` afterwards to persist to PG."""
+        Call ``save()`` afterwards to persist to PG.
+
+        只消费 supervision/policy.py 的 DEFAULT_POLICY 同套键,
+        不存在"前端提交键被静默丢弃"的断链。
+        """
         cur = self._config.setdefault("policy", dict(DEFAULT_CONFIG["policy"]))
         if "maxAutoAllowSeverity" in p and str(p["maxAutoAllowSeverity"]).lower() in _SEVERITIES:
             cur["maxAutoAllowSeverity"] = str(p["maxAutoAllowSeverity"]).lower()
-        if "askHighSeverity" in p and str(p["askHighSeverity"]).lower() in _SEVERITIES:
-            cur["askHighSeverity"] = str(p["askHighSeverity"]).lower()
-        if "fallbackAction" in p and p["fallbackAction"] in ("allow", "ask", "deny"):
-            cur["fallbackAction"] = p["fallbackAction"]
-        if "minAllowConfidence" in p:
-            try:
-                cur["minAllowConfidence"] = max(0.0, min(1.0, float(p["minAllowConfidence"])))
-            except (TypeError, ValueError):
-                pass
-        if "denyDowngradeBelow" in p:
-            try:
-                cur["denyDowngradeBelow"] = max(0.0, min(1.0, float(p["denyDowngradeBelow"])))
-            except (TypeError, ValueError):
-                pass
-        if "askHighConfidence" in p:
-            try:
-                cur["askHighConfidence"] = max(0.0, min(1.0, float(p["askHighConfidence"])))
-            except (TypeError, ValueError):
-                pass
-        if "denyDowngrade" in p:
-            cur["denyDowngrade"] = bool(p["denyDowngrade"])
+        for key in ("lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
+                    "fallbackPriority", "minDenyHighSeverityPriority"):
+            if key in p and str(p[key]).lower() in _PRIORITIES:
+                cur[key] = str(p[key]).lower()
+        for key in ("minAllowConfidence", "lowConfidenceFloor"):
+            if key in p:
+                try:
+                    cur[key] = max(0.0, min(1.0, float(p[key])))
+                except (TypeError, ValueError):
+                    pass
 
     def resolve_api_key(self, value: str) -> str:
         """Resolve ``{{ENV_VAR}}`` references in an API key string against

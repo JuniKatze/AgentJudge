@@ -1,4 +1,4 @@
-"""Policy 二态仲裁(v2):只收紧不放宽,不确定性编码为 review_priority。"""
+"""Policy 二态仲裁:只收紧不放宽,不确定性编码为 review_priority。"""
 
 from supervision.policy import DEFAULT_POLICY, Policy
 from supervision.decision import Decision as SupervisionDecision
@@ -152,14 +152,14 @@ def test_legacy_ask_is_rejected_as_fallback():
 
 
 def test_unknown_review_priority_defaults_to_routine():
-    """L2: 未知 review_priority 按 routine 兜底,避免不 deny 也不送审。"""
+    """未知 review_priority 按 routine 兜底,避免不 deny 也不送审。"""
     d = Policy().arbitrate({**verdict("allow", "low", 0.9), "review_priority": "high"})
     assert d.action == "allow"
     assert d.review_priority == "routine"
 
 
 def test_low_confidence_priorities_cannot_be_none():
-    """L3: 低置信/高严重度复核优先级至少 routine,禁止配置取消复核。"""
+    """低置信/高严重度复核优先级至少 routine,禁止配置取消复核。"""
     p = Policy({
         "lowConfidenceAllowPriority": "none",
         "lowConfidenceDenyPriority": "none",
@@ -168,6 +168,18 @@ def test_low_confidence_priorities_cannot_be_none():
     assert p.config["lowConfidenceAllowPriority"] == "routine"
     assert p.config["lowConfidenceDenyPriority"] == "routine"
     assert p.config["minDenyHighSeverityPriority"] == "routine"
+
+
+def test_fallback_priority_cannot_be_none():
+    """Watcher 失败回退 deny 的复核优先级不能配置成 none(无人可见的静默拒绝)。"""
+    p = Policy({"fallbackPriority": "none"})
+    assert p.config["fallbackPriority"] == "routine"
+    # 回退 deny 必须至少进 routine 复核队列。
+    d = Policy({"fallbackPriority": "none"}).arbitrate(
+        verdict("allow", "medium", 0.9, signals={"watcher_timeout"})
+    )
+    assert d.action == "deny"
+    assert d.review_priority in {"routine", "urgent", "critical"}
 
 
 # ── 两层 Decision 模型命名对齐 ───────────────────────────────────────────────

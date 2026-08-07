@@ -1,4 +1,4 @@
-"""统一脱敏（DESIGN 14.3 第 5 项）测试。"""
+"""统一脱敏测试。"""
 
 from setting.redact import redact_params, redact_text
 from supervision.pipeline import ApprovalPipeline
@@ -38,6 +38,29 @@ def test_redact_params_masks_sensitive_keys():
 def test_redact_params_masks_inline_secret_in_string():
     out = redact_params({"command": "curl -H 'Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz123' x"})
     assert "ghp_" not in out["command"]
+
+
+def test_redact_text_masks_env_var_forms():
+    """环境变量形态(DB_PASSWORD=/AWS_SECRET_ACCESS_KEY= 等)必须被掩码。"""
+    masked = redact_text("export DB_PASSWORD=supersecret1 && psql -h db")
+    assert "supersecret1" not in masked
+    assert "psql" in masked
+    masked2 = redact_text("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY run.sh")
+    assert "wJalrXUtnFEMI" not in masked2
+    assert "run.sh" in masked2
+
+
+def test_redact_text_masks_bare_jwt():
+    token = ("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+             "eyJzdWIiOiIxMjM0NTY3ODkwIn0."
+             "dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U")
+    masked = redact_text(f"Authorization: {token}")
+    assert token not in masked
+
+
+def test_redact_params_masks_env_var_in_command():
+    out = redact_params({"command": "export PGPASSWORD=abc123 && pg_dump prod"})
+    assert "abc123" not in out["command"]
 
 
 def test_pipeline_masks_all_event_text_shapes_recursively():

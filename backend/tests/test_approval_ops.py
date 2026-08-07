@@ -89,18 +89,18 @@ async def test_multi_user_roles_and_active_gating():
     store = AuthStore()
     await store.init()
     assert await store.initialize("admin", "admin-password") is True
-    user = await store.create_user("zhang-ops", "ops-password", "approver")
-    assert user is not None and user["role"] == "approver"
+    user = await store.create_user("zhang-audit", "ops-password", "auditor")
+    assert user is not None and user["role"] == "auditor"
     auditor = await store.create_user("li-audit", "audit-password", "auditor")
     assert auditor["role"] == "auditor"
 
-    assert (await store.authenticate("zhang-ops", "ops-password"))["role"] == "approver"
+    assert (await store.authenticate("zhang-audit", "ops-password"))["role"] == "auditor"
     await store.set_active(user["userId"], False)
-    assert await store.authenticate("zhang-ops", "ops-password") is None
+    assert await store.authenticate("zhang-audit", "ops-password") is None
 
     users = await store.list_users()
     assert {u["username"]: u["role"] for u in users} == {
-        "admin": "admin", "zhang-ops": "approver", "li-audit": "auditor",
+        "admin": "admin", "zhang-audit": "auditor", "li-audit": "auditor",
     }
 
 
@@ -173,28 +173,6 @@ async def test_sla_escalation_broadcasts_and_notifies():
     assert any(e.get("type") == "approval_escalated" and e.get("toolCallId") == "call-sla"
                for e in pipeline._hub.events)
     assert "call-sla" in notified
-
-
-# ── 窗口续期 ──
-
-async def test_extend_operator_window():
-    pipeline = _pipeline()
-    item = {
-        "host_id": "host-a", "tool_call_id": "call-ext",
-        "llmReason": "需要人工", "severity": "high", "confidence": 0.9,
-        "signals": [], "_deadline_mono": asyncio.get_event_loop().time() + 60,
-    }
-    await pipeline._add_pending_ask(
-        "call-ext", item,
-        {"decision": "ask", "reason": "需要人工", "severity": "high",
-         "confidence": 0.9, "signals": []},
-    )
-    assert await pipeline.extend_operator_window("call-ext", 30) is True
-    analysis = [e for e in pipeline._hub.events
-                if e.get("type") == "approval_analysis"
-                and e.get("toolCallId") == "call-ext"]
-    assert analysis and analysis[-1]["operatorDeadlineAt"]
-    assert await pipeline.extend_operator_window("call-missing", 30) is False
 
 
 # ── 通知留痕 ──
@@ -286,7 +264,7 @@ async def test_pending_registry_db_first_writer_wins():
 
 
 async def test_pending_registry_concurrent_claim_single_winner():
-    """D2: 真实并发下也只有一个提交者胜出。"""
+    """真实并发下也只有一个提交者胜出。"""
     await migrate()
     registry = PendingRegistry(use_db=True)
     await registry.clear()
@@ -317,12 +295,12 @@ async def test_group_approver_enforced_on_resolve():
     )
     # 未分配审批人 → 拒绝
     assert await pipeline.resolve_operator_decision(
-        "call-g", "allow", "bob", role="approver", reason="x"
+        "call-g", "allow", "bob", role="auditor", reason="x"
     ) is False
     assert any(e.get("type") == "approval_error" for e in pipeline._hub.events)
     # 分配到的审批人 → 成功
     assert await pipeline.resolve_operator_decision(
-        "call-g", "allow", "alice", role="approver", reason="x"
+        "call-g", "allow", "alice", role="auditor", reason="x"
     ) is True
 
 
@@ -339,79 +317,38 @@ async def test_group_approver_uses_immutable_user_id_when_present():
          "confidence": 0.9, "signals": []},
     )
     assert await pipeline.resolve_operator_decision(
-        "call-user-id", "allow", "renamed-user", role="approver",
+        "call-user-id", "allow", "renamed-user", role="auditor",
         operator_id="42", reason="x",
     ) is True
 
 
-# ── 高危双人复核 ──
-
-async def test_dual_review_requires_second_approver():
+async def test_signed_decision_bypasses_group_check_but_other_roles_do_not():
+    """签名审批(bypass_group_check)在 v2 approverIds 配置下可用;
+    普通审批人仍必须匹配组授权。"""
     pipeline = _pipeline()
     item = {
-        "host_id": "host-a", "tool_call_id": "call-dual",
-        "_dual": True, "_deadline_mono": asyncio.get_event_loop().time() + 60,
+        "host_id": "host-a", "tool_call_id": "call-signed-g",
+        "_approver_ids": [42], "_approvers": ["legacy-name"],
+        "_deadline_mono": asyncio.get_event_loop().time() + 60,
     }
     await pipeline._add_pending_ask(
-        "call-dual", item,
-        {"decision": "ask", "reason": "r", "severity": "high",
+        "call-signed-g", item,
+        {"decision": "ask", "reason": "r", "severity": "low",
          "confidence": 0.9, "signals": []},
     )
-    # 第一人预审：不终结，广播 approval_reviewed
+    # 普通审批人未匹配 approverIds → 拒绝(既有 fail-closed 语义)。
     assert await pipeline.resolve_operator_decision(
-        "call-dual", "allow", "alice", role="approver", reason="x"
-    ) is True
-    assert any(e.get("type") == "approval_reviewed" for e in pipeline._hub.events)
-    assert await pipeline._pending_asks.get("call-dual") is not None
-    # 同一人不能二次复核
-    assert await pipeline.resolve_operator_decision(
-        "call-dual", "allow", "alice", role="approver", reason="x"
+        "call-signed-g", "allow", "signed:host", role="auditor", reason="x"
     ) is False
-    # 第二人确认 → 终结
+    # 签名审批路径(令牌已绑定 host+tool_call_id+action)绕过组授权 → 成功。
     assert await pipeline.resolve_operator_decision(
-        "call-dual", "allow", "bob", role="approver", reason="x"
+        "call-signed-g", "allow", "signed:host", role="auditor",
+        reason="x", bypass_group_check=True,
     ) is True
-    assert await pipeline._pending_asks.get("call-dual") is None
+    assert await pipeline._pending_asks.get("call-signed-g") is None
 
 
-async def test_dual_review_persists_both_reviewers_in_audit():
-    class _ReviewAudit:
-        def __init__(self):
-            self.reviews = []
-            self.records = []
-
-        async def note_approval_review(self, host_id, tool_call_id, reviewer, stage, reason=""):
-            self.reviews.append((host_id, tool_call_id, reviewer, stage, reason))
-
-        async def record(self, record):
-            self.records.append(record)
-
-    audit = _ReviewAudit()
-    pipeline = _pipeline(_audit=audit)
-    item = {
-        "host_id": "host-a", "tool_call_id": "call-dual-audit",
-        "session_id": "session-a", "tool_name": "bash", "args": "echo ok",
-        "_dual": True, "_deadline_mono": asyncio.get_event_loop().time() + 60,
-    }
-    await pipeline._add_pending_ask(
-        "call-dual-audit", item,
-        {"decision": "ask", "reason": "r", "severity": "high",
-         "confidence": 0.9, "signals": []},
-    )
-
-    assert await pipeline.resolve_operator_decision(
-        "call-dual-audit", "allow", "alice", role="approver", reason="预审确认",
-        operator_id="101",
-    ) is True
-    assert await pipeline.resolve_operator_decision(
-        "call-dual-audit", "allow", "bob", role="approver", reason="终审确认",
-        operator_id="202",
-    ) is True
-    assert [(r[2], r[3]) for r in audit.reviews] == [("101", "first"), ("202", "final")]
-    assert "alice#101 → bob#202" in audit.records[-1]["final_reason"]
-    assert "预审确认" in audit.records[-1]["final_reason"]
-    assert "终审确认" in audit.records[-1]["final_reason"]
-
+# ── 高危双人复核 ──
 
 # ── 会话级免审 ──
 
@@ -429,7 +366,7 @@ async def test_session_allow_auto_allows_same_call():
          "confidence": 0.9, "signals": []},
     )
     assert await pipeline.resolve_operator_decision(
-        "call-s", "allow", "alice", role="approver", reason="x", allow_session=True
+        "call-s", "allow", "alice", role="auditor", reason="x", allow_session=True
     ) is True
     # 相同会话相同调用 → 自动放行
     await pipeline.handle_message(
@@ -441,7 +378,7 @@ async def test_session_allow_auto_allows_same_call():
     )
     resolved = [e for e in pipeline._hub.events
                 if e.get("type") == "approval_resolved" and e.get("toolCallId") == "call-s2"]
-    # v2:会话免审不再直接放行,交给 watcher agent;命中会广播 session_allow_hit。
+    # 会话免审不再直接放行,交给 watcher agent;命中会广播 session_allow_hit。
     assert resolved and resolved[0]["decision"] == "allow"
     assert resolved[0]["decidedBy"] == "watcher"
     assert any(
@@ -461,32 +398,12 @@ async def test_session_allow_auto_allows_same_call():
     assert not any(e.get("decidedBy") == "session_allow" for e in resolved3)
 
 
-# ── 延长窗口的分组权限 ──
-
-async def test_extend_requires_assignment():
-    pipeline = _pipeline()
-    item = {
-        "host_id": "host-a", "tool_call_id": "call-e2",
-        "_approvers": ["alice"], "_deadline_mono": asyncio.get_event_loop().time() + 60,
-    }
-    await pipeline._add_pending_ask(
-        "call-e2", item,
-        {"decision": "ask", "reason": "r", "severity": "high",
-         "confidence": 0.9, "signals": []},
-    )
-    assert await pipeline.extend_operator_window(
-        "call-e2", 30, operator="bob", role="approver"
-    ) is False
-    assert await pipeline.extend_operator_window(
-        "call-e2", 30, operator="alice", role="approver"
-    ) is True
-
-
 # ── 无人值守按真实审批能力判断 ──
 
-async def test_auditor_viewer_does_not_suppress_fail_closed():
+async def test_auditor_online_suppresses_fail_closed():
+    """安全审计员是合格处置者:在线即阻止无人值守 fail-closed(两角色模型)。"""
     pipeline = _pipeline()
-    pipeline.set_drain_grace(0.01)
+    pipeline._drain_grace = 0.01
     pipeline.set_operator_presence_provider(
         lambda: [{"username": "audit-only", "role": "auditor"}]
     )
@@ -499,23 +416,23 @@ async def test_auditor_viewer_does_not_suppress_fail_closed():
         {"decision": "ask", "reason": "r", "severity": "medium",
          "confidence": 0.9, "signals": []},
     )
+    assert pipeline._drain_task is None
+    assert await pipeline._pending_asks.get("call-unattended-auditor") is not None
+    await pipeline.drain_on_no_viewers()
+
+    # 无任何处置者在线 → fail-closed 拒绝。
+    pipeline.set_operator_presence_provider(lambda: [])
+    await pipeline.operator_presence_changed(immediate=True)
     task = pipeline._drain_task
-    assert task is not None
-    await asyncio.wait_for(task, timeout=1)
+    if task is not None:
+        await asyncio.wait_for(task, timeout=1)
     assert await pipeline._pending_asks.get("call-unattended-auditor") is None
-    resolved = [
-        event for event in pipeline._hub.events
-        if event.get("type") == "approval_resolved"
-        and event.get("toolCallId") == "call-unattended-auditor"
-    ]
-    assert resolved and resolved[-1]["decidedBy"] == "policy"
-    assert "无合格审批人在线" in resolved[-1]["reason"]
 
 
 async def test_group_assignment_drains_only_uncovered_events():
-    online = [{"username": "alice", "role": "approver"}]
+    online = [{"username": "alice", "role": "auditor"}]
     pipeline = _pipeline()
-    pipeline.set_drain_grace(0.01)
+    pipeline._drain_grace = 0.01
     pipeline.set_operator_presence_provider(lambda: list(online))
 
     covered = {
@@ -552,7 +469,7 @@ async def test_group_assignment_drains_only_uncovered_events():
 async def test_assigned_approver_connection_cancels_unattended_grace():
     online = []
     pipeline = _pipeline()
-    pipeline.set_drain_grace(0.2)
+    pipeline._drain_grace = 0.2
     pipeline.set_operator_presence_provider(lambda: list(online))
     item = {
         "host_id": "host-a", "tool_call_id": "call-reconnected",
@@ -566,7 +483,7 @@ async def test_assigned_approver_connection_cancels_unattended_grace():
     )
     drain = pipeline._drain_task
     assert drain is not None
-    online.append({"username": "alice", "role": "approver"})
+    online.append({"username": "alice", "role": "auditor"})
     await pipeline.operator_presence_changed()
     await asyncio.sleep(0)
     assert drain.cancelled()
@@ -596,9 +513,9 @@ async def test_admin_can_cover_group_assigned_event():
 
 
 async def test_departing_last_eligible_operator_drains_immediately():
-    online = [{"username": "alice", "role": "approver"}]
+    online = [{"username": "alice", "role": "auditor"}]
     pipeline = _pipeline()
-    pipeline.set_drain_grace(60)
+    pipeline._drain_grace = 60
     pipeline.set_operator_presence_provider(lambda: list(online))
     item = {
         "host_id": "host-a", "tool_call_id": "call-logout",
@@ -613,9 +530,9 @@ async def test_departing_last_eligible_operator_drains_immediately():
     online.clear()
     await pipeline.operator_presence_changed(
         immediate=True,
-        reason="审批人主动退出 — 无合格审批人在线，fail-closed 自动拒绝",
+        reason="处置者主动退出 — 无合格处置者在线，fail-closed 自动拒绝",
         decided_by="operator_logout",
-        departed_operator={"username": "alice", "role": "approver"},
+        departed_operator={"username": "alice", "role": "auditor"},
     )
     assert await pipeline._pending_asks.get("call-logout") is None
     resolved = [
@@ -626,10 +543,11 @@ async def test_departing_last_eligible_operator_drains_immediately():
     assert resolved[-1]["decidedBy"] == "operator_logout"
 
 
-async def test_auditor_logout_does_not_shorten_existing_grace():
+async def test_departing_auditor_drains_immediately():
+    """安全审计员是合格处置者:登出使事件失去最后处置者时立即 fail-closed。"""
     online = [{"username": "audit-only", "role": "auditor"}]
     pipeline = _pipeline()
-    pipeline.set_drain_grace(60)
+    pipeline._drain_grace = 60
     pipeline.set_operator_presence_provider(lambda: list(online))
     item = {
         "host_id": "host-a", "tool_call_id": "call-auditor-logout",
@@ -640,18 +558,21 @@ async def test_auditor_logout_does_not_shorten_existing_grace():
         {"decision": "ask", "reason": "r", "severity": "medium",
          "confidence": 0.9, "signals": []},
     )
-    grace_task = pipeline._drain_task
+    assert pipeline._drain_task is None, "审计员在线时不应触发宽限"
     online.clear()
     await pipeline.operator_presence_changed(
         immediate=True,
-        reason="审计用户退出",
+        reason="审计员主动退出 — 无合格处置者在线",
         decided_by="operator_logout",
         departed_operator={"username": "audit-only", "role": "auditor"},
     )
-    assert pipeline._drain_task is grace_task
-    assert await pipeline._pending_asks.get("call-auditor-logout") is not None
-    grace_task.cancel()
-    await asyncio.sleep(0)
+    assert await pipeline._pending_asks.get("call-auditor-logout") is None
+    resolved = [
+        event for event in pipeline._hub.events
+        if event.get("type") == "approval_resolved"
+        and event.get("toolCallId") == "call-auditor-logout"
+    ]
+    assert resolved and resolved[-1]["decidedBy"] == "operator_logout"
     await pipeline.drain_on_no_viewers()
 
 

@@ -46,6 +46,11 @@ from adapters.notify import (
 from audit.export import build_export_payload, dumps_json, render_audit_html
 from setting.sign import load_signing_secret, sign_decision
 from setting.vault import resolve_vault_secret
+from setting.model_providers import (
+    PLACEHOLDER_KEY,
+    ModelProviderStore,
+    resolve_watcher_runtime,
+)
 
 _log = get_logger(__name__)
 
@@ -114,7 +119,7 @@ async def _request_session(request: Request, touch: bool = True) -> dict | None:
 def _set_session_cookie(response: Response, request: Request, token: str) -> None:
     # Uvicorn applies proxy headers only from trusted proxy addresses.  Use the
     # resulting request scheme instead of trusting a client-supplied header.
-    # H5: 生产强制 TLS;本地 HTTP 开发可通过 AGENTJUDGE_COOKIE_SECURE=1 显式开启。
+    # 生产强制 TLS;本地 HTTP 开发可通过 AGENTJUDGE_COOKIE_SECURE=1 显式开启。
     secure = request.url.scheme == "https" or os.environ.get("AGENTJUDGE_COOKIE_SECURE") == "1"
     response.set_cookie(
         _SESSION_COOKIE, token, max_age=12 * 60 * 60,
@@ -162,6 +167,7 @@ async def lifespan(app: FastAPI):
 
     config_store = ConfigStore()
     credential_store = CredentialStore()
+    model_providers = ModelProviderStore(credential_store)
     auth_store = AuthStore()
     audit = AuditStore()
     skill_store = SkillStore()
@@ -226,7 +232,7 @@ async def lifespan(app: FastAPI):
         watcher_key = ""
         _log.error(f"Watcher credential unavailable; fail-closed mode enabled: {exc}")
     if not watcher_key:
-        # 外部 Vault 适配：未在凭据库中的 Provider 凭据按名解析（DESIGN 14.3）。
+        # 外部 Vault 适配:未在凭据库中的 Provider 凭据按名解析。
         watcher_key = await resolve_vault_secret(credential_name) or ""
         if watcher_key:
             try:
@@ -251,18 +257,21 @@ async def lifespan(app: FastAPI):
     await registry.scrub_persisted_tokens()
     from store.migrations import migrate
     await migrate()
-    watcher.set_concurrency(config_store.watcher()["concurrency"])
-    watcher.set_timeout(config_store.watcher().get("timeout", 15))
-    watcher.configure(config_store.watcher())
+    # 内置默认模型服务依赖迁移建表，必须在 migrate() 之后写入。
+    await model_providers.ensure_default()
+    # 模型服务（provider）关联解析：watcher 配置带 provider_id 时，
+    # baseUrl/apiFormat/apiKey 由 provider 解析出来再注入运行时。
+    runtime_watcher_cfg = await resolve_watcher_runtime(
+        config_store.watcher(), model_providers, credential_store
+    )
+    watcher.set_concurrency(runtime_watcher_cfg["concurrency"])
+    watcher.set_timeout(runtime_watcher_cfg.get("timeout", 15))
+    watcher.configure(runtime_watcher_cfg)
     policy.configure(config_store.policy())
     pipeline.configure_dlp(config_store.dlp())
-    pipeline.set_drain_grace(config_store.ops().get("noViewerGraceSeconds", 20))
     pipeline.set_masking(config_store.masking().get("broadcast", True))
     ops_cfg = config_store.ops()
-    pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
-    pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
     pipeline.set_allowlist(ops_cfg.get("allowlist", []))
-    pipeline.set_dual_review(ops_cfg.get("dualReviewSeverities", ["high", "critical"]))
     pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
     viewer_sessions: dict[str, set] = {}
     viewer_identities: dict[str, dict] = {}
@@ -293,7 +302,7 @@ async def lifespan(app: FastAPI):
         }
     pipeline.set_host_resolver(_resolver)
 
-    # ── 待审批通知（邮件/飞书，DESIGN §15 第 8 项）───────────────────────────
+    # ── 待审批通知(邮件/飞书) ───────────────────────────────────────────────────
     async def _notify_with_retry(
         cfg: dict, message: dict, tool_call_id: str,
         channels: list[str], attempt: int,
@@ -380,6 +389,7 @@ async def lifespan(app: FastAPI):
     # Expose to app state
     _state.config_store = config_store
     _state.credential_store = credential_store
+    _state.model_providers = model_providers
     _state.auth_store = auth_store
     _state.watcher = watcher
     _state.policy = policy
@@ -409,6 +419,9 @@ async def lifespan(app: FastAPI):
             "run one Backend instance until distributed transport is implemented"
         )
     _state.runtime_lease = runtime_lease
+
+    # 模型名 → 服务映射注入 Watcher（备用模型跨服务降级用）。
+    await _refresh_watcher_model_clients()
 
     enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
     for host in enabled_hosts:
@@ -606,8 +619,14 @@ async def auth_logout(request: Request):
 
 
 async def _provision_sso_user(username: str, role: str) -> dict | None:
-    """SSO 登录后按用户名开立/复用本地账户。"""
+    """SSO 登录后按用户名开立/复用本地账户。
+
+    SSO 账户使用独立命名空间 ``sso:`` 前缀,与本地账户彻底隔离——
+    IdP 里与本地 ``admin`` 同名的账户只能开立自己的 ``sso:admin`` 账户,
+    无法复用/降级本地账户。角色随 IdP 映射在命名空间内正常更新。
+    """
     store = _state.auth_store
+    username = f"sso:{username}"[:40]
     user = await store.find_user(username)
     if user is None:
         try:
@@ -642,7 +661,7 @@ async def oidc_authorize():
         raise HTTPException(status_code=503, detail="无法解析 OIDC 配置")
     _oidc_states[state] = (time.monotonic(), nonce)
     if len(_oidc_states) > 500:
-        # M15: 只清理过期/最旧 state,不能 clear() 抹掉所有人合法登录。
+        # 只清理过期/最旧 state,不能 clear() 抹掉所有人合法登录。
         now = time.monotonic()
         for stale in [key for key, (ts, _n) in _oidc_states.items() if now - ts > 600]:
             _oidc_states.pop(stale, None)
@@ -743,17 +762,10 @@ async def require_admin(request: Request):
         raise HTTPException(status_code=403, detail="需要管理员权限")
 
 
-async def require_approver(request: Request):
-    """审批动作需要管理员或审批人角色（v2 兼容路径）。"""
-    role = (request.state.admin or {}).get("role")
-    if role not in ("admin", "approver"):
-        raise HTTPException(status_code=403, detail="需要审批权限")
-
-
 async def require_auditor(request: Request):
-    """事后审计复核需要管理员、审批人或审计员角色。"""
+    """事后审计复核与审计域需要管理员或安全审计员角色（两角色模型）。"""
     role = (request.state.admin or {}).get("role")
-    if role not in ("admin", "approver", "auditor"):
+    if role not in ("admin", "auditor"):
         raise HTTPException(status_code=403, detail="需要审计权限")
 
 
@@ -860,7 +872,7 @@ async def create_user(request: Request):
         user = await _state.auth_store.create_user(
             str(body.get("username") or ""),
             str(body.get("password") or ""),
-            str(body.get("role") or "approver"),
+            str(body.get("role") or "auditor"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -990,6 +1002,8 @@ async def post_hosts(request: Request):
         except Exception:
             await _state.registry.delete(host["id"])
             raise
+        # 立即注入运行时 token,否则不重启后端时 connect 会因缺 Authorization 失败。
+        _state.registry.set_runtime_token(host["id"], token)
     _log.info(f"registered host: {name} ({address}) id={host['id'][:8]}")
     return JSONResponse(_mask_host(host))
 
@@ -1094,6 +1108,8 @@ async def update_host(host_id: str, request: Request):
             _host_token_credential(host_id), incoming_token,
             actor=request.state.admin["username"],
         )
+        # 立即注入运行时 token;否则必须重启后端后 connect 才会带上新 token。
+        _state.registry.set_runtime_token(host_id, incoming_token)
     try:
         host = await _state.registry.update(host_id, patch)
     except ValueError as exc:
@@ -1191,8 +1207,17 @@ async def put_group_config(group_id: str, request: Request):
 async def get_config():
     cfg = await _state.config_store.masked()
     credential = await _state.credential_store.metadata("watcher_api_key")
+    watcher_cfg = dict(cfg.get("watcher", {}))
+    provider_id = str(watcher_cfg.get("provider_id") or "")
+    if provider_id:
+        provider = await _state.model_providers.get(provider_id)
+        watcher_cfg["provider"] = (
+            {"id": provider_id, "name": provider["name"],
+             "configured": provider["credential_configured"]}
+            if provider else {"id": provider_id, "name": "", "configured": False}
+        )
     return JSONResponse({
-        "watcher": cfg.get("watcher", {}),
+        "watcher": watcher_cfg,
         "policy": cfg.get("policy", {}),
         "dlp": cfg.get("dlp", {}),
         "ops": cfg.get("ops", {}),
@@ -1215,6 +1240,11 @@ async def put_config(request: Request):
     actor = request.state.admin["username"]
     if "watcher" in body:
         watcher_body = body["watcher"] if isinstance(body["watcher"], dict) else {}
+        # 模型服务关联校验：provider_id 必须指向已存在的模型服务。
+        provider_id = str(watcher_body.get("provider_id") or "").strip()
+        if provider_id and not await _state.model_providers.get(provider_id):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail="模型服务不存在")
         credential_name = str(watcher_body.get("credential") or "watcher_api_key").strip() or "watcher_api_key"
         incoming_key = str(watcher_body.get("apiKey", "")).strip()
         if incoming_key and not is_masked(incoming_key):
@@ -1242,18 +1272,20 @@ async def put_config(request: Request):
     if not watcher_key:
         watcher_key = await resolve_vault_secret(selected_credential) or ""
     _state.config_store.set_watcher_api_key(watcher_key)
-    _state.watcher.configure(_state.config_store.watcher())
-    _state.watcher.set_concurrency(_state.config_store.watcher()["concurrency"])
-    _state.watcher.set_timeout(_state.config_store.watcher().get("timeout", 15))
+    runtime_watcher_cfg = await resolve_watcher_runtime(
+        _state.config_store.watcher(),
+        _state.model_providers, _state.credential_store,
+    )
+    _state.watcher.configure(runtime_watcher_cfg)
+    _state.watcher.set_concurrency(runtime_watcher_cfg["concurrency"])
+    _state.watcher.set_timeout(runtime_watcher_cfg.get("timeout", 15))
     _state.policy.configure(_state.config_store.policy())
     _state.pipeline.configure_dlp(_state.config_store.dlp())
-    _state.pipeline.set_drain_grace(_state.config_store.ops().get("noViewerGraceSeconds", 20))
     ops_cfg = _state.config_store.ops()
-    _state.pipeline.set_operator_window(ops_cfg.get("approvalWindowSeconds", 60))
-    _state.pipeline.set_sla_seconds(ops_cfg.get("approvalSlaSeconds", 45))
     _state.pipeline.set_allowlist(ops_cfg.get("allowlist", []))
-    _state.pipeline.set_dual_review(ops_cfg.get("dualReviewSeverities", ["high", "critical"]))
     _state.pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
+    # 模型映射随配置保存刷新（备用模型跨服务降级依赖）。
+    await _refresh_watcher_model_clients()
     _log.info("config updated and watcher re-initialized")
 
 
@@ -1267,6 +1299,13 @@ async def test_connection(request: Request):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
     w = body.get("watcher", {})
+    if not isinstance(w, dict):
+        w = {}
+    if str(w.get("provider_id") or "").strip():
+        # 关联了模型服务时按 provider 解析地址/密钥，保证测的是实际调用服务。
+        w = await resolve_watcher_runtime(
+            w, _state.model_providers, _state.credential_store,
+        )
     key_value = str(w.get("apiKey", "")).strip()
     if not key_value or is_masked(key_value):
         try:
@@ -1354,6 +1393,13 @@ async def list_models(request: Request):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
     w = body.get("watcher", {})
+    if not isinstance(w, dict):
+        w = {}
+    if str(w.get("provider_id") or "").strip():
+        # 关联了模型服务时按 provider 解析地址/密钥再拉取。
+        w = await resolve_watcher_runtime(
+            w, _state.model_providers, _state.credential_store,
+        )
     key_value = str(w.get("apiKey", "")).strip()
     if not key_value or is_masked(key_value):
         try:
@@ -1386,6 +1432,178 @@ async def list_models(request: Request):
             return JSONResponse({"ok": True, "models": models})
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)[:300], "models": []}, status_code=400)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Model providers（模型服务）— 可用模型集合管理
+# ═══════════════════════════════════════════════════════════════════════════════
+
+async def _refresh_watcher_model_clients() -> None:
+    """从模型服务注册表重建「模型名 → 服务」映射并注入 Watcher。
+
+    备用模型据此按模型名解析各自服务的 client,实现跨服务降级；
+    模型服务增删改/拉取模型后调用以保持映射新鲜。
+    """
+    mapping: dict[str, dict] = {}
+    for provider in await _state.model_providers.list():
+        if not provider.get("enabled", True):
+            continue
+        api_key = await _state.model_providers.resolve_key(provider["id"]) or PLACEHOLDER_KEY
+        for model in provider.get("models", []):
+            mapping[model["id"]] = {
+                "base_url": provider["base_url"],
+                "api_format": provider["api_format"],
+                "api_key": api_key,
+            }
+    _state.watcher.set_model_clients(mapping)
+
+
+async def _provider_model_call(provider: dict) -> tuple[bool, list[dict] | str]:
+    """调用模型服务的 /models 端点（OpenAI compatible / Anthropic）。
+
+    返回 ``(ok, models)`` 或 ``(False, error)``；不抛异常。
+    """
+    from watcher.watcher import AnthropicClient, OpenAIClient
+
+    fmt = provider["api_format"]
+    base_url = str(provider["base_url"] or "").strip()
+    api_key = await _state.model_providers.resolve_key(provider["id"]) or PLACEHOLDER_KEY
+    try:
+        if fmt == "anthropic":
+            if AnthropicClient is None:
+                return False, "anthropic 包未安装"
+            client = AnthropicClient(
+                api_key=api_key, base_url=base_url or None,
+                timeout=10.0, max_retries=0,
+            )
+            resp = await _asyncio.to_thread(lambda: client.models.list())
+        else:
+            if OpenAIClient is None:
+                return False, "openai 包未安装"
+            client = OpenAIClient(
+                api_key=api_key, base_url=base_url,
+                timeout=10.0, max_retries=0,
+            )
+            resp = await _asyncio.to_thread(lambda: client.models.list())
+        models = [{"id": m.id, "name": getattr(m, "name", m.id)} for m in resp.data]
+        models.sort(key=lambda x: x["id"])
+        return True, models
+    except Exception as exc:
+        return False, str(exc)[:300]
+
+
+@router.get("/api/model-providers", tags=["ModelProviders"],
+            dependencies=[Depends(require_admin)])
+async def list_model_providers():
+    providers = await _state.model_providers.list()
+    return JSONResponse({"providers": providers})
+
+
+@router.post("/api/model-providers", tags=["ModelProviders"], status_code=201,
+             dependencies=[Depends(require_admin)])
+async def create_model_provider(request: Request):
+    from setting.credentials import is_masked
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    api_key = str(body.get("apiKey") or "")
+    if is_masked(api_key):
+        api_key = ""
+    try:
+        provider = await _state.model_providers.create(
+            name=str(body.get("name") or ""),
+            api_format=str(body.get("apiFormat") or "openai"),
+            base_url=str(body.get("baseUrl") or ""),
+            api_key=api_key,
+            actor=request.state.admin["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _refresh_watcher_model_clients()
+    return JSONResponse(provider, status_code=201)
+
+
+@router.put("/api/model-providers/{provider_id}", tags=["ModelProviders"],
+            dependencies=[Depends(require_admin)])
+async def update_model_provider(provider_id: str, request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    body = body if isinstance(body, dict) else {}
+    try:
+        provider = await _state.model_providers.update(
+            provider_id,
+            name=body.get("name"),
+            api_format=body.get("apiFormat"),
+            base_url=body.get("baseUrl"),
+            api_key=body.get("apiKey"),
+            enabled=body.get("enabled"),
+            actor=request.state.admin["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if provider is None:
+        raise HTTPException(status_code=404, detail="模型服务不存在")
+    await _refresh_watcher_model_clients()
+    return JSONResponse(provider)
+
+
+@router.delete("/api/model-providers/{provider_id}", tags=["ModelProviders"],
+               dependencies=[Depends(require_admin)])
+async def delete_model_provider(provider_id: str, request: Request):
+    actor = request.state.admin["username"]
+    deleted = await _state.model_providers.delete(provider_id, actor=actor)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="模型服务不存在")
+    # 若被 Watcher 引用，清除关联并热更新运行时。
+    wcfg = _state.config_store.watcher()
+    if str(wcfg.get("provider_id") or "") == provider_id:
+        await _state.config_store.update_bundle(
+            {"watcher": {"provider_id": ""}}, actor=actor,
+        )
+        runtime = await resolve_watcher_runtime(
+            _state.config_store.watcher(),
+            _state.model_providers, _state.credential_store,
+        )
+        _state.watcher.configure(runtime)
+        _state.watcher.set_concurrency(runtime.get("concurrency", 5))
+        _state.watcher.set_timeout(runtime.get("timeout", 15))
+        _log.info("model provider deleted; watcher provider link cleared")
+    await _refresh_watcher_model_clients()
+    return JSONResponse({"ok": True})
+
+
+@router.post("/api/model-providers/{provider_id}/test", tags=["ModelProviders"],
+             dependencies=[Depends(require_admin)])
+async def test_model_provider(provider_id: str):
+    provider = await _state.model_providers.get(provider_id)
+    if provider is None:
+        raise HTTPException(status_code=404, detail="模型服务不存在")
+    ok, models = await _provider_model_call(provider)
+    if not ok:
+        return JSONResponse({"ok": False, "error": models}, status_code=400)
+    return JSONResponse({"ok": True, "models": models})
+
+
+@router.post("/api/model-providers/{provider_id}/fetch-models", tags=["ModelProviders"],
+             dependencies=[Depends(require_admin)])
+async def fetch_provider_models(provider_id: str):
+    provider = await _state.model_providers.get(provider_id)
+    if provider is None:
+        raise HTTPException(status_code=404, detail="模型服务不存在")
+    ok, models = await _provider_model_call(provider)
+    if not ok:
+        return JSONResponse({"ok": False, "error": models}, status_code=400)
+    updated = await _state.model_providers.set_models(provider_id, models)
+    await _refresh_watcher_model_clients()
+    return JSONResponse({
+        "ok": True,
+        "models": models,
+        "fetched_at": (updated or {}).get("models_fetched_at", ""),
+    })
 
 
 @router.get("/api/watcher/diagnostics", tags=["Watcher"],
@@ -1448,7 +1666,7 @@ async def approval_state_history(host_id: str, tool_call_id: str):
 
 @app.post("/api/approvals/signed-decision", tags=["Approvals"])
 async def signed_approval_decision(request: Request):
-    """一次性签名审批入口（DESIGN §15 第 8 项）：不登录、只允许裁决单个事件。"""
+    """一次性签名审批入口:不登录、只允许裁决单个事件。"""
     from setting.sign import load_signing_secret, verify_decision
     try:
         body = await request.json()
@@ -1470,7 +1688,7 @@ async def signed_approval_decision(request: Request):
     ok, verification_reason = verify_decision(secret, token, host_id, tool_call_id, action)
     if not ok:
         raise HTTPException(status_code=403, detail=verification_reason)
-    # M13: 令牌一次性消费(原子 INSERT,重复使用返回 409)。
+    # 令牌一次性消费(原子 INSERT,重复使用返回 409)。
     import hashlib
     from store.pg import get_pool
     token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -1489,36 +1707,14 @@ async def signed_approval_decision(request: Request):
         raise HTTPException(status_code=409, detail="该签名链接已被使用")
     resolved = await _state.pipeline.resolve_operator_decision(
         tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason,
-        role="approver", allow_session=False,
+        role="auditor", allow_session=False,
+        # 签名链接令牌已绑定 host+tool_call_id+action,跳过组授权,
+        # 否则 approverIds 配置下签名审批对任何分组事件都会失效。
+        bypass_group_check=True,
     )
     if not resolved:
         raise HTTPException(status_code=409, detail="该事件已被处理或不存在")
     return JSONResponse({"ok": True, "decision": action, "tool_call_id": tool_call_id})
-
-
-@router.post("/api/approvals/{tool_call_id}/extend", tags=["Approvals"],
-             dependencies=[Depends(require_approver)])
-async def extend_approval_window(tool_call_id: str, request: Request):
-    """给待审批事件延长人工窗口（有上限，默认 +30s）。"""
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    body = body if isinstance(body, dict) else {}
-    try:
-        extra = max(5, min(300, int(body.get("seconds") or 30)))
-    except (TypeError, ValueError):
-        extra = 30
-    admin = request.state.admin
-    ok = await _state.pipeline.extend_operator_window(
-        tool_call_id, extra,
-        operator=admin.get("username", ""),
-        role=admin.get("role", ""),
-        operator_id=str(admin.get("userId") or ""),
-    )
-    if not ok:
-        raise HTTPException(status_code=404, detail="待审批事件不存在或已处理")
-    return JSONResponse({"ok": True, "extended_seconds": extra})
 
 
 @router.get("/api/notifications", tags=["Approvals"])
@@ -1619,7 +1815,7 @@ async def audit_session(session_id: str):
 
 @router.get("/api/audit/export", tags=["Audit"])
 async def audit_export(range: str = "24h", format: str = "json", host_id: str = ""):
-    """审计导出（DESIGN §15 第 8 项）：JSON 数据包或独立 HTML 报告。"""
+    """审计导出:JSON 数据包或独立 HTML 报告。"""
     windows = {"1h": 1, "24h": 24, "7d": 168}
     hours = windows.get(range, 24)
     since = datetime.now(timezone.utc) - timedelta(hours=hours)
@@ -1958,7 +2154,7 @@ async def retire_rule(rule_id: str, request: Request):
         raise HTTPException(status_code=404, detail="Active rule not found")
 
 
-# ── 规则例外与版本回滚（DESIGN 14.3 第 4 项）──────────────────────────────
+# ── 规则例外与版本回滚 ────────────────────────────────────────────────────────
 
 @router.get("/api/rules/exceptions", tags=["Rules"])
 async def list_rule_exceptions(rule_id: str = ""):
@@ -2031,7 +2227,7 @@ async def rollback_rule(rule_id: str, request: Request):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 单事件策略试运行（DESIGN §15 第 5 项）
+# 单事件策略试运行
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.post("/api/trial-run", tags=["Trial"], dependencies=[Depends(require_admin)])
@@ -2085,7 +2281,7 @@ async def trial_run(request: Request):
 
 @router.post("/api/system/self-check", tags=["System"])
 async def system_self_check():
-    """集中自检（DESIGN §15 第 7 项）：PG/时间/Watcher/Pointer/协议/积压/未确认/审计。"""
+    """集中自检:PG/时间/Watcher/Pointer/协议/积压/未确认/审计。"""
     from systemcheck import run_self_check
     return JSONResponse(await run_self_check(_state))
 
@@ -2328,11 +2524,11 @@ async def viewer_ws(websocket: WebSocket):
                 if not live_session:
                     await websocket.close(code=4001)
                     break
-                if live_session.get("role") not in ("admin", "approver"):
+                if live_session.get("role") not in ("admin", "auditor"):
                     await websocket.send_text(json.dumps({
                         "type": "approval_error",
                         "toolCallId": tool_call_id,
-                        "message": "需要审批权限",
+                        "message": "需要审计权限",
                     }))
                     continue
                 reason = str(msg.get("reason") or "")

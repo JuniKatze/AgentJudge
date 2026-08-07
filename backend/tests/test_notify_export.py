@@ -1,4 +1,4 @@
-"""通知适配器与审计导出（DESIGN §15 第 8 项）测试。"""
+"""通知适配器与审计导出测试。"""
 
 import json
 
@@ -53,6 +53,84 @@ async def test_send_email_with_incomplete_config_records_error():
     )
     assert result["email"] is False
     assert any("邮件配置不完整" in error for error in result["errors"])
+
+
+async def test_email_tls_branches_verify_certificates(monkeypatch):
+    """隐式 TLS(465) 与 STARTTLS 两个分支都必须校验证书。"""
+    import smtplib
+    import ssl
+
+    captured: dict = {}
+
+    class _FakeSMTP_SSL:
+        def __init__(self, host, port, timeout=10, context=None):
+            captured["ssl_context"] = context
+            self._in = False
+
+        def __enter__(self):
+            self._in = True
+            return self
+
+        def __exit__(self, *exc):
+            self._in = False
+            return False
+
+        def login(self, u, p):
+            pass
+
+        def sendmail(self, f, t, m):
+            pass
+
+    class _FakeSMTP:
+        def __init__(self, host, port, timeout=10):
+            self._in = False
+
+        def __enter__(self):
+            self._in = True
+            return self
+
+        def __exit__(self, *exc):
+            self._in = False
+            return False
+
+        def starttls(self, context=None):
+            captured["starttls_context"] = context
+
+        def login(self, u, p):
+            pass
+
+        def sendmail(self, f, t, m):
+            pass
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _FakeSMTP_SSL)
+    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
+
+    from adapters.notify import _send_email
+
+    cfg = normalize_notify_config({
+        "enabled": True,
+        "email": {
+            "enabled": True, "smtpHost": "smtp.example.com", "smtpPort": 465,
+            "username": "u", "password": "p", "from": "a@b.c", "to": ["x@y.z"],
+        },
+    })
+    message = {"subject": "s", "text": "t", "allow_url": "a", "deny_url": "d"}
+
+    # 隐式 TLS 分支:必须带校验证书的 SSLContext。
+    await _send_email(cfg, message)
+    ctx = captured.get("ssl_context")
+    assert ctx is not None
+    assert ctx.verify_mode != ssl.CERT_NONE
+    assert ctx.check_hostname is True
+
+    # STARTTLS 分支:同样必须校验证书。
+    captured.clear()
+    cfg["email"]["useTls"] = False
+    await _send_email(cfg, message)
+    ctx2 = captured.get("starttls_context")
+    assert ctx2 is not None
+    assert ctx2.verify_mode != ssl.CERT_NONE
+    assert ctx2.check_hostname is True
 
 
 def test_export_html_and_json():
@@ -137,7 +215,7 @@ async def test_signed_decision_endpoint(monkeypatch):
             "call-1", "allow", "signed:host-a"
         )
         assert pipeline.calls[0][3] == "操作员电话确认"
-        # M13: 同一令牌只能消费一次。
+        # 同一令牌只能消费一次。
         try:
             await server.signed_approval_decision(_FakeRequest({
                 "host_id": "host-a", "tool_call_id": "call-1",

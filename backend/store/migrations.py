@@ -1,9 +1,8 @@
 """Forward-only, checksummed database migrations.
-
-Every migration is applied transactionally and its SQL checksum is persisted.
-Changing an already-applied migration fails startup instead of silently
-creating schema drift. Production rollback is backup/restore plus the previous
-application image; destructive reverse SQL is intentionally not synthesized.
+Every migration is applied transactionally and its SQL checksum is persisted;
+changing an applied migration fails startup instead of silently creating schema
+drift. Rollback is backup/restore plus the previous image; destructive reverse
+SQL is intentionally not synthesized.
 """
 
 from __future__ import annotations
@@ -145,6 +144,59 @@ MIGRATIONS: list[tuple[str, str]] = [
             token_hash   TEXT PRIMARY KEY,
             used_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        """,
+    ),
+    (
+        # 两角色模型(admin/auditor):存量 approver 用户迁移为安全审计员(auditor);
+        # dualReviewSeverities 配置与审批人配置键(approverIds/approvers)一并移除。
+        "2026-08-06-two-role-converge",
+        """
+        UPDATE admin_user SET role='auditor' WHERE role='approver';
+        -- 移除双人复核配置与 legacy policy 键(askHighSeverity 等已被 v2 键集取代)。
+        UPDATE config_global
+          SET config = config #- '{ops,dualReviewSeverities}'
+                        #- '{policy,askHighSeverity}'
+                        #- '{policy,askHighConfidence}'
+                        #- '{policy,fallbackAction}'
+                        #- '{policy,denyDowngrade}'
+                        #- '{policy,denyDowngradeBelow}'
+          WHERE config ? 'ops' OR config ? 'policy';
+        -- 移除分组审批人配置键。
+        UPDATE agent_groups
+          SET config = config - 'approverIds' - 'approvers'
+          WHERE config ? 'approverIds' OR config ? 'approvers';
+        """,
+    ),
+    (
+        # 模型服务（provider）注册表：Watcher 可关联一个 provider，
+        # 运行时解析其 base_url/api_format/apiKey。密钥存 system_credentials
+        # （凭据名 model_provider:{id}），本表只存非敏感元数据与模型缓存。
+        "2026-08-06-model-providers",
+        """
+        CREATE TABLE IF NOT EXISTS model_providers (
+            id                TEXT PRIMARY KEY,
+            name              TEXT NOT NULL UNIQUE,
+            api_format        TEXT NOT NULL DEFAULT 'openai',
+            base_url          TEXT NOT NULL DEFAULT '',
+            models            JSONB NOT NULL DEFAULT '[]'::jsonb,
+            models_fetched_at TEXT,
+            enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+            version           INTEGER NOT NULL DEFAULT 1,
+            created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """,
+    ),
+    (
+        # 清理「兼容设置」配置键:ask 三态已消灭,人工审批窗口/审批 SLA/
+        # 无人值守宽限不再可配(pipeline 使用固定默认值)。
+        "2026-08-07-drop-ops-compat-keys",
+        """
+        UPDATE config_global
+          SET config = config #- '{ops,noViewerGraceSeconds}'
+                        #- '{ops,approvalWindowSeconds}'
+                        #- '{ops,approvalSlaSeconds}'
+          WHERE config ? 'ops';
         """,
     ),
 ]

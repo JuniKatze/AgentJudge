@@ -1,16 +1,10 @@
-"""Policy 策略仲裁 (arbitration layer) —— v2 二态。
-
-最终仲裁层,消费 Watcher Agent 的判决 dict,应用操作员配置的安全阈值。
-核心不变量:**只收紧不放宽** —— allow 可能被收紧为 deny,deny 永不放松;
-不确定性不再产生 ask,而是通过 ``review_priority`` 交给事后审计队列。
-
-- Agent 失败(超时/解析失败/未配置) → deny + ``fallbackPriority``(critical)。
-- deny → 至少 routine;高严重度/低置信 → 至少 urgent。
-- allow + 严重度超上限 → deny + urgent。
-- allow + 极低置信(<0.4) → deny + urgent(fail-closed 底线)。
-- allow + 中低置信(0.4~minAllowConfidence) → 保持 allow + 至少 urgent 复核。
-- 确定性守卫曾亮灯(guard_ask_hits>0)且最终 allow → 至少 urgent;
-  会话放行标记(session_allow)且 allow → 至少 routine。
+"""Policy 策略仲裁——二态裁决,消费 Watcher 判决并按操作员阈值**只收紧不放宽**:
+allow 可收紧为 deny,deny 永不放松;不确定性不产生 ask,经 review_priority 交事后审计。
+- Agent 失败/非法判决 → deny + fallbackPriority(critical)。
+- deny → ≥ routine;严重度≥high → ≥ urgent;置信<0.4 → ≥ urgent。
+- allow + 严重度超上限 → deny + urgent;置信<0.4 → deny + urgent(fail-closed 底线)。
+- allow + 置信 0.4~minAllowConfidence → 保持 allow + ≥ urgent 复核。
+- 守卫曾亮灯(guard_ask_hits>0)或会话放行(session_allow)的 allow → 至少 urgent/routine 复核。
 """
 
 from .decision import Decision
@@ -45,7 +39,7 @@ DEFAULT_POLICY = {
     "lowConfidenceAllowPriority": "urgent",
     # 低置信 deny 的审查优先级。
     "lowConfidenceDenyPriority": "urgent",
-    # watcher 不可用/失败时的回退动作与优先级(v2 恒 deny)。
+    # watcher 不可用/失败时的回退动作与优先级(回退动作恒为 deny)。
     "fallbackPriority": "critical",
     # deny 且 severity ≥ high 的最低审查优先级。
     "minDenyHighSeverityPriority": "urgent",
@@ -88,9 +82,10 @@ class Policy:
                     "fallbackPriority", "minDenyHighSeverityPriority"):
             if str(merged[key]).lower() not in PRIORITY_RANK:
                 merged[key] = "critical" if key == "fallbackPriority" else "urgent"
-        # L3: 低置信/高严重度相关优先级至少 routine,禁止配置成 none 取消复核。
+        # 低置信/高严重度相关优先级至少 routine,禁止配置成 none 取消复核;
+        # fallbackPriority 同源——Watcher 失败回退 deny 也不能变成无人可见的静默拒绝。
         for key in ("lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
-                    "minDenyHighSeverityPriority"):
+                    "minDenyHighSeverityPriority", "fallbackPriority"):
             if _prio_rank(merged[key]) < _prio_rank("routine"):
                 merged[key] = "routine"
         return merged
@@ -118,7 +113,7 @@ class Policy:
         signals = set(verdict.get("signals", []) or [])
         review_priority = str(verdict.get("review_priority", "none")).lower()
         if review_priority not in PRIORITY_RANK:
-            # L2: 未知优先级按 routine 兜底,避免"不 deny 也不送审"。
+            # 未知优先级按 routine 兜底,避免"不 deny 也不送审"。
             review_priority = "routine"
         cfg = self._normalize(cfg) if cfg is not None else self._cfg
         guard_ask_hits = int(verdict.get("guard_ask_hits") or 0)

@@ -113,7 +113,8 @@ class AuthStore:
     async def initialize(self, username: str, password: str,
                          role: str = "admin") -> bool:
         username, password = validate_username(username), validate_password(password)
-        role = role if role in ("admin", "approver", "auditor") else "admin"
+        # 两角色模型:admin(配置/治理) / auditor(安全审计员,处置复核队列)。
+        role = role if role in ("admin", "auditor") else "admin"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()
         async with pool.acquire() as conn, conn.transaction():
@@ -295,9 +296,10 @@ class AuthStore:
         return out
 
     async def create_user(self, username: str, password: str,
-                          role: str = "approver") -> dict | None:
+                          role: str = "auditor") -> dict | None:
         username, password = validate_username(username), validate_password(password)
-        role = role if role in ("admin", "approver", "auditor") else "approver"
+        # 两角色模型;默认安全审计员(处置复核队列),管理员需显式指定。
+        role = role if role in ("admin", "auditor") else "auditor"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()
         async with pool.acquire() as conn, conn.transaction():
@@ -346,7 +348,7 @@ class AuthStore:
 
     async def set_role(self, user_id: int, role: str) -> bool:
         """Apply an authoritative role and revoke older sessions on change."""
-        if role not in ("admin", "approver", "auditor"):
+        if role not in ("admin", "auditor"):
             raise ValueError("invalid role")
         pool = await get_pool()
         async with pool.acquire() as conn, conn.transaction():

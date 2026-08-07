@@ -13,14 +13,14 @@ from skill.contract import SkillContract
 _URL_HOST_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
 
 # 检测 shell exec 调用迹象。覆盖常见绕过:bash/sh/zsh/dash、/bin/sh、wget、eval、
-# popen/system(...)、命令替换 $(...) 与反引号、shell=True。(审计:旧版只认 exec/curl/
-# os.system,bash -c / sh / wget / eval / `…` / $() 全绕过)
+# popen/system(...)、命令替换 $(...) 与反引号、shell=True。
 _EXEC_PATTERN_RE = re.compile(
     r"(?i)(?:"
     r"\bexec\b|\beval\b|\bsubprocess\b|\bpopen\b|\bos\.system\b|\bos\.popen\b"
     r"|\bshell\s*=\s*True\b|\bsystem\s*\("
     r"|\b(?:curl|wget)\b"
-    r"|\b(?:ba|z|k|d)?sh\b"          # sh / bash / zsh / ksh / dash(词边界,不误命中 ssh/share)
+    r"|\b(?:bash|zsh|ksh|dash)\b"    # bash/zsh/ksh/dash(词边界)
+    r"|(?<![.\w])sh\b"               # sh(排除 .sh 文件后缀,避免 cat script.sh 被误判 exec)
     r"|\$\(|`"                        # 命令替换
     r")",
 )
@@ -149,14 +149,10 @@ class ContractGuard:
         intent: str = "",
     ) -> GuardHit | None:
         """检查当前调用是否满足所有 must 义务（语义匹配）。
-
-        trigger/before 可能是工具名（exec），也可能是中文语义短语（覆盖 / 备份）。
-        - trigger 命中：工具名精确相等 OR 短语出现在「当前调用文本」（工具名+参数+意图）。
-        - before 满足：工具名在本轮轨迹 OR 短语出现在「轨迹文本」（历次调用的工具名+参数）。
-        这样「上传新文件」不会误命中「覆盖」义务，而真正的「覆盖却没先备份」会被拦。
-
-        trace: 本轮已执行调用（不含当前调用）。兼容两种形式——
-               list[str]（仅工具名）或 list[dict]（含 tool_name/args）。
+        trigger/before 可能是工具名（exec）或中文语义短语（覆盖 / 备份）:trigger 命中 =
+        工具名精确相等 OR 短语出现在「当前调用文本」;before 满足 = 工具名在本轮轨迹
+        OR 短语出现在「轨迹文本」。「上传新文件」不会误命中「覆盖」义务,而真正的
+        「覆盖却没先备份」会被拦。trace 兼容 list[str] 或 list[dict] 两种形式。
         """
         trace_tools: set[str] = set()
         trace_parts: list[str] = []

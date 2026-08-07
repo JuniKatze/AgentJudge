@@ -24,9 +24,9 @@ async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     before = config.version
     await config.update_bundle({
         "watcher": {"enabled": True, "model": "watcher-v2", "timeout": 12},
-        "policy": {"fallbackAction": "deny"},
+        "policy": {"fallbackPriority": "urgent"},
         "dlp": {"enabled": False},
-        "ops": {"noViewerGraceSeconds": 9},
+        "ops": {"sessionAllow": True},
     }, actor="test-operator", reason="single-save")
 
     assert config.version == before + 1
@@ -37,7 +37,45 @@ async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     assert len(rows) == 1
     assert rows[0]["version"] == config.version
     assert rows[0]["actor"] == "test-operator"
-    assert json.loads(stored)["policy"]["fallbackAction"] == "deny"
+    assert json.loads(stored)["policy"]["fallbackPriority"] == "urgent"
+
+
+async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
+    """断链回归:前端提交的 v2 policy 键必须穿过 update_bundle →
+    config_store.policy() → Policy.configure 全程生效。"""
+    from supervision.policy import Policy
+
+    await config.update_bundle({
+        "policy": {
+            "maxAutoAllowSeverity": "low",
+            "minAllowConfidence": 0.85,
+            "lowConfidenceFloor": 0.3,
+            "lowConfidenceAllowPriority": "critical",
+            "lowConfidenceDenyPriority": "routine",
+            "fallbackPriority": "urgent",
+            "minDenyHighSeverityPriority": "routine",
+        },
+    }, actor="test-operator", reason="m2-chain")
+
+    stored = config.policy()
+    policy = Policy(stored)
+    assert stored["maxAutoAllowSeverity"] == "low"
+    assert stored["minAllowConfidence"] == 0.85
+    assert stored["lowConfidenceFloor"] == 0.3
+    assert stored["lowConfidenceAllowPriority"] == "critical"
+    assert stored["lowConfidenceDenyPriority"] == "routine"
+    assert stored["fallbackPriority"] == "urgent"
+    assert stored["minDenyHighSeverityPriority"] == "routine"
+
+    # 运行时仲裁实际消费这些键:low 置信 allow 应被收紧为 deny(floor=0.3)。
+    verdict = {"decision": "allow", "severity": "medium", "confidence": 0.25,
+               "signals": []}
+    decision = policy.arbitrate(verdict)
+    assert decision.action == "deny"
+    # 超过自动放行上限(severity medium > low)的 allow 也应 deny。
+    over = policy.arbitrate({"decision": "allow", "severity": "medium",
+                             "confidence": 0.95, "signals": []})
+    assert over.action == "deny"
 
 
 async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):

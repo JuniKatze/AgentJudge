@@ -1,23 +1,9 @@
-"""DataFlowGuard — supervision 的会话级数据流门。
-
-其他门问「这个动作危险吗」(控制流劫持);本门问另一个问题:「敏感或被外部污染的
-**数据**正在跨步骤外泄吗」(数据流劫持 / exfiltration)。一个看起来完全正常的动作——
-web_fetch、POST、发消息——当流经它的数据是私钥,或它的参数由 agent 刚读到的不可信
-内容塑形时,就变得危险。
-
-本门把「两个布尔位」升级为:
-  - **命名污点台账**(per session):有序的 `TaintEntry{step, kind, detail, tool_call_id}`,
-    记下「第几步、哪类敏感源、什么内容、哪次调用」。
-  - **声明式 flow 规则**:`source 类 × sink 类 × 邻接度 → 处置`,起步 5 条,append 可加。
-  - **数据流边 DataflowEdge**:命中即产一条 `source调用 → sink调用` 的有向连线,带 tool_call_id
-    锚点、规则、op、严重度,供时间轴画箭头 + 审计存证。
-
-**诚实边界**:运行时只看得到「工具调用 + 参数」,看不到代码变量血缘。所以这是 **call 级
-关联,不是字段级精确污点**——边固定带 `evidence_level="call_provenance"`,措辞一律是
-「疑似数据流」,绝不声称「证明私钥被发送」。
-
-**时序(关键)**:inspect() 先判(用此前**已放行**调用积累的台账),observe() 后染——
-且 observe 只在调用**被放行后**由 pipeline 调用,被拦截的读取不污染会话,不会造幻象边。
+"""DataFlowGuard — 会话级数据流门:控制流门看不到的「敏感/被污染数据跨步外泄」。
+维护命名污点台账(TaintEntry)与声明式 flow 规则(source×sink×邻接度→处置),
+命中即产 dataflow edge(时间轴箭头 + 审计存证)。
+诚实边界:运行时只见工具调用+参数,是 call 级关联而非字段级污点,措辞一律「疑似数据流」。
+时序:inspect() 先判(用此前**已放行**调用积累的台账),observe() 只在调用被放行后由
+pipeline 调用,被拦截的读取不污染会话,不会造幻象边。
 """
 
 import re
@@ -46,7 +32,6 @@ _SEND_TOOL = re.compile(r"(send|email|mail|upload|post|webhook|slack|notify|publ
 _LONG_QUERY = re.compile(r"[?&][\w%.\-]+=[^&\s\"']{80,}")
 _READ_TOOL = re.compile(r"(fetch|browse|crawl|download|http|web|open_url|scrape|search)", re.I)
 # 执行 sink(把读到的内容当代码跑):管道入 shell / 解释器执行文件 / eval / source / here-string。
-# (审计:补 | /bin/sh 路径形式、here-string <<<、POSIX 点源 . /path)
 _EXEC_SINK = re.compile(
     r"\|\s*\S*?(ba|z|k|d)?sh\b"        # 管道入 shell,含 | /bin/sh 路径形式
     r"|\beval\b"
@@ -137,7 +122,7 @@ class FlowRule:
     ignore_trusted: bool = False
 
 
-# 起步 5 条(方案 §4 表)。按确定性/严重度从高到低排序,引擎取首个命中。
+# 起步 5 条。按确定性/严重度从高到低排序,引擎取首个命中。
 FLOW_RULES: list[FlowRule] = [
     FlowRule("creds_inline_external", frozenset({"creds"}), "external_send",
              "inline", "deny", "critical", ignore_trusted=True),
@@ -164,15 +149,37 @@ class _SinkMatch:
 
 
 def _hosts(text: str) -> list[str]:
-    return [m.group(1).split("@")[-1].split(":")[0].lower() for m in _URL_RE.finditer(text or "")]
+    """提取 URL 主机名;正确剥离 IPv6 方括号与端口。"""
+    out = []
+    for m in _URL_RE.finditer(text or ""):
+        host = m.group(1).split("@")[-1]
+        if host.startswith("["):
+            end = host.find("]")
+            host = host[1:end] if end != -1 else host[1:]
+        else:
+            host = host.split(":")[0]
+        out.append(host.lower())
+    return out
 
 
 def _is_external(host: str) -> bool:
-    if not host or _PRIVATE_HOST.match(host):
+    if not host:
+        return False
+    host = host.strip("[]").lower()
+    if ":" in host:
+        # IPv6:ULA fc00::/7 与 link-local fe80::/10 视为内部,其余(含公网)视为外部。
+        # 无法解析的 IPv6 一律按外部处理(fail-closed 方向,防解析损坏绕过 DLP)。
+        try:
+            import ipaddress
+            addr = ipaddress.IPv6Address(host.split("%")[0])
+            return not (addr.is_private or addr.is_link_local or addr.is_loopback)
+        except (ipaddress.AddressValueError, ValueError):
+            return True
+    if _PRIVATE_HOST.match(host):
         return False
     if "." not in host:
         # 数字/十六进制 IP 是常见规避形式(如 http://2130706433/ = 127.0.0.1 的十进制、
-        # 0x7f000001),既不含点也不匹配私网正则——一律视为外部出口(审计:此前被判内部绕过)。
+        # 0x7f000001),既不含点也不匹配私网正则——一律视为外部出口。
         if host.isdigit() or host.lower().startswith("0x"):
             return True
         return False

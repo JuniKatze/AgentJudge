@@ -1,4 +1,4 @@
-# backend/tests/test_pipeline_percall.py — v2 二态:确定性 ask 进 PreContext,
+# backend/tests/test_pipeline_percall.py — 确定性 ask 进 PreContext,
 # watcher agent 裁决,policy 只收紧,review_priority 入审计队列,不再产生实时 ask。
 import asyncio, json
 from supervision.pipeline import ApprovalPipeline
@@ -229,7 +229,7 @@ def test_agent_failure_fails_closed_without_pending():
         pipeline = ApprovalPipeline(
             _Hub(), _FailingWatcher(), cluster, _Rules(), Policy(), dlp=_Dlp()
         )
-        pipeline.set_drain_grace(0)
+        pipeline._drain_grace = 0
         await pipeline.handle_message("host-A", "A", _request("agent-fail"))
         await asyncio.wait_for(pipeline._drain_task, timeout=1) if pipeline._drain_task else None
         assert cluster.sent[-1][2] == "deny"
@@ -270,7 +270,7 @@ def test_operator_decision_is_bound_to_request_host():
         pipeline = ApprovalPipeline(
             _Hub(), _Watcher(), cluster, _Rules(), _Policy(), dlp=_Dlp()
         )
-        # 直接 seed 一条 pending(v2 正常流程不再产生;兼容旧前端路径)。
+        # 直接 seed 一条 pending(兼容旧前端路径)。
         await pipeline._pending_asks.add("bound", {
             "host_id": "trusted-host", "session_id": "s", "tool_name": "bash",
             "args": '{"command":"ls"}', "severity": "medium", "confidence": 0.8,

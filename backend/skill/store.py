@@ -1,10 +1,8 @@
-"""AgentJudge 合约持久化存储（PostgreSQL 后端）。
+"""AgentJudge 合约持久化存储(PostgreSQL 后端)。
 
-所有方法均为 async，使用 ``store.pg`` 的 PostgreSQL 连接池。
-
-两张表：
-- skill_info: 每个 skill 的基本信息，name UNIQUE，hash/risk/status/updated_at
-- skill_contract: 每次 upsert 追加一条合约行，关联 skill_id，can/must/cannot/trifecta/findings/detail 均用 JSONB
+所有方法均为 async,使用 ``store.pg`` 的连接池。两张表:skill_info(基本信息,
+name UNIQUE)与 skill_contract(每次 upsert 追加一条合约行,can/must/cannot/
+trifecta/findings/detail 均用 JSONB)。
 """
 
 import json
@@ -425,6 +423,9 @@ class SkillStore:
                 findings = findings_raw or []
 
         return {
+            # 补 name 键:skill_reback.compute_revisions 依赖 rec["name"] 建索引,
+            # 缺失导致反哺闭环在生产路径恒空、审批接口恒 404。
+            "name": str(info_row.get("name") or ""),
             "contract": contract_dict,
             "findings": findings,
             "risk": info_row["risk"],

@@ -18,14 +18,84 @@ _ALL_TABLES = [
     "decision_deliveries", "tool_calls", "sessions", "model_runs", "dataflow_edges",
     "alerts", "audit_tips", "eval_runs", "review_items", "pending_asks",
     "rules_active", "rule_candidates",
+    "rule_exceptions", "rule_versions",
     "agents", "agent_groups", "setting_changes",
     "credential_changes", "system_credentials",
     "skill_deployments", "skill_scans", "skill_contract", "skill_info",
     "auth_events", "admin_sessions", "admin_user",
     "config_global",
+    # 以下仅由迁移创建,不入任何 store.init(),需显式建表以便 TRUNCATE。
+    "signed_decision_uses", "notification_attempts",
+    "model_providers",
 ]
 
 _TRUNCATE_SQL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} RESTART IDENTITY CASCADE"
+
+# 迁移(store/migrations.py)中创建但未纳入任何 store.init() 的表。
+# 必须在清理前显式建好,否则 TRUNCATE 会因表不存在而失败。
+_MISSING_TABLE_DDL = [
+    """
+    CREATE TABLE IF NOT EXISTS rule_exceptions (
+        id         BIGSERIAL PRIMARY KEY,
+        rule_id    INTEGER NOT NULL,
+        scope_type TEXT NOT NULL DEFAULT 'group',
+        scope_id   TEXT NOT NULL DEFAULT '',
+        reason     TEXT NOT NULL DEFAULT '',
+        expires_at TEXT,
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT '',
+        revoked_at TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rule_versions (
+        id            BIGSERIAL PRIMARY KEY,
+        rule_id       INTEGER NOT NULL,
+        version       INTEGER NOT NULL,
+        pattern       TEXT NOT NULL,
+        tool_selector TEXT NOT NULL DEFAULT '*',
+        action        TEXT NOT NULL DEFAULT 'deny',
+        severity      TEXT NOT NULL DEFAULT 'high',
+        reason        TEXT NOT NULL DEFAULT '',
+        mandatory     BOOLEAN NOT NULL DEFAULT FALSE,
+        scope_type    TEXT NOT NULL DEFAULT 'global',
+        scope_id      TEXT NOT NULL DEFAULT '',
+        saved_by      TEXT NOT NULL DEFAULT '',
+        saved_at      TEXT NOT NULL DEFAULT ''
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS notification_attempts (
+        id           BIGSERIAL PRIMARY KEY,
+        tool_call_id TEXT NOT NULL,
+        channel      TEXT NOT NULL,
+        status       TEXT NOT NULL,
+        error        TEXT NOT NULL DEFAULT '',
+        attempt      INTEGER NOT NULL DEFAULT 1,
+        created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS signed_decision_uses (
+        token_hash TEXT PRIMARY KEY,
+        used_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS model_providers (
+        id                TEXT PRIMARY KEY,
+        name              TEXT NOT NULL UNIQUE,
+        api_format        TEXT NOT NULL DEFAULT 'openai',
+        base_url          TEXT NOT NULL DEFAULT '',
+        models            JSONB NOT NULL DEFAULT '[]'::jsonb,
+        models_fetched_at TEXT,
+        enabled           BOOLEAN NOT NULL DEFAULT TRUE,
+        version           INTEGER NOT NULL DEFAULT 1,
+        created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    """,
+]
 
 
 def _assert_test_database() -> None:
@@ -55,6 +125,10 @@ async def _init_schema() -> None:
                 RulesStore, SkillStore, ApprovalStateStore, ReviewStore):
         store = cls()
         await store.init()
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        for ddl in _MISSING_TABLE_DDL:
+            await conn.execute(ddl)
 
 
 async def _clear_all() -> None:

@@ -1,8 +1,8 @@
-"""统一脱敏工具（DESIGN 14.3 第 5 项，四通道共用）。
+"""统一脱敏工具(展示/广播/日志/导出四通道共用)。
 
-策略：审计数据库保存原始事实（权威），展示/广播/日志/导出按策略脱敏。
-``redact_params`` 用于实时广播与导出；``redact_text`` 用于日志；键名敏感或
-内容命中密钥形态的值一律掩码，长字符串截断。
+策略:审计数据库保存原始事实(权威),展示/广播/日志/导出按策略脱敏。
+``redact_params`` 用于实时广播与导出;``redact_text`` 用于日志;键名敏感或
+内容命中密钥形态的值一律掩码,长字符串截断。
 """
 
 from __future__ import annotations
@@ -23,6 +23,13 @@ _SECRET_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r"(xox[baprs]-[0-9A-Za-z-]{10,})"),
     re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,300})", re.I),
     re.compile(r"(\b(?:authorization|api[_-]?key|password|secret|token|passwd)\b\s*[:=]\s*\S+)", re.I),
+    # 常见环境变量形态(export DB_PASSWORD=... / AWS_SECRET_ACCESS_KEY=...,
+    # 前缀下划线处无词边界,\b 无法命中)与裸 JWT。
+    re.compile(
+        r"(?i)(AWS_SECRET_ACCESS_KEY|DB_PASSWORD|MYSQL_PWD|PGPASSWORD|REDIS_PASSWORD|"
+        r"SMTP_PASSWORD|FEISHU_WEBHOOK|GITHUB_TOKEN|SLACK_TOKEN)\s*[:=]\s*\S+"
+    ),
+    re.compile(r"(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
 )
 
 _LONG_STRING = re.compile(r"[A-Za-z0-9+/_\-]{40,}")
