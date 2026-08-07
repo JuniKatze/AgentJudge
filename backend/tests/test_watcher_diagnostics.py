@@ -1,4 +1,4 @@
-"""Watcher 可诊断性与备用模型降级（DESIGN §15 第 6 项）测试。"""
+"""Watcher 可诊断性与备用模型降级测试。"""
 
 import json
 

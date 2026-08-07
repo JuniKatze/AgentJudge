@@ -1,4 +1,4 @@
-"""系统自检（DESIGN §15 第 7 项）测试。"""
+"""系统自检测试。"""
 
 from systemcheck import run_self_check
 

@@ -107,7 +107,7 @@ async def test_legacy_ask_fails_closed_with_monotonic_versions():
     await pipeline.handle_message("host-A", "A", _request_msg("v-ask"))
 
     events = _lifecycle_events(hub, "v-ask")
-    # v2:ask 不再产生人工窗口,直接 fail-closed deny。
+    # ask 不再产生人工窗口,直接 fail-closed deny。
     assert [e["type"] for e in events] == ["approval_request", "approval_resolved"]
     assert events[-1]["decision"] == "deny"
     versions = _assert_strictly_increasing_versions(events)

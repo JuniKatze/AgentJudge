@@ -1,4 +1,4 @@
-"""prompts 工具函数测试(v2)。"""
+"""prompts 工具函数测试。"""
 
 import json
 

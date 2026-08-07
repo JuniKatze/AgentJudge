@@ -1,13 +1,8 @@
-"""Watcher Agent 工具调用推理循环。
-
-v2 将 watcher 从"单次 LLM 调用判定器"升级为"带工具调用能力的 agent":
-- 多轮 tool-calling,支持 ``asyncio.gather`` 并行执行工具。
-- 全局超时 fail-close:任一环节超时/失败 → ``deny`` + ``review_priority=critical``。
-- 输出固定 JSON(见 prompts 中的输出形状),非法值由 policy/Decision 规整收紧。
-- 每次推理记录 ``trace``(思考/工具调用/工具结果/判决),供审计回放。
-
-本模块只负责"推理循环 + 工具执行编排",LLM 客户端/模型/降级链仍归
-``Watcher`` 所有(通过 ``watcher._call_agent_llm`` 适配 OpenAI/Anthropic 方言)。
+"""Watcher Agent 工具调用推理循环:多轮 tool-calling(支持 ``asyncio.gather``
+并行),输出固定 JSON,非法值由 policy/Decision 规整收紧;任一环节超时/失败
+→ fail-close ``deny`` + ``review_priority=critical``,并记录 ``trace`` 供审计回放。
+本模块只负责推理循环与工具执行编排,LLM 客户端/模型/降级链归 ``Watcher``
+所有(通过 ``watcher._call_agent_llm`` 适配 OpenAI/Anthropic 方言)。
 """
 
 from __future__ import annotations

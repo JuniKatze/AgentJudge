@@ -1,4 +1,4 @@
-"""Stage 2 — 数据流轴(方案 §4):命名污点台账 + flow 规则 + 数据流边。
+"""Stage 2 — 数据流轴:命名污点台账 + flow 规则 + 数据流边。
 
 升级前 DataFlowGuard 只有 ext/sens 两个布尔位、无连线。本组测试覆盖新增能力:
 - 命名 source/sink 分类(creds / private_file / external_content; external_send / exec)

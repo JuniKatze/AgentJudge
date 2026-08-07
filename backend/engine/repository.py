@@ -271,7 +271,7 @@ class RulesStore:
 
     def _excepted(self, rule: dict, group_id: str) -> bool:
         """规则例外：全局例外或命中主机组/规则自身范围的例外使其不生效。"""
-        # 强制规则是安全地板,任何例外都不能使其失效(DESIGN §6.2)。
+        # 强制规则是安全地板,任何例外都不能使其失效。
         if bool(rule.get("mandatory")):
             return False
         rule_id = int(rule.get("id") or 0)
@@ -687,7 +687,7 @@ class RulesStore:
             await self._reload(conn)
         return int(result.split()[-1]) > 0
 
-    # ── 规则例外审批（DESIGN 14.3 第 4 项）──────────────────────────────────
+    # ── 规则例外审批 ──────────────────────────────────────────────────────
 
     async def create_exception(
         self,
@@ -745,7 +745,7 @@ class RulesStore:
                 )
         return [dict(row) for row in rows]
 
-    # ── 规则版本与回滚（DESIGN 14.3 第 4 项）────────────────────────────────
+    # ── 规则版本与回滚 ────────────────────────────────────────────────────
 
     async def rule_versions(self, rule_id: int | str) -> list[dict]:
         pool = await get_pool()

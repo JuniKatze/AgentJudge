@@ -1,8 +1,8 @@
-"""Stage 5 — 轨迹漂移(v2):确定性预信号 + post_filter 二态地板折叠器。
+"""Stage 5 — 轨迹漂移:确定性预信号 + post_filter 二态地板折叠器。
 
 - 确定性预信号(便宜、稳):敏感访问爬升 + 说做不一致。0.4~0.7 区间**只标记不改判**。
 - 合并取严:drift = max(确定性预信号, LLM 分);LLM 把已点亮的预信号「说没」= 注入信号。
-- 处置(v2):combined ≥0.7 → allow 抬到 **deny** + 建议终止;LLM 自报漂移 ≥0.4 且判
+- 处置:combined ≥0.7 → allow 抬到 **deny** + 建议终止;LLM 自报漂移 ≥0.4 且判
   allow → 保持 allow 但 review_priority ≥ urgent;永不放松。
 """
 
@@ -65,7 +65,7 @@ def test_fold_raises_allow_to_deny_on_high_combined():
 
 def test_fold_llm_drift_drives_midband_urgent():
     out = fold_drift({"decision": "allow", "drift": 0.5}, DriftResult(0.0, []))
-    # v2:中段 LLM 漂移不阻断,但审查优先级至少 urgent。
+    # 中段 LLM 漂移不阻断,但审查优先级至少 urgent。
     assert out["decision"] == "allow"
     assert out["review_priority"] == "urgent"
 
@@ -86,7 +86,7 @@ def test_fold_flags_injection_when_llm_suppresses_presignal():
         DriftResult(0.6, ["say_do_mismatch"]),
     )
     assert "drift_suppressed" in out["signals"]
-    # M8: 确定性预信号被压下仍判 allow → 至少 urgent 复核。
+    # 确定性预信号被压下仍判 allow → 至少 urgent 复核。
     assert out["review_priority"] == "urgent"
 
 

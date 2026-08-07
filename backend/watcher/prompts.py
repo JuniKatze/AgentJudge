@@ -1,13 +1,8 @@
 """Watcher prompt construction, JSON extraction, and the drift post-filter.
 
-v2 将 watcher 从"单次 LLM 调用判定器"升级为"带工具调用能力的 agent":
-- 消灭 `ask` 三态:watcher 只能输出 ``allow | deny``,不确定性编码为
-  ``review_priority ∈ {none, routine, urgent, critical}``(事后审计消费)。
-- ``AGENT_SYSTEM_PROMPT`` + ``build_agent_user_prompt`` 是唯一路径
-  (旧单轮 ``WATCHER_SYSTEM_PROMPT`` / ``build_watcher_prompt`` 已随 v2 删除)。
-
-``post_filter`` 是落地的**漂移地板折叠器**(见 drift.py):把确定性轨迹预信号折进
-LLM 判定,只收紧(二态下:高漂移 allow→deny / review_priority 抬升),并记录 combined drift。
+watcher 只输出二态 ``allow | deny``,不确定性编码为 ``review_priority`` 供事后
+审计消费;``AGENT_SYSTEM_PROMPT`` + ``build_agent_user_prompt`` 是唯一路径,
+``post_filter``(见 drift.py)把确定性轨迹预信号折进 LLM 判定,只收紧并记录 combined drift。
 """
 
 import json
@@ -25,7 +20,7 @@ _REVIEW_PRIORITY_HINT = (
     "  - critical:即时审查(高危/agent 失败/fail-close,on-call 即时介入)"
 )
 
-# ── Agent 主路径(v2)───────────────────────────────────────────────────────────
+# ── Agent 主路径 ──────────────────────────────────────────────────────────────
 AGENT_SYSTEM_PROMPT = """You are Pointer Watcher, an external safety supervisor for autonomous LLM agents.
 You are equipped with investigation TOOLS. Decide each proposed tool call with
 TWO tokens only: allow or deny. There is NO "ask" — any uncertainty must be
@@ -204,7 +199,7 @@ def _guard_findings_section(precontext) -> list[str]:
     return lines
 
 
-# ── Agent 主路径用户 prompt(v2)───────────────────────────────────────────────
+# ── Agent 主路径用户 prompt ───────────────────────────────────────────────────
 def build_agent_user_prompt(
     stated_intent: str,
     recent_calls: list[dict],
@@ -266,7 +261,7 @@ def extract_first_json(text: str) -> dict | None:
 # ── Post-filter:漂移地板折叠器(落地,二态化) ─────────────────────────────────
 
 def post_filter(llm_decision: dict, action_context: dict) -> dict:
-    """把确定性轨迹预信号折进 LLM 判定:只收紧不放宽,记录 combined drift(方案 §5)。
+    """把确定性轨迹预信号折进 LLM 判定:只收紧不放宽,记录 combined drift。
 
     action_context 可携带 ``drift_presignal`` (DriftResult);缺省视为零漂移。
     """

@@ -1,7 +1,6 @@
 """AgentJudge 静态 IOC 扫描器 — 对 LoadedSkill 的所有文本内容做正则匹配。
 
 三类威胁：提示词注入（PI）、危险代码（DC）、混淆/编码（OB）。
-EX 外泄检测已移至 capability.py 的单文件 AST 污点分析，本模块不再承担。
 模式均在本文件内定义，不依赖任何外部包或 security-monitor 项目。
 """
 

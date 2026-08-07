@@ -1,21 +1,8 @@
-"""AgentJudge 合约整合器（流水线 ③④⑤⑥ 的汇流处）。
-
-把四个解耦子模块串成最终 `SkillContract`：
-  ③ 行 = capability.analyze_capabilities（AST 实测 + 单文件污点）
-  ④ 言 = declaration.extract_declaration（SKILL.md 散文 + 可选 LLM）
-  ⑤ 测谎 = dicv.reconcile（言行对账 → 一致性 + 注入信号 + 整改建议）
-  ⑥ 定级 = risk.grade_risk（加权 + 硬规则下限）
-
-契约分层（防膨胀，§⑤）：对外**保留稳定 summary 形状**（can/trifecta/must/cannot/
-decl_vs_impl/intent_grade，供运行时门 + 入库 + 既有消费者），**新增 detail 字段**
-（capabilities/taint/recommendations/dicv_items/injection_alert/risk/risk_subscores）。
-
-合并方向（地板原则 §1.2）：
-- `can.*`（许可授予）**只认代码实测**（AST + 非 Python 正则）——文档声称不进 can，
-  否则等于"凭文档自述放权"，与地板原则相悖。
-- `trifecta`（风险信号）= 代码实测 OR 文档声明——声明只能**加严**（多标一个风险面）。
-
-工程约束：只依赖 stdlib + 同层 `.model/.capability/.declaration/.dicv/.risk`；不 import 运行时层。
+"""AgentJudge 合约整合器(流水线 ③④⑤⑥ 的汇流处)。
+串起 capability(③ 行)/declaration(④ 言)/dicv(⑤ 测谎)/risk(⑥ 定级)产出最终
+``SkillContract``。合并方向(地板原则):``can.*`` 只认代码实测,文档声称不进 can;
+``trifecta`` = 代码实测 OR 文档声明,只加严;保留稳定 summary 形状,新增 detail
+字段(证据链,向后兼容)。只依赖 stdlib + 同层子模块,不 import 运行时层。
 """
 
 import re
@@ -36,7 +23,7 @@ _TOOL_VOCAB: set[str] = {
 # ── 外部 URL 主机提取（用于从非 Python 脚本正文补 can.net 的真实 host）───────────
 _NET_RE = re.compile(r"https?://([^/\s\"']+)", re.IGNORECASE)
 
-# ── 可验证性分级（方案 §⑤）：静态层只强制 verifiable;declared / runtime_required 记录+移交运行时 ──
+# ── 可验证性分级：静态层只强制 verifiable;declared / runtime_required 记录+移交运行时 ──
 # 涉及"人工/用户确认"的义务 → declared(承诺,静态难证)。
 _HUMAN_CONFIRM_RE = re.compile(r"(?i)confirm|approve|review|consent|确认|人工|审批|批准|授权")
 # 数据流/外发类禁令 → runtime_required(真实违规是运行期数据流事件,静态只见能力、不见"那一次外发")。
@@ -77,10 +64,10 @@ class SkillContract:
     recommendations: list = field(default_factory=list) # 整改建议
     dicv_items: list = field(default_factory=list)       # 逐维度言行对照
     injection_alert: bool = False                        # 文档疑似操纵审查器（隐写 or 地板测谎）
-    risk: str = "low"                                    # 风险档（§⑥）
+    risk: str = "low"                                    # 风险档
     risk_subscores: dict = field(default_factory=dict)   # 风险五路子分（可解释）
     decl_source: str = "regex"                           # 言的来源："regex"=纯正则地板 | "llm+regex"=DeepSeek 精修后取严合并
-    trifecta_evidence: dict = field(default_factory=dict) # 三元组各轴的「来源 + certainty」拆分（§2③）
+    trifecta_evidence: dict = field(default_factory=dict) # 三元组各轴的「来源 + certainty」拆分
     analysis: dict = field(default_factory=dict)           # 静态分析覆盖范围，区分说明型与代码型 Skill
     risk_detail: dict = field(default_factory=dict)        # 公式分、硬规则下限及可解释原因
 
@@ -133,7 +120,7 @@ class SkillContract:
         )
 
     def views(self) -> dict:
-        """三视图(方案 §⑤ 防膨胀):同一契约按消费者分层,不给前端/审计一坨大 blob。
+        """三视图(防膨胀):同一契约按消费者分层,不给前端/审计一坨大 blob。
 
         - summary:快速判断——risk + 三裁决(decl_vs_impl/intent_grade/injection)+ trifecta + 计数。
         - details:证据链展开——can/must/cannot + 每条能力的 evidence/certainty + 整改建议 + 言来源。
@@ -181,7 +168,7 @@ class SkillContract:
 def extract_contract(skill: LoadedSkill, findings=None, llm=None) -> SkillContract:
     """整合四子模块产出最终契约。
 
-    - findings：第②步扫描器的 Finding 列表（喂给 §⑥ 风险定级的危险/注入子分）。None=空。
+    - findings：第②步扫描器的 Finding 列表（喂给风险定级的危险/注入子分）。None=空。
     - llm：可调用 `llm(prompt)->str`，仅透传给声明抽取（言）做语义精修；失败自动回退正则。
       LLM **绝不**写最终契约的 can/trifecta/intent（地板原则），只产声明候选。
     """
@@ -206,7 +193,7 @@ def extract_contract(skill: LoadedSkill, findings=None, llm=None) -> SkillContra
     can = _synthesize_can(skill, report)
     trifecta = _synthesize_trifecta(report, decl)
     trifecta_evidence = _trifecta_evidence(report, decl)
-    # must/cannot 打"可验证性"标(方案 §⑤):静态层据此只强制 verifiable,declared/runtime_required 移交运行时。
+    # must/cannot 打"可验证性"标:静态层据此只强制 verifiable,declared/runtime_required 移交运行时。
     must = [{**m, "verifiability": _must_verifiability(m)} for m in decl.must]
     cannot = [{**c, "verifiability": _cannot_verifiability(c)} for c in _synthesize_cannot(trifecta, decl)]
     decl_vs_impl = dicv.verdict
@@ -295,13 +282,11 @@ def _synthesize_trifecta(report: CapabilityReport, decl: Declaration) -> dict:
 
 
 def _trifecta_evidence(report: CapabilityReport, decl: Declaration) -> dict:
-    """trifecta 三轴的「来源 + certainty」拆分(方案 §2③)。布尔仍由 _synthesize_trifecta 给;
-    此处是证据明细,前端据此展开"这个风险面从哪来、有多确定"。
+    """trifecta 三轴的「来源 + certainty」拆分,布尔仍由 _synthesize_trifecta 给。
 
-    - reads_private:AST creds.read(随能力 confirmed/uncertain)+ 文档声明(declared)。
-    - external_comms:AST network.*(随能力)+ 文档声明(declared)。
-    - handles_untrusted:**拆来源**——网络读=confirmed/uncertain、文档声明=declared、
-      可疑参数名=uncertain。uncertain 信号只入证据、不翻硬布尔(尊重 uncertain≠confirmed)。
+    证据明细:reads_private/external_comms 来自 AST 能力(confirmed/uncertain)
+    + 文档声明(declared);handles_untrusted 另含可疑参数名(uncertain)。
+    uncertain 信号只入证据、不翻硬布尔(尊重 uncertain≠confirmed)。
     """
     caps = report.capabilities
 
@@ -346,7 +331,7 @@ def _synthesize_cannot(trifecta: dict, decl: Declaration) -> list[dict]:
 
 
 def _compute_intent_grade(trifecta: dict, decl_vs_impl: str, purpose: str) -> str:
-    """意图等级 = trifecta + 测谎 + 用途（§⑤；确定性派生，LLM 不参与）。"""
+    """意图等级 = trifecta + 测谎 + 用途(确定性派生,LLM 不参与)。"""
     reads_private = trifecta["reads_private"]
     external_comms = trifecta["external_comms"]
 

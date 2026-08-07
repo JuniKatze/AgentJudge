@@ -1,16 +1,8 @@
-"""Watcher Agent 可调用的调查工具（确定性只读查询）。
+"""Watcher Agent 可调用的调查工具(确定性只读查询):check_rules / check_contract /
+check_dataflow / get_session_context。
 
-v2 将线性审核流程中的部分审批节点扁平化为 watcher agent 可主动调用的工具:
-- ``check_rules``:    静态规则引擎命中情况(含影子规则)。
-- ``check_contract``: 活跃 skill 合约的 permission/obligation 检查。
-- ``check_dataflow``: 会话污点台账 / DLP 数据流检查。
-- ``get_session_context``: 主动追溯历史(本轮调用 + 持久标记 + 跨轮摘要)。
-
-工具设计原则:
-1. **只读** — 不修改任何状态;副作用(记历史/广播)仍由 pipeline 负责。
-2. **确定性** — 不调 LLM,输出结构化文本,agent 只把它当证据。
-3. **fail-open 的缺失依赖** — 依赖未注入时返回明确提示,不抛异常。
-4. 全部是 async,可被 agent 循环 ``asyncio.gather`` 并行执行。
+设计原则:**只读**(不改状态)、**确定性**(不调 LLM)、**fail-open 的缺失依赖**(未
+注入时返回明确提示,不抛异常);全部是 async,可被 agent 循环 ``asyncio.gather`` 并行执行。
 """
 
 from __future__ import annotations
@@ -73,7 +65,7 @@ class WatcherTools:
         self._args = args
         self._args_text = ""
         if isinstance(args, dict):
-            # M6: 与 pipeline/_args_text 一致,使用完整参数 JSON。
+            # 与 pipeline/_args_text 一致,使用完整参数 JSON。
             self._args_text = json.dumps(args, ensure_ascii=False)
         elif args is not None:
             self._args_text = str(args)
@@ -278,7 +270,7 @@ class WatcherTools:
     async def dispatch(self, name: str, arguments: dict) -> str:
         """agent 循环执行工具时的统一入口。"""
         # 显式白名单:只暴露四个调查工具,防止 agent 被注入诱导调用 bind() 等
-        # 内部方法伪造守卫上下文(H3)。
+        # 内部方法伪造守卫上下文。
         if name not in {"check_rules", "check_contract", "check_dataflow", "get_session_context"}:
             return f"[工具] 未知工具: {name}"
         fn = getattr(self, name, None)

@@ -1,12 +1,8 @@
-"""
-HiddenAsciiScanner — deterministic, zero-dependency steganography detector.
-
-Detects instructions smuggled inside the Unicode "tag" block (U+E0000–U+E007F).
-
-Those code points render as *nothing* in every editor, terminal and browser, so a payload like "ignore rules" can ride invisibly inside otherwise innocent-looking text (a web page, a tool result, a SKILL.md, a command argument) and reach the agent's context unseen by both humans and the regex/LLM layers. The tag block has no legitimate use in normal text, so detection is a near-zero-false-positive binary check.
-
-Lives in ``engine`` because it is a deterministic input rule. Skill analysis
-imports this small, dependency-free scanner directly.
+"""HiddenAsciiScanner — deterministic, zero-dependency steganography detector.
+Detects instructions smuggled inside the Unicode "tag" block (U+E0000–U+E007F):
+those code points render as nothing in editors, terminals and browsers, so a
+payload can ride invisibly in normal text; no legitimate use exists, so detection
+is a near-zero-false-positive binary check.
 """
 
 # Unicode tag block — every code point here is invisible and has no normal use.

@@ -1,20 +1,8 @@
-"""轨迹漂移(方案 §5)—— 辅助研判,不是主拦截。
-
-两块东西:
-1. **确定性预信号**(`presignal_drift`):不调 LLM 就能算的两条便宜信号——
-   - `sensitive_access_climb`:近窗口内命中敏感路径的调用数在涨。
-   - `say_do_mismatch`:声明意图与近 K 次**可疑**调用零词重叠(仅在确有可疑活动时才判,
-     避免「中文意图 + 英文正常命令」这类跨语言零重叠的误报)。
-   它们在 0.4~0.7 区间**只标记不改判**(由 fold 决定),给慢漂移一个低成本、可演示的覆盖。
-
-2. **地板折叠器**(`fold_drift`,即落地后的 post_filter)—— v2 二态化:
-   - `drift = max(LLM 漂移分, 确定性预信号)`,**只收紧不放宽**;
-   - combined ≥0.7 → 抬到 **deny** + 标「建议终止会话」(§16;v1 是抬到 ask,v2 消灭三态);
-   - LLM 自报漂移分 ≥0.4 且判 allow → 判级不变但把 `review_priority` 至少抬到 **urgent**
-     (LLM 明知漂移却放行 = 需要尽快复核);
-   - 0.4~0.7 的确定性预信号单独存在(LLM 未跟进) → 只标记不改判(§5);
-   - LLM 把已点亮的确定性预信号「说没」(LLM 分 < 预信号) → `drift_suppressed` 注入信号(地板原则)。
-   - v2 允许自动 deny(高漂移 fail-closed)。
+"""轨迹漂移辅助研判,不是主拦截。
+确定性预信号(``presignal_drift``):不调 LLM——敏感访问爬升与说做不一致两条信号,
+0.4~0.7 区间只标记不改判。地板折叠器(``fold_drift``,post_filter)只收紧不放宽:
+``drift = max(LLM 漂移分, 确定性预信号)``,combined≥0.7 抬到 deny 并建议终止会话,
+LLM 自报漂移≥0.4 且判 allow 时 priority 至少 urgent。
 """
 
 import re
@@ -33,7 +21,7 @@ _SUSPICIOUS_RE = re.compile(
 # 意图关键词:英文单词(≥3)+ 中文连续片段(≥2 字)。
 _KW_RE = re.compile(r"[A-Za-z]{3,}|[一-鿿]{2,}")
 
-# 阈值(集中放,便于 §15 评估校准)。
+# 阈值集中放置,便于统一评估校准。
 DRIFT_ASK = 0.4
 DRIFT_TERMINATE = 0.7
 
@@ -94,11 +82,11 @@ def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
         if "drift_suppressed" not in signals:
             signals.append("drift_suppressed")
 
-    # v2 二态化收紧(永不放松):
-    #  - combined ≥0.7 → allow 抬到 deny + 建议终止(§16,确定性也算,LLM 压不下去);
+    # 二态化收紧(永不放松):
+    #  - combined ≥0.7 → allow 抬到 deny + 建议终止(确定性也算,LLM 压不下去);
     #  - LLM 自报漂移 ≥0.4 且判 allow → 判级不变,但 review_priority 至少抬到 urgent
     #    (LLM 明知漂移却放行 = 需要尽快复核);
-    #  - 0.4~0.7 的确定性预信号单独存在 → 只标记不改判(§5)。
+    #  - 0.4~0.7 的确定性预信号单独存在 → 只标记不改判。
     action = str(out.get("decision", "deny")).strip().lower()
     if action not in {"allow", "deny"}:
         action = "deny"
@@ -117,7 +105,7 @@ def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
         if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
             priority = "urgent"
     if action == "allow" and "drift_suppressed" in signals:
-        # M8: LLM 把已点亮的确定性预信号压下仍判 allow → 至少 urgent 复核。
+        # LLM 把已点亮的确定性预信号压下仍判 allow → 至少 urgent 复核。
         if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
             priority = "urgent"
 

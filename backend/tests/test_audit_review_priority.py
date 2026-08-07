@@ -48,7 +48,7 @@ async def test_record_defaults_empty_for_missing_fields():
 
 
 async def test_confidence_float32_boundary_verifies():
-    """M2: confidence 用 DOUBLE PRECISION 存储后,float64/float32 舍入边界不再产生假篡改。"""
+    """confidence 用 DOUBLE PRECISION 存储后,float64/float32 舍入边界不再产生假篡改。"""
     store = AuditStore()
     await store.init()
     await store.record({

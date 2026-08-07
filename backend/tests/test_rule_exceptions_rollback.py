@@ -1,4 +1,4 @@
-"""规则例外审批与版本回滚（DESIGN 14.3 第 4 项）测试。"""
+"""规则例外审批与版本回滚测试。"""
 
 import pytest
 from engine.repository import RulesStore
@@ -56,7 +56,7 @@ async def test_global_exception_disables_rule_everywhere(store):
 
 
 async def test_mandatory_rule_cannot_be_excepted(store):
-    """H1: 强制规则是安全地板,任何例外都不能使其失效。"""
+    """强制规则是安全地板,任何例外都不能使其失效。"""
     assert await store.enqueue_candidate(r"cat\s+/etc/shadow", "bash", "读取口令", 0.95, "static")
     candidate = (await store.list_rules())["candidate"][0]
     await store.start_shadow(candidate["id"], "production")

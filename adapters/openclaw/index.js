@@ -11,9 +11,8 @@ export default definePluginEntry({
 
   register(api) {
     const configuredTimeout = Number(api.pluginConfig?.approvalTimeoutMs ?? 20_000);
-    // 20 seconds is the protocol-wide terminal deadline.  Older deployments
-    // sometimes carried 120000 here; cap it so Pointer and Backend cannot
-    // disagree about whether a call is still approvable.
+    // 20 seconds is the protocol-wide terminal deadline; Pointer and Backend
+    // must agree on whether a call is still approvable.
     const approvalTimeoutMs = Number.isFinite(configuredTimeout)
       ? Math.max(1_000, Math.min(20_000, configuredTimeout))
       : 20_000;

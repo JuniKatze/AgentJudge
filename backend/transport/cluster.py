@@ -1,14 +1,8 @@
 """
 Per-host Gateway connection management (transport layer).
 
-Replaces the module-globals `host_connections` / `host_status` /
-`reconnect_tasks` / `_handler_tasks` and the functions `connect_to_host`,
-`_handle_pointer_message` (the receive side only), `_send_decision_to_pointer`,
-`broadcast_host_status`, `_start_host_connection`, `_stop_host_connection`.
-
-This component only knows how to talk to host Gateways. What to *do* with an
-incoming message is delegated to an injected message handler (the
-ApprovalPipeline), so transport and decision logic are decoupled.
+本组件只负责与 host Gateway 通信;收到消息后做什么,委托给注入的消息处理器
+(ApprovalPipeline),传输层与决策逻辑解耦。
 """
 
 import asyncio
@@ -85,10 +79,9 @@ class ClusterManager:
     async def _handle_message_safely(self, host_id: str, host_name: str, raw: str) -> None:
         """Run one Pointer event without letting a detached task fail silently.
 
-        Approval handlers run concurrently.  An exception used to disappear
-        after the task's discard callback, leaving Pointer waiting until its
-        timeout.  Unexpected approval-path failures are now visible and
-        fail-closed immediately.
+        Approval handlers run concurrently.  Without this guard an exception
+        disappears after the task's discard callback, leaving Pointer waiting
+        until its timeout; failures are instead visible and fail-closed.
         """
         try:
             transport_data = json.loads(raw)
@@ -310,10 +303,9 @@ class ClusterManager:
     async def _maintain_connection(self, host: dict) -> None:
         """Keep an enabled host connected without trapping connect_to_host in a loop.
 
-        The single-attempt primitive remains independently testable.  This owner
-        task retries with bounded backoff so AgentJudge/Agent-Gateway startup
-        order or a brief Gateway restart cannot leave the host permanently
-        disconnected.
+        This owner task retries with bounded backoff so AgentJudge/Agent-Gateway
+        startup order or a brief Gateway restart cannot leave the host
+        permanently disconnected; the single-attempt primitive stays testable.
         """
         delay = self._reconnect_base_delay
         while True:

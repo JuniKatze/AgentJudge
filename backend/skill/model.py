@@ -137,15 +137,9 @@ def analyzable_implementation_files(
 
 
 def classify_roles(skill: LoadedSkill) -> dict[str, str]:
-    """将 skill.files 中每条 relpath 映射到文件角色。
-
-    返回值中每个键对应以下角色之一：
-      'skill_md'       — SKILL.md 本身（声明源）
-      'examples_tests' — 示例 / 测试 / demo 文件（不进能力契约）
-      'config'         — 配置文件（参与 uncertain 判断）
-      'entry'          — 顶层可执行脚本（直接入口）
-      'helper'         — 子目录脚本或其余文本（兜底）
-    检查顺序从最具体到最宽泛，越前的规则优先级越高。
+    """将 skill.files 中每条 relpath 映射到文件角色:skill_md(声明源)/
+    examples_tests(示例测试,不进能力契约)/ config(配置文件)/ entry(顶层可执行
+    脚本)/ helper(子目录脚本或其余文本)。检查顺序从最具体到最宽泛,越前优先级越高。
     """
     result: dict[str, str] = {}
     for relpath in skill.files:

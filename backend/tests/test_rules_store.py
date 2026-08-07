@@ -23,7 +23,7 @@ async def store():
 BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
-# ── Eligibility gating (design §6.2) ──
+# ── Eligibility gating ──
 
 async def test_enqueue_static_confident_valid(store):
     assert await store.enqueue_candidate("/etc/shadow", "exec", "shadow access", 0.95, "static") is True

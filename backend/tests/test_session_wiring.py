@@ -1,4 +1,4 @@
-"""Stage 1 — pipeline 改用 SessionResolver 解析真实会话键(方案 §2/§12-1)。
+"""Stage 1 — pipeline 改用 SessionResolver 解析真实会话键。
 
 动机 bug:approval_request 只带 runId。逐步回答时「读密钥」与「外发」分属不同 run,
 若按 runId 分桶,跨步污点丢失 → 外泄漏判。修好后:同一 session 的多个 run 共享污点台账;

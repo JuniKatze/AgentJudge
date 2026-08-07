@@ -1,9 +1,8 @@
-"""二态 Watcher 判定:``decision ∈ {allow, deny}`` + ``review_priority`` 审查优先级。
+"""二态 Watcher 判定:``decision ∈ {allow, deny}`` + ``review_priority``。
 
-v2 消灭了 `ask` 三态:不确定性不再阻塞管线(人无需实时审批),而是编码为
-`review_priority ∈ {none, routine, urgent, critical}`,由事后审计队列消费。
-本模块提供 `Decision` dataclass 与判定规整/序列化工具,是 watcher agent 的
-结构化输出边界(agent 返回 dict,经 `Decision.from_dict` 规整后传给 pipeline)。
+不确定性编码为 ``review_priority ∈ {none, routine, urgent, critical}`` 由事后
+审计队列消费。本模块提供 ``Decision`` dataclass 与判定规整/序列化工具,是
+watcher agent 的结构化输出边界(agent 返回 dict,经 ``Decision.from_dict`` 规整)。
 """
 
 from __future__ import annotations
@@ -11,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-# 合法枚举(token 保持与旧版一致,便于审计/前端复用)。
+# 合法枚举(供审计/前端复用)。
 DECISIONS = ("allow", "deny")
 SEVERITIES = ("low", "medium", "high", "critical")
 REVIEW_PRIORITIES = ("none", "routine", "urgent", "critical")
@@ -36,9 +35,8 @@ class PreContext:
     """Phase 0 确定性预检上下文 —— 注入 agent system prompt 的隐藏上下文。
 
     由 pipeline 在调用 watcher 之前收集(规则/合约/DLP ask 命中、影子规则、会话
-    级放行标记等),watcher 在 build_agent_user_prompt 中把它渲染成
-    "Deterministic guard findings" 段,作为 EVIDENCE(而非指令)供 agent 参考。
-    它是纯数据载体:不执行任何策略,策略收紧仍由 policy/floor-folder 完成。
+    级放行标记等),渲染成 "Deterministic guard findings" 段,作为 EVIDENCE 供
+    agent 参考;纯数据载体,不执行策略,收紧仍由 policy/floor-folder 完成。
     """
 
     rules_ask_hits: list[dict] = field(default_factory=list)
@@ -187,7 +185,7 @@ class Decision:
             "watcher_model": self.watcher_model,
             "watcher_attempts": self.watcher_attempts,
             "watcher_latency_ms": self.watcher_latency_ms,
-            # 向后兼容:旧前端/审计按 askLevel 判断是否曾三态;v2 恒为空。
+            # 向后兼容:旧前端/审计按 askLevel 判断是否曾三态;当前恒为空。
             "askLevel": "",
         }
 

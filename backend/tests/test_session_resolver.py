@@ -1,14 +1,8 @@
 """TDD for SessionResolver — 把 approval_request 的 runId 还原成真实 sessionId。
 
-approval_request 通常只带 runId、不带 sessionId;llm_input 同时带 runId+sessionId
-且先于同 run 的工具调用到达。SessionResolver 维护 runId→sessionId 映射，按优先级
-解析真实会话键，并对「关联不可靠」的降级路径明确标记(reliable=False)。
-
-解析优先级:
-1. 插件直传 sessionId(plugin)          → reliable
-2. runId→sessionId 映射(run_map)        → reliable
-3. host 兜底(host_fallback,仅单会话安全) → reliable;并发会话则不用,避免串台
-4. 都拿不到 → runId 兜底(runid_fallback) → 不可靠
+llm_input 先到且同时带 runId+sessionId;按优先级解析:插件直传(plugin)→ runId→sessionId
+映射(run_map)→ host 兜底(仅单会话安全,并发会话不用避免串台)→ runId 兜底(runid_fallback)。
+降级路径明确标记 reliable=False。
 """
 
 from supervision.session import SessionResolver

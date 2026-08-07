@@ -1,4 +1,4 @@
-"""§9-0 端到端回归:真·pipeline → 审计库 → trace(),不在 store 层打桩。
+"""端到端回归:真·pipeline → 审计库 → trace(),不在 store 层打桩。
 
 此前 test_audit_trace.py 只在 AuditStore 层直接调 note_*/trace,无法守护"生产写路径
 (pipeline.handle_message 一路写 model_run / tool_call / dataflow_edge 带 session_source)"

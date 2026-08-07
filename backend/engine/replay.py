@@ -1,14 +1,8 @@
 """Pre-promotion replay of candidate rules against historical audit samples.
-
 Extends the static ``BENIGN_COMMANDS`` admission check with a replay over real
-recorded tool calls: sample recent audit events (stratified by tool name so the
-sample keeps the production tool mix), match the candidate pattern against each
-event's flattened params, and report how many historical events the rule would
-have hit — the potential blast radius if promoted.
-
-Replay is advisory: sampling and matching are bounded (sample cap + time
-budget) and any failure is reported in the result instead of raising, so a
-replay outage never blocks a human decision.
+recorded tool calls (stratified sample by tool name), reporting how many events
+the candidate would hit. Advisory only: sampling/matching are bounded, failures
+are reported instead of raising, so a replay outage never blocks a decision.
 """
 
 from __future__ import annotations

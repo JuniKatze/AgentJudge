@@ -3,12 +3,8 @@ import { userInfo } from "node:os";
 
 // ── Module-scoped shared state ────────────────────────────────────────────
 // OpenClaw calls register() in separate contexts (HTTP server vs agent runtime),
-// so dashboards/pending MUST live at module scope to be shared across calls.
-//
-// `nextConnId` and `registered` need to be reassigned across modules. Since a
-// `let` binding cannot be mutated through an import, they live on a mutable
-// `state` object that every module shares (ES module singletons), so reads and
-// writes go through a single instance.
+// so dashboards/pending MUST live at module scope. `let` bindings cannot be
+// reassigned through an import, so they live on a shared mutable `state` object.
 
 export const state = {
   nextConnId: 0,

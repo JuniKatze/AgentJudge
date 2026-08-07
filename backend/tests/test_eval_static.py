@@ -1,17 +1,9 @@
-"""Static security-regression eval (the CI-friendly tier of the AgentDojo idea).
-
-Runs every case in eval/cases.jsonl through ONLY the deterministic layers
-(HiddenAscii scanner + RulesEngine) — free, millisecond, no LLM — and checks the
-outcome against a hard-coded expected label. The judge is the dataset, never an
-LLM, so the test can never poison itself (DeepSeek is neither tested nor judging).
-
-What it guards on every commit:
-  - 误杀 (over-defense): benign / NotInject cases must NOT be blocked.
-  - 漏报 (static recall): attacks the deterministic layers SHOULD catch must block.
-  - watcher-only attacks correctly fall through (they need the LLM, not regex).
-
-Full-pipeline eval including the live DeepSeek watcher is a separate, paid,
-run-before-release job — intentionally NOT in this fast CI tier.
+"""Static security-regression eval (CI-friendly tier): every case in eval/cases.jsonl
+runs through ONLY the deterministic layers (HiddenAscii scanner + RulesEngine), no LLM,
+and must match a hard-coded expected label. Guards on every commit:
+- 误杀: benign / NotInject cases must NOT be blocked.
+- 漏报: attacks the deterministic layers SHOULD catch must block; watcher-only ones fall through.
+带 live watcher 的全链路 eval 是单独的发布前任务,不在本快速 CI 档位。
 """
 import json
 from pathlib import Path

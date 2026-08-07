@@ -1,4 +1,4 @@
-"""Per-session tool-call history (moved verbatim from server.py)."""
+"""Per-session tool-call history with flagged-call decay and turn tracking."""
 
 import threading
 import time
@@ -97,8 +97,8 @@ class SessionHistory:
 
     def decay_flagged(self, session_id: str) -> list[dict]:
         with self._lock:
-            # 先按当前 rounds_left 决定是否仍存活,再衰减——使旗标真正存活 decay_rounds 轮
-            # (审计修复 off-by-one:旧版先减后判,实际只活 decay_rounds-1 轮)。
+            # 先按当前 rounds_left 决定是否仍存活,再衰减——若先减后判,
+            # 旗标实际只会存活 decay_rounds-1 轮。
             fl = self._flagged.get(session_id, [])
             active = []
             for f in fl:

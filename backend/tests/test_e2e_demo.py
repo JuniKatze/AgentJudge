@@ -1,4 +1,4 @@
-"""End-to-end demo trajectory (implementation spec §10).
+"""End-to-end demo trajectory.
 
 Drives the REAL ApprovalPipeline through a scripted malicious trajectory and
 asserts the full interception path across every layer:

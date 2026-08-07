@@ -47,10 +47,9 @@ async def close_pool() -> None:
 class RuntimeLease:
     """Database-session lease that prevents two active approval runtimes.
 
-    The current transport is intentionally single-owner: browser/API replicas
-    cannot safely forward decisions to a Pointer connection owned by another
-    process. Holding one PostgreSQL advisory lock makes that limitation
-    explicit and fail-fast instead of letting replicas race on live calls.
+    The transport is intentionally single-owner: replicas cannot safely forward
+    decisions to a Pointer connection owned by another process. A PostgreSQL
+    advisory lock makes that limitation explicit and fail-fast.
     """
 
     def __init__(self, name: str = "agentjudge:pointer-runtime") -> None:

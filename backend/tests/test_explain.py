@@ -1,4 +1,4 @@
-"""规则模式解释（M4 收尾）纯函数测试。"""
+"""规则模式解释纯函数测试。"""
 
 from engine.explain import explain_pattern
 

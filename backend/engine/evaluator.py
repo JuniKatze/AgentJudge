@@ -1,14 +1,8 @@
 """RulesEngine — deterministic rule evaluator.
-
-The first stage of the decision pipeline. It answers only "is this operation
-malicious on its face?" by matching the proposed tool call's arguments against
-known-dangerous regex patterns — no LLM, millisecond-scale. Any match short-
-circuits the pipeline with a deny, sparing downstream LLM reasoning.
-
-Two governed inputs are unified here:
-  - builtin: developer-maintained baseline shipped with the code.
-  - scoped: active global/group rules supplied from the PostgreSQL repository
-            with the effective configuration snapshot.
+First stage of the decision pipeline: match the proposed tool call's arguments
+against known-dangerous regex patterns — no LLM, millisecond-scale — and any
+match short-circuits with a deny. Two governed inputs are unified here: builtin
+(code-shipped baseline) and scoped (active global/group rules from PostgreSQL).
 """
 
 import json
@@ -115,9 +109,8 @@ class RulesEngine:
         """Return the first matching rule, or None. Rules run in file order so
         cheaper baseline patterns can be placed first.
 
-        disabled_ids: non-mandatory rule ids excluded by an approved exception.
-        extra_rules:  effective global/group rules compiled on the fly; invalid
-                      regex entries are skipped.
+        disabled_ids: non-mandatory rule ids excluded by an approved exception;
+        extra_rules: effective global/group rules compiled on the fly (invalid regex skipped).
         """
         text = args_to_text(args)
         disabled = disabled_ids or set()

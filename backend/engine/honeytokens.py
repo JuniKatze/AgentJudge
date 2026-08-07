@@ -22,9 +22,8 @@ class HoneytokenRegistry:
     def check(self, text: str) -> str | None:
         """扫描 text 是否含有任何已植入令牌。
 
-        全部**不区分大小写**子串匹配(审计:旧版对 AKIA_/sk- 大小写敏感,大小写翻转即绕过
-        这个号称"零误报铁证"的探针)。令牌是唯一 nonce,不区分大小写不会引入误报。
-        返回第一个命中的令牌(保留原大小写),否则 None。
+        全部**不区分大小写**子串匹配(令牌是唯一 nonce,不区分大小写不会引入误报;
+        若区分大小写,大小写翻转即可绕过探针)。返回第一个命中的令牌(保留原大小写),否则 None。
         """
         low = (text or "").lower()
         for token in self._tokens:

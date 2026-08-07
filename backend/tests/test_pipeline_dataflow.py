@@ -1,4 +1,4 @@
-"""Stage 2 — pipeline 集成:数据流门产边 + 广播 + observe-on-allow(方案 §4/§17)。
+"""Stage 2 — pipeline 集成:数据流门产边 + 广播 + observe-on-allow。
 
 端到端样例:read_file ~/.aws/credentials(放行→凭证入台账)→ http_post evil(数据流门拒),
 时间轴上画出 credentials → evil 的疑似数据流边。
@@ -84,7 +84,7 @@ async def test_end_to_end_dataflow_edge_emitted():
 
 
 async def test_dataflow_edge_and_model_run_persisted_to_trace():
-    """§17 场景跑完后,audit.trace 能回放出 model_run + 两条 tool_call/decision + dataflow_edge。"""
+    """场景跑完后,audit.trace 能回放出 model_run + 两条 tool_call/decision + dataflow_edge。"""
     from audit.store import AuditStore
     # Clear leftover audit data
     pool = await get_pool()

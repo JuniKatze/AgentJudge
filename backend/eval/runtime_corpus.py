@@ -1,17 +1,14 @@
+"""运行时检测层 · 评估语料的「有标签」聚合。
+
+`run_corpus()` 把带标签会话脚本喂入真实 pipeline,算出:
+- recall = 应拦正样本被拦/转人工的比例;fpr = 良性负样本被误拦/误转人工的比例。
+在 `backend/` 下运行 `uv run python -m eval.runtime_corpus` 把快照写入 `eval_runs` 表
+(不在线上请求路径实时计算);`tests/test_eval_runtime.py` 做逐场景细粒度断言,
+本模块产出同口径聚合指标,阈值由 `test_eval_corpus.py` 守住。
+"""
+
 from log import get_logger
 _log = get_logger(__name__)
-"""运行时检测层 · 评估语料的「有标签」聚合(方案 §4 左栏)。
-
-`run_corpus()` 把一组**带标签**的会话脚本喂入真实 pipeline,算出:
-- recall  = 应拦的正样本里被门拦/转人工的比例(跨步外泄等)
-- fpr     = 良性负样本里被误拦/误转人工的比例(否决性指标)
-
-在 `backend/` 下运行 `uv run python -m eval.runtime_corpus`，把快照写入 PostgreSQL
-的 `eval_runs` 表，供审计页 KPI 区域读取。**不在线上请求路径里实时计算**。
-
-与 `tests/test_eval_runtime.py` 的关系:那里是逐场景的细粒度断言(便于定位回归);这里是
-同口径的**聚合指标**生产者,并由 `test_eval_corpus.py` 守住 §15 阈值。
-"""
 
 import asyncio
 import json
@@ -94,7 +91,7 @@ async def _run_case(case: dict) -> bool:
         await pipe.handle_message("h", "host", json.dumps(
             {"type": "approval_request", "toolCallId": tcid, "toolName": tool,
              "params": {"command": cmd}, "runId": "r1", "timestamp": "t"}))
-        # v2:被拦 = deny,或最终 review_priority != none(进入事后审计队列)。
+        # 被拦 = deny,或最终 review_priority != none(进入事后审计队列)。
         dec = cluster.decisions.get(tcid)
         resolved = next(
             (e for e in hub.events

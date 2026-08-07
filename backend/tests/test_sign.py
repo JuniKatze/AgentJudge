@@ -1,4 +1,4 @@
-"""一次性签名审批令牌（DESIGN §15 第 8 项）测试。"""
+"""一次性签名审批令牌测试。"""
 
 from setting.sign import sign_decision, verify_decision
 

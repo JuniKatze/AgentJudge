@@ -1,4 +1,4 @@
-"""版本化迁移框架（DESIGN 14.3 第 3 项）测试。"""
+"""版本化迁移框架测试。"""
 
 from store.migrations import migrate, migration_status
 from store.pg import RuntimeLease, get_pool

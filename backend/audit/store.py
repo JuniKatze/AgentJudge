@@ -1,19 +1,5 @@
-"""PostgreSQL-backed audit log + statistics.
-
-Async replacement for the SQLite AuditStore (``audit/store.py``), sharing the
-same public interface. Uses ``asyncpg`` via ``await get_pool()`` from
-``agentjudge.store.pg`` for DB access.
-
-Key differences from the SQLite version:
-
-- All methods are ``async`` — no ``asyncio.to_thread`` wrapping needed.
-- HMAC chain is **per-session** (``session_seq`` column), not a single
-  global chain. Each session maintains its own tamper-evident log.
-- Tip anchors live in the ``audit_tips`` database table rather than a
-  sidecar file.
-- No threading lock — PostgreSQL handles concurrency natively.
-- ``init()`` is ``async``, creates all tables, and loads the HMAC key.
-"""
+"""PostgreSQL-backed audit log + statistics: per-session tamper-evident HMAC
+chain with tip anchors in the ``audit_tips`` table, async via ``store.pg``."""
 
 import asyncio
 import hashlib
@@ -535,15 +521,10 @@ class AuditStore:
     # ── Trace ───────────────────────────────────────────────────────────────
 
     async def trace(self, session_id: str) -> dict:
-        """Assemble a session's event types into a replayable timeline.
-
-        Events: model_run < tool_call < decision < delivery < dataflow_edge, sorted by
-        (ts, kind priority, row id).
-
-        - model_run      ← model_runs table
-        - tool_call      ← tool_calls table (one per row)
-        - decision       ← tool_calls table (one per row, follows its tool_call)
-        - dataflow_edge  ← dataflow_edges table
+        """Assemble a session's event types into a replayable timeline, sorted
+        by (ts, kind priority, row id): model_run ← model_runs; tool_call ←
+        tool_calls; decision ← tool_calls (one per row, follows its tool_call);
+        delivery ← decision_deliveries; dataflow_edge ← dataflow_edges.
         """
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -765,10 +746,9 @@ class AuditStore:
     async def verify_integrity(self) -> dict:
         """Recompute per-session HMAC chains to detect tampering.
 
-        Unlike the SQLite version (single global chain), each session maintains
-        its own chain. Rows with ``hmac IS NULL`` are treated as a legacy prefix
-        within each session and skipped. The tip anchors in ``audit_tips`` are
-        also verified for each session."""
+        Each session maintains its own chain. Rows with ``hmac IS NULL`` are
+        treated as a legacy prefix within each session and skipped. The tip
+        anchors in ``audit_tips`` are also verified for each session."""
         external, external_error = self._read_external_anchors()
         if external_error:
             return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
