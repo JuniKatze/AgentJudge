@@ -32,6 +32,7 @@ import type {
   AdminUser,
   ManualRuleInput,
   ReviewItem,
+  ModelProvider,
 } from './types'
 import type { EventItem } from './store'
 
@@ -244,6 +245,61 @@ export function listWatcherModels(watcher: Partial<WatcherConfig>): Promise<{
   })
 }
 
+// ── 模型服务（Model Providers）─────────────────────────────────────────────
+
+export function listModelProviders(): Promise<{ providers: ModelProvider[] }> {
+  return request('/api/model-providers')
+}
+
+export function createModelProvider(input: {
+  name: string
+  apiFormat: string
+  baseUrl: string
+  apiKey?: string
+}): Promise<ModelProvider> {
+  return request('/api/model-providers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateModelProvider(
+  id: string,
+  patch: Partial<{
+    name: string
+    apiFormat: string
+    baseUrl: string
+    apiKey: string
+    enabled: boolean
+  }>,
+): Promise<ModelProvider> {
+  return request(`/api/model-providers/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  })
+}
+
+export function deleteModelProvider(id: string): Promise<{ ok: boolean }> {
+  return request(`/api/model-providers/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function fetchProviderModels(id: string): Promise<{
+  ok: boolean
+  models: Array<{ id: string; name: string }>
+  fetched_at?: string
+  error?: string
+}> {
+  return request(`/api/model-providers/${encodeURIComponent(id)}/fetch-models`, { method: 'POST' })
+}
+
+export function testModelProvider(id: string): Promise<{
+  ok: boolean
+  models: Array<{ id: string; name: string }>
+  error?: string
+}> {
+  return request(`/api/model-providers/${encodeURIComponent(id)}/test`, { method: 'POST' })
+}
+
 // ── Audit Sessions ──
 
 export function getAuditSessions(limit = 100, hostId?: string): Promise<AuditSessionSummary[]> {
@@ -377,14 +433,7 @@ export function submitSignedDecision(body: {
   })
 }
 
-export function extendApproval(toolCallId: string, seconds = 30): Promise<{ ok: boolean; extended_seconds: number }> {
-  return request(`/api/approvals/${encodeURIComponent(toolCallId)}/extend`, {
-    method: 'POST',
-    body: JSON.stringify({ seconds }),
-  })
-}
-
-// ── 事后审计队列(v2)──────────────────────────────────────────────────────────
+// ── 事后审计队列──────────────────────────────────────────────────────────────
 
 export function getReviews(priority = '', limit = 200): Promise<{ reviews: ReviewItem[]; count: number }> {
   const qs = new URLSearchParams({ limit: String(limit) })

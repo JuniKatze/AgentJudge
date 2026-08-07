@@ -5,7 +5,7 @@ export interface AdminUser {
   username: string
   hasAvatar: boolean
   avatarVersion: string
-  role?: 'admin' | 'approver' | 'auditor'
+  role?: 'admin' | 'auditor'
   active?: boolean
 }
 
@@ -79,7 +79,6 @@ export interface ApprovalAnalysisMsg {
   operatorDeadlineAt?: string
   approvers?: string[]
   approverIds?: Array<string | number>
-  dualReview?: boolean
   llm_analysis: {
     decision: string
     reason: string
@@ -354,6 +353,22 @@ export interface WatcherConfig {
   concurrency: number
   timeout?: number
   fallback_models?: string[]
+  provider_id?: string
+  provider?: { id: string; name: string; configured: boolean }
+}
+
+export interface ModelProvider {
+  id: string
+  name: string
+  api_format: 'openai' | 'anthropic'
+  base_url: string
+  models: Array<{ id: string; name: string }>
+  models_fetched_at: string
+  enabled: boolean
+  version: number
+  credential_configured: boolean
+  created_at: string
+  updated_at: string
 }
 
 export interface WatcherDiagnosticsEntry {
@@ -436,11 +451,7 @@ export interface WatcherCredentialMeta {
 }
 
 export interface OpsConfig {
-  noViewerGraceSeconds: number
-  approvalWindowSeconds?: number
-  approvalSlaSeconds?: number
   allowlist?: Array<{ tool: string; pattern: string; reason: string }>
-  dualReviewSeverities?: string[]
   sessionAllow?: boolean
 }
 
@@ -462,7 +473,7 @@ export interface PolicyConfig {
   minDenyHighSeverityPriority: ReviewPriority
 }
 
-// ── 事后审计队列(v2)──────────────────────────────────────────────────────────
+// ── 事后审计队列──────────────────────────────────────────────────────────────
 
 export interface ReviewItem {
   id: number
@@ -944,78 +955,4 @@ export interface SkillDiff {
     injection_alert: { from: boolean; to: boolean; changed: boolean }
     items: SkillDiffKeyed<SkillDicvItem>
   }
-}
-
-// ── Event cards (ToolCallCard / ApiCallCard) ──
-
-export interface LlmAnalysis {
-  decision: string
-  reason?: string
-  reasoning?: string
-  severity?: string
-  confidence?: number
-  signals?: string[]
-  reviewPriority?: string
-  policyAdjusted?: boolean
-  watcherDecision?: string
-}
-
-export interface LlmUsage {
-  input?: number
-  output?: number
-  cacheRead?: number
-  cacheWrite?: number
-  total?: number
-}
-
-export interface ToolEvent {
-  kind: 'tool'
-  toolCallId: string
-  hostId: string
-  hostName?: string
-  toolName: string
-  toolKind?: string
-  params?: unknown
-  runId?: string
-  agentId?: string
-  sessionId?: string
-  sessionReliable?: boolean
-  intent?: string | null
-  timestamp: string
-  status: 'pending' | 'analyzed' | 'resolved'
-  version?: number
-  analysis?: LlmAnalysis
-  decision?: string
-  decisionReason?: string
-  auto?: boolean
-  decidedBy?: string
-  adjusted?: boolean
-  reviewPriority?: string
-  guardHits?: number
-  violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
-  createdAt: number
-}
-
-export interface ApiEvent {
-  kind: 'api'
-  runId: string
-  hostId: string
-  hostName?: string
-  sessionId?: string
-  provider: string
-  model: string
-  systemPrompt?: string
-  prompt?: string
-  historyMessageCount?: number
-  tools?: string[]
-  timestamp: string
-  response?: string
-  usage?: LlmUsage
-  outcome?: string
-  durationMs?: number
-  ttftMs?: number
-  reqBytes?: number
-  resBytes?: number
-  hiddenAlert?: string
-  createdAt: number
 }

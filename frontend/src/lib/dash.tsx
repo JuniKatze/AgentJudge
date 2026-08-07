@@ -13,7 +13,8 @@ export function DashProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const { user } = useAuth()
 
-  const { connected, send } = useWebSocket(useCallback((msg: WsMessage) => {
+  // 审批提交走 HTTP API(/api/approvals/...),WS 只负责事件推送与通知。
+  const { connected } = useWebSocket(useCallback((msg: WsMessage) => {
     if (msg.type === 'approval_conflict') {
       toast(msg.resolvedBy ? `该审批已由 ${msg.resolvedBy} 处理` : '该审批已经被处理', 'info')
     }
@@ -22,9 +23,6 @@ export function DashProvider({ children }: { children: ReactNode }) {
     }
     if (msg.type === 'approval_escalated') {
       toast('审批 SLA 到期，已升级并再次通知', 'info')
-    }
-    if (msg.type === 'approval_reviewed') {
-      toast(msg.message || `已由 ${msg.reviewer} 预审，等待第二人确认`, 'info')
     }
     if (msg.type === 'approval_resolved' && [user?.username, 'operator', 'local-dashboard', 'dashboard-token'].includes(msg.decidedBy || '')) {
       const action = msg.decision === 'allow' ? '允许' : '拒绝'
@@ -37,14 +35,8 @@ export function DashProvider({ children }: { children: ReactNode }) {
     dispatch(msg)
   }, [queryClient, user?.username]))
 
-  const sendDecision = useCallback((toolCallId: string, decision: 'allow' | 'refuse', reason?: string, allowSession?: boolean) => {
-    // The backend binds transport to the host captured with the original
-    // approval request; the browser never supplies a routing target.
-    send({ type: 'approval_decision', toolCallId, decision, reason: reason || '', allowSession: Boolean(allowSession) })
-  }, [send])
-
   return (
-    <DashContext.Provider value={{ state, connected, sendDecision }}>
+    <DashContext.Provider value={{ state, connected }}>
       {children}
     </DashContext.Provider>
   )

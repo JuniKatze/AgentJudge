@@ -3,19 +3,18 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Btn from '../components/Btn'
 import GroupManager from '../components/GroupManager'
-import { getConfig, getGroups, listUsers, updateGroupConfig } from '../lib/api'
-import { useAuth } from '../lib/auth-context'
+import { getConfig, getGroups, listModelProviders, updateGroupConfig } from '../lib/api'
 import type { Severity } from '../lib/types'
 
 type OverrideMode = 'inherit' | 'on' | 'off'
 
 export default function GroupSettings() {
   const queryClient = useQueryClient()
-  const { user } = useAuth()
-  const isAdmin = !user?.role || user.role === 'admin'
   const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups, refetchInterval: 5000 })
-  const { data: users = [] } = useQuery({ queryKey: ['users'], queryFn: () => listUsers().then((r) => r.users), enabled: isAdmin })
   const { data: systemConfig } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const { data: providerData } = useQuery({ queryKey: ['model-providers'], queryFn: listModelProviders })
+  const providers = providerData?.providers || []
+  const boundProvider = providers.find((item) => item.id === systemConfig?.watcher.provider_id)
   const [selected, setSelected] = useState('')
   const [model, setModel] = useState('')
   const [timeout, setTimeoutValue] = useState('')
@@ -23,7 +22,6 @@ export default function GroupSettings() {
   const [fallbackPriority, setFallbackPriority] = useState('inherit')
   const [maxSeverity, setMaxSeverity] = useState('inherit')
   const [minConfidence, setMinConfidence] = useState('')
-  const [approverIds, setApproverIds] = useState<string[]>([])
   const group = groups.find((item) => item.id === selected)
 
   useEffect(() => {
@@ -31,21 +29,14 @@ export default function GroupSettings() {
   }, [groups, selected])
 
   useEffect(() => {
-    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown>; approverIds?: Array<string | number>; approvers?: string[] } | undefined
+    const cfg = group?.config as { watcher?: Record<string, unknown>; policy?: Record<string, unknown> } | undefined
     setModel(String(cfg?.watcher?.model || ''))
     setTimeoutValue(cfg?.watcher?.timeout == null ? '' : String(cfg.watcher.timeout))
     setEnabled(cfg?.watcher?.enabled == null ? 'inherit' : cfg.watcher.enabled ? 'on' : 'off')
     setFallbackPriority(cfg?.policy?.fallbackPriority == null ? 'inherit' : String(cfg.policy.fallbackPriority))
     setMaxSeverity(cfg?.policy?.maxAutoAllowSeverity == null ? 'inherit' : String(cfg.policy.maxAutoAllowSeverity))
     setMinConfidence(cfg?.policy?.minAllowConfidence == null ? '' : String(cfg.policy.minAllowConfidence))
-    if (Array.isArray(cfg?.approverIds)) {
-      setApproverIds(cfg.approverIds.map(String))
-    } else if (Array.isArray(cfg?.approvers)) {
-      setApproverIds(users.filter((u) => cfg.approvers?.includes(u.username)).map((u) => String(u.userId)))
-    } else {
-      setApproverIds([])
-    }
-  }, [group, users])
+  }, [group])
 
   const save = async () => {
     if (!group) return
@@ -68,9 +59,9 @@ export default function GroupSettings() {
     if (minConfidence) policy.minAllowConfidence = Number(minConfidence)
     if (Object.keys(policy).length) next.policy = policy
     else delete next.policy
+    // 保存时清理已移除的审批员角色残留字段(approvers/approverIds)。
     delete next.approvers
-    if (approverIds.length) next.approverIds = approverIds.map(Number)
-    else delete next.approverIds
+    delete next.approverIds
 
     await updateGroupConfig(group.id, next)
     await queryClient.invalidateQueries({ queryKey: ['groups'] })
@@ -95,20 +86,6 @@ export default function GroupSettings() {
           </div>
           {group ? (
             <div>
-              {isAdmin && (
-                <div className="mb-5">
-                  <h4 className="mb-3 text-xs font-semibold text-text-secondary">审批人（兼容：处理本组遗留待审批）</h4>
-                  <div className="flex flex-wrap gap-2">
-                    {users.filter((u) => u.role === 'approver' || u.role === 'admin').map((u) => (
-                      <label key={u.userId} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${approverIds.includes(String(u.userId)) ? 'border-primary/40 bg-primary-pale text-primary' : 'border-border text-text-secondary'}`}>
-                        <input type="checkbox" className="accent-primary" checked={approverIds.includes(String(u.userId))} onChange={(event) => setApproverIds((current) => event.target.checked ? [...current, String(u.userId)] : current.filter((id) => id !== String(u.userId)))} />
-                        {u.username}{u.role === 'admin' ? '（管理员）' : ''}
-                      </label>
-                    ))}
-                    {!users.filter((u) => u.role === 'approver' || u.role === 'admin').length && <span className="text-xs text-text-muted">暂无审批人，请先到"系统 → 管理员账户"创建。</span>}
-                  </div>
-                </div>
-              )}
               <h4 className="mb-4 text-xs font-semibold text-text-secondary">审批参数覆盖</h4>
               <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-text-secondary">
                 <div className="font-medium text-text">
@@ -122,7 +99,22 @@ export default function GroupSettings() {
               <div className="grid gap-5 md:grid-cols-2">
               <label className="text-xs text-text-secondary">
                 <span className="mb-2 block">Watcher 模型</span>
-                <input value={model} onChange={(event) => setModel(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.model || '系统默认'}`} />
+                {boundProvider ? (
+                  <div>
+                    <select value={model} onChange={(event) => setModel(event.target.value)} className="field">
+                      <option value="">继承系统（{systemConfig?.watcher.model || '系统默认'}）</option>
+                      {boundProvider.models.map((option) => (
+                        <option key={option.id} value={option.id}>{option.id}</option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[10px] leading-4 text-text-muted">选项来自模型服务「{boundProvider.name}」（已拉取 {boundProvider.models.length} 个模型）。</p>
+                  </div>
+                ) : (
+                  <div>
+                    <input value={model} onChange={(event) => setModel(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.model || '系统默认'}`} />
+                    <p className="mt-1 text-[10px] leading-4 text-text-muted">系统未关联模型服务，可手动输入模型 ID，或先到「监管 → 模型服务」配置。</p>
+                  </div>
+                )}
               </label>
               <label className="text-xs text-text-secondary">
                 <span className="mb-2 block">自动研判超时（秒）</span>

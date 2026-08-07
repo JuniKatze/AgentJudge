@@ -16,7 +16,7 @@ export default function SignedApprove() {
 
   const invalid = !hostId || !toolCallId || !token || !action || !['allow', 'deny'].includes(action)
 
-  // M18: 读取后立即把 token/action 从地址栏清掉,避免留在浏览器历史/日志。
+  // 读取后立即把 token/action 从地址栏清掉,避免留在浏览器历史/日志。
   useEffect(() => {
     if (!token) return
     const url = new URL(window.location.href)

@@ -22,7 +22,7 @@ export default function AccountSettings() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [newUsername, setNewUsername] = useState('')
   const [newUserPassword, setNewUserPassword] = useState('')
-  const [newRole, setNewRole] = useState<'approver' | 'auditor'>('approver')
+  const [newRole, setNewRole] = useState<'auditor' | 'admin'>('auditor')
   const [userNotice, setUserNotice] = useState('')
   const [userError, setUserError] = useState('')
   const isAdmin = !auth.user?.role || auth.user.role === 'admin'
@@ -207,7 +207,7 @@ export default function AccountSettings() {
                   <tr key={user.userId} className="border-b border-border last:border-0">
                     <td className="px-3 py-2.5 text-text">{user.username}</td>
                     <td className="px-3 py-2.5 text-text-secondary">
-                      {user.role === 'admin' ? '管理员' : user.role === 'approver' ? '审批人' : '审计只读'}
+                      {user.role === 'admin' ? '管理员' : '安全审计员'}
                     </td>
                     <td className="px-3 py-2.5">
                       <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${user.active === false ? 'bg-surface-2 text-text-muted' : 'bg-success-light text-signal-green'}`}>
@@ -235,9 +235,9 @@ export default function AccountSettings() {
             <label className="text-xs text-text-secondary"><span className="mb-1.5 block">用户名</span><input value={newUsername} onChange={(event) => setNewUsername(event.target.value)} className="field" placeholder="如 ops-zhang" /></label>
             <label className="text-xs text-text-secondary"><span className="mb-1.5 block">初始密码</span><input type="password" value={newUserPassword} onChange={(event) => setNewUserPassword(event.target.value)} className="field" placeholder="至少 8 位" /></label>
             <label className="text-xs text-text-secondary"><span className="mb-1.5 block">角色</span>
-              <select value={newRole} onChange={(event) => setNewRole(event.target.value as 'approver' | 'auditor')} className="field">
-                <option value="approver">审批人</option>
-                <option value="auditor">审计只读</option>
+              <select value={newRole} onChange={(event) => setNewRole(event.target.value as 'auditor' | 'admin')} className="field">
+                <option value="auditor">安全审计员</option>
+                <option value="admin">管理员</option>
               </select>
             </label>
             <button type="button" disabled={newUsername.trim().length < 2 || newUserPassword.length < 8} onClick={() => void createUserNow()} className="rounded-md bg-primary px-4 py-2 text-xs font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50">创建账户</button>

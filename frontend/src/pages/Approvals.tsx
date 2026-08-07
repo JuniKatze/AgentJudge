@@ -197,7 +197,7 @@ export default function Approvals() {
   const { state, connected } = useDash()
   const { user } = useAuth()
   const demoMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('demo') === '1'
-  const canResolve = !user?.role || user.role === 'admin' || user.role === 'approver' || user.role === 'auditor'
+  const canResolve = !user?.role || user.role === 'admin' || user.role === 'auditor'
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [autoRefresh, setAutoRefresh] = useState(true)

@@ -14,6 +14,7 @@ const SkillReportDetail = lazy(() => import('./pages/SkillReportDetail'))
 const GroupSettings = lazy(() => import('./pages/GroupSettings'))
 const SystemSettings = lazy(() => import('./pages/SystemSettings'))
 const WatcherSettings = lazy(() => import('./pages/settings/WatcherSettings'))
+const ModelProviders = lazy(() => import('./pages/settings/ModelProviders'))
 const NotifySettings = lazy(() => import('./pages/settings/NotifySettings'))
 const AccountSettings = lazy(() => import('./pages/settings/AccountSettings'))
 const Login = lazy(() => import('./pages/Login'))
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="/supervision/approvals" element={<Approvals />} />
         <Route path="/supervision/rules" element={<RuleGovernance />} />
         <Route path="/supervision/trial" element={<TrialRun />} />
+        <Route path="/supervision/providers" element={<ModelProviders />} />
         <Route path="/audit/sessions" element={<Audit />} />
         <Route path="/audit/sessions/:sessionId" element={<Audit />} />
         <Route path="/settings/hosts" element={<HostList />} />
