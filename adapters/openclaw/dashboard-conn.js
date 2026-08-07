@@ -20,10 +20,11 @@ export function registerDashboardConn(api) {
         return true;
       },
       handleUpgrade: (req, socket, head) => {
-        // C2: 只接受携带正确 Bearer token 的合法 Backend 连接。
-        // token 来源:插件配置 authToken,或环境变量 POINTER_AUTH_TOKEN。
+        // 只接受携带正确 Bearer token 的合法 Backend 连接。
+        // token 来源:插件专属配置 pluginConfig.authToken(plugins.entries.pointer.config),
+        // 或环境变量 POINTER_AUTH_TOKEN。api.config 是主配置快照,不含插件 config 段。
         const expectedToken = (
-          (api.config && api.config.authToken)
+          (api.pluginConfig && api.pluginConfig.authToken)
           || process.env.POINTER_AUTH_TOKEN
           || ""
         ).trim();

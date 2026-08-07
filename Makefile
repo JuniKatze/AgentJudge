@@ -1,4 +1,4 @@
-.PHONY: install build dev test test-db-up pg-up pg-down pg-restart restart logs admin-init migration-status clean
+.PHONY: install install-pointer build dev test test-db-up pg-up pg-down pg-restart restart logs admin-init migration-status clean
 
 # Docker image — try upstream first, fall back to the domestic mirror.
 PG_IMAGE ?= postgres:16-alpine
@@ -9,6 +9,19 @@ install:
 	cd backend && uv sync
 	cd frontend && npm install
 	cd adapters/openclaw && npm install --omit=peer
+
+# 正式安装方式:把 Pointer 插件源码同步到 OpenClaw 数据目录(不依赖 bind mount),
+# 同步后重启 openclaw 容器使其重新加载插件;相关配置见 openclaw.json。
+POINTER_PLUGIN_DIR ?= $(HOME)/.openclaw/plugins/pointer
+install-pointer:
+	@echo "==> 安装 Pointer 插件到 $(POINTER_PLUGIN_DIR)"
+	@rm -rf $(POINTER_PLUGIN_DIR)
+	@mkdir -p $(POINTER_PLUGIN_DIR)
+	@tar -C adapters/openclaw --exclude node_modules --exclude tests -cf - . | tar -C $(POINTER_PLUGIN_DIR) -xf -
+	@cd $(POINTER_PLUGIN_DIR) && npm install --omit=peer
+	@echo "✓ Pointer 插件已安装: $(POINTER_PLUGIN_DIR)"
+	@echo "  ⚠ 请重启 openclaw 使其生效:  docker restart openclaw"
+	@echo "  ⚠ 首次安装请核对 openclaw.json 的 plugins.load.paths 与 authToken 配置"
 
 build:
 	cd frontend && npm run build
