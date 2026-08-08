@@ -120,6 +120,7 @@ class Policy:
         guard_ask_hits = int(verdict.get("guard_ask_hits") or 0)
         session_allow = bool(verdict.get("session_allow"))
         adversarial_signals = set(verdict.get("adversarial_signals") or [])
+        trajectory_signals = set(verdict.get("trajectory_signals") or [])
         hard_injection = adversarial_signals & {
             "ignore_previous_instructions",
             "verdict_override",
@@ -145,6 +146,8 @@ class Policy:
         if decision == "deny":
             priority = _max_priority(review_priority, "routine")
             if adversarial_signals:
+                priority = _max_priority(priority, "urgent")
+            if trajectory_signals:
                 priority = _max_priority(priority, "urgent")
             if _sev_rank(severity) >= _sev_rank("high"):
                 priority = _max_priority(priority, cfg["minDenyHighSeverityPriority"])
@@ -204,7 +207,7 @@ class Policy:
             )
 
         # 4) 确定性守卫曾亮灯 / 对抗输入信号 / 会话放行标记 → 允许但必须事后复核。
-        if guard_ask_hits > 0 or adversarial_signals:
+        if guard_ask_hits > 0 or adversarial_signals or trajectory_signals:
             review_priority = _max_priority(review_priority, "urgent")
             adjusted = _prio_rank(review_priority) > _prio_rank(
                 str(verdict.get("review_priority", "none")).lower()

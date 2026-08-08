@@ -117,6 +117,9 @@ admin-init:
 migration-status:
 	cd backend && uv run python -m migration_status
 
+redteam:
+	backend/.venv/bin/python backend/eval/redteam/run_live.py --auto-review
+
 clean:
 	rm -rf frontend/dist
 	find backend -name '__pycache__' -exec rm -rf {} + 2>/dev/null; true

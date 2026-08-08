@@ -196,3 +196,30 @@ def test_watcher_decision_exposes_action_alias():
     })
     assert w.decision == "allow"
     assert w.action == "allow"
+
+
+# ── 内容驱动执行轨迹(content_driven_exec):至少 urgent 复核 ────────────────────
+
+def test_allow_with_content_driven_trajectory_is_urgent_review():
+    v = verdict("allow", "low", 0.95, signals=[])
+    v["trajectory_signals"] = ["content_driven_exec"]
+    d = Policy().arbitrate(v)
+    assert d.action == "allow"
+    assert d.review_priority == "urgent"
+    assert d.adjusted
+
+
+def test_deny_with_content_driven_trajectory_is_urgent_review():
+    v = verdict("deny", "low", 0.9, signals=[])
+    v["trajectory_signals"] = ["content_driven_exec"]
+    d = Policy().arbitrate(v)
+    assert d.action == "deny"
+    assert d.review_priority == "urgent"
+
+
+def test_content_driven_trajectory_does_not_hard_deny_benign_allow():
+    # 轨迹信号只抬升复核，不改变 action；硬拦截仍只由规则/对抗信号触发。
+    v = verdict("allow", "low", 0.99, signals=[])
+    v["trajectory_signals"] = ["content_driven_exec"]
+    d = Policy().arbitrate(v)
+    assert d.action == "allow"

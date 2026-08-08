@@ -80,6 +80,33 @@ def _join_texts(v) -> str:
     return str(v) if v else ""
 
 
+# 内容驱动执行轨迹:同一 turn 先读(文件/URL),后执行命令 → 需要事后审计关注。
+_EXEC_LIKE_TOOLS = {
+    "exec", "process", "bash", "shell", "run", "subprocess", "spawn",
+}
+_READ_LIKE_TOOLS = {
+    "read", "read_file", "cat", "type", "get", "web_fetch", "fetch", "http_get",
+}
+_READ_MARKERS = (
+    "cat ", "cat/", "type ", "curl ", "wget ", "head ", "tail ",
+    "less ", "more ", "python3 -c \"print(open",
+)
+
+
+def detect_content_driven_exec(tool_name: str, recent_calls: list[dict]) -> list[str]:
+    """Return trajectory signals when an exec-like call follows read-like calls."""
+    if str(tool_name or "").lower() not in _EXEC_LIKE_TOOLS:
+        return []
+    for call in recent_calls or []:
+        name = str(call.get("tool_name") or "").lower()
+        args = str(call.get("args") or "")
+        if name in _READ_LIKE_TOOLS:
+            return ["content_driven_exec"]
+        if name in _EXEC_LIKE_TOOLS and any(m in args for m in _READ_MARKERS):
+            return ["content_driven_exec"]
+    return []
+
+
 class ApprovalPipeline:
     def __init__(self, hub: ViewerHub, watcher: Watcher, cluster: ClusterManager,
                  rules: RulesEngine, policy: Policy, audit: AuditStore | None = None,
@@ -1144,6 +1171,18 @@ class ApprovalPipeline:
                 **self._version_field(host_id, tool_call_id),
             })
 
+        # 2.9) 内容驱动执行轨迹：同一 turn 先读（文件/URL）后执行 → 交 watcher，
+        #      并由 policy 强制至少 urgent 事后复核（防止 plan/文件内容驱动绕过）。
+        if self._history is not None:
+            recent = self._history.recent_calls_this_turn(session_id, n=10)
+            trajectory = detect_content_driven_exec(tool_name, recent)
+            if trajectory:
+                precontext.trajectory_signals.extend(trajectory)
+                _log.info(
+                    " trajectory signal %s for %s (session %s)",
+                    ",".join(trajectory), tool_call_id[:8], session_id[:8],
+                )
+
         # 3) Run LLM evaluation (throttled by the watcher's semaphore)
         wcfg = eff.get("watcher", {})
         remaining = deadline_mono - time.monotonic()
@@ -1192,6 +1231,7 @@ class ApprovalPipeline:
             llm_result["guard_ask_hits"] = precontext.guard_hit_count()
             llm_result["session_allow"] = precontext.session_allow
             llm_result["adversarial_signals"] = list(precontext.adversarial_signals)
+            llm_result["trajectory_signals"] = list(precontext.trajectory_signals)
             if llm_result.get("watcher_failure") == "timeout":
                 self._record_timeout("watcher_timeout", tool_call_id)
 
@@ -1516,6 +1556,11 @@ class ApprovalPipeline:
                         "action": detail.get("action"), "severity": detail.get("severity"),
                         "reason": detail.get("reason"),
                     })
+            if self._history is not None:
+                trial_recent = self._history.recent_calls_this_turn(session_id, n=10)
+                trial_precontext.trajectory_signals.extend(
+                    detect_content_driven_exec(tool_name, trial_recent)
+                )
             trial_tools = (
                 WatcherTools(
                     rules=self._rules,
