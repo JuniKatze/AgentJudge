@@ -579,6 +579,33 @@ export interface IntegrityResult {
   reason?: string
 }
 
+export interface WatcherCalibrationBucket {
+  count: number
+  allow: number
+  deny: number
+  reviewed: number
+  confirmed: number
+  rejected: number
+  falsePositive: number
+  reviewedAllows: number
+  allowConfirmed: number
+  allowRejected: number
+  allowFalsePositive: number
+}
+
+export interface WatcherCalibrationSuggestion {
+  minAllowConfidence: number | null
+  precision: number | null
+  samples: number
+  reason: string
+}
+
+export interface WatcherCalibration {
+  total: number
+  buckets: Record<string, WatcherCalibrationBucket>
+  suggestion: WatcherCalibrationSuggestion
+}
+
 export interface AuditBlock {
   id: number
   ts: string

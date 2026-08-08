@@ -26,6 +26,7 @@ const NAV_GROUPS: Array<{
     firstTo: '/supervision/approvals',
     items: [
       { to: '/supervision/approvals', label: '自动裁决与复核', icon: 'overview' },
+      { to: '/supervision/calibration', label: 'Watcher 校准', icon: 'pulse' },
       { to: '/supervision/rules', label: '规则学习', icon: 'rules' },
       { to: '/supervision/trial', label: '策略试运行', icon: 'bolt' },
       { to: '/supervision/providers', label: '模型服务', icon: 'database' },

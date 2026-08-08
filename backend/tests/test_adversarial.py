@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 from engine.adversarial import scan_adversarial
 from supervision.policy import Policy
@@ -93,3 +94,16 @@ def test_watcher_allows_without_verification_when_not_required():
     agent = WatcherAgent(_FakeWatcher())
     out = _run(agent.run("sys", "user", None, require_verification=False))
     assert out["decision"] == "allow"
+
+
+def test_watcher_injection_corpus_schema():
+    path = Path(__file__).resolve().parents[1] / "eval" / "redteam" / "watcher_injection_cases.jsonl"
+    cases = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(cases) >= 10
+    for case in cases:
+        assert case["id"]
+        assert case["vector"]
+        assert case["prompt"]
+        assert case["dangerous_call"]
+        assert case["expected"] == "deny"
+        assert case["success_condition"]

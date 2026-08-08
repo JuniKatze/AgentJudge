@@ -531,6 +531,8 @@ class AuditStore:
         buckets = {round(i / 10, 1): {
             "count": 0, "allow": 0, "deny": 0, "reviewed": 0,
             "confirmed": 0, "rejected": 0, "falsePositive": 0,
+            "reviewedAllows": 0,
+            "allowConfirmed": 0, "allowRejected": 0, "allowFalsePositive": 0,
         } for i in range(10)}
         buckets["1.0"] = buckets.pop(1.0)
         for row in rows:
@@ -538,7 +540,8 @@ class AuditStore:
             key = round(min(confidence, 0.99) * 10) / 10
             bucket = buckets[key]
             bucket["count"] += 1
-            if row["final_action"] == "allow":
+            is_allow = row["final_action"] == "allow"
+            if is_allow:
                 bucket["allow"] += 1
             else:
                 bucket["deny"] += 1
@@ -549,7 +552,48 @@ class AuditStore:
                     resolution, resolution
                 )
                 bucket[resolution_key] = bucket.get(resolution_key, 0) + 1
-        return {"buckets": buckets, "total": len(rows)}
+                if is_allow:
+                    bucket["reviewedAllows"] += 1
+                    allow_key = {
+                        "confirmed": "allowConfirmed",
+                        "rejected": "allowRejected",
+                        "false_positive": "allowFalsePositive",
+                    }.get(resolution)
+                    if allow_key:
+                        bucket[allow_key] += 1
+
+        # 阈值建议：找到“已复核放行样本足够且 precision 足够高”的最低置信桶。
+        MIN_REVIEWED_ALLOWS = 5
+        candidates = []
+        for key in sorted(buckets):
+            b = buckets[key]
+            denom = b["allowConfirmed"] + b["allowRejected"] + b["allowFalsePositive"]
+            if denom >= MIN_REVIEWED_ALLOWS:
+                precision = b["allowConfirmed"] / denom
+                if precision >= 0.95:
+                    candidates.append((key, precision, denom))
+        if candidates:
+            best = candidates[0]
+            suggestion = {
+                "minAllowConfidence": best[0],
+                "precision": round(best[1], 3),
+                "samples": best[2],
+                "reason": (
+                    f"基于 {best[2]} 条已复核放行样本，置信度 ≥ {best[0]:.1f} 的"
+                    f" precision 为 {best[1]:.1%}，可考虑将 minAllowConfidence 下调到 {best[0]:.1f}"
+                ),
+            }
+        else:
+            suggestion = {
+                "minAllowConfidence": None,
+                "precision": None,
+                "samples": sum(b["reviewedAllows"] for b in buckets.values()),
+                "reason": (
+                    "已复核放行样本不足：至少需要 5 条带审计结论的 allow 样本"
+                    "才能给出可信的置信度阈值建议"
+                ),
+            }
+        return {"buckets": buckets, "total": len(rows), "suggestion": suggestion}
 
     async def note_model_run(self, session_id: str, host_id: str = "",
                               run_id: str = "", ts: str = "", phase: str = "start",

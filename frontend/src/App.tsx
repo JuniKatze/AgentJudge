@@ -19,6 +19,7 @@ const NotifySettings = lazy(() => import('./pages/settings/NotifySettings'))
 const AccountSettings = lazy(() => import('./pages/settings/AccountSettings'))
 const Login = lazy(() => import('./pages/Login'))
 const SelfCheck = lazy(() => import('./pages/SelfCheck'))
+const WatcherCalibration = lazy(() => import('./pages/WatcherCalibration'))
 
 function RouteFallback() {
   return <main className="flex min-h-screen items-center justify-center text-sm text-text-secondary">正在加载页面</main>
@@ -57,6 +58,7 @@ export default function App() {
         <Route path="/reports/skills" element={<SkillReports />} />
         <Route path="/reports/skills/:scanId" element={<SkillReportDetail />} />
         <Route path="/supervision/approvals" element={<Approvals />} />
+        <Route path="/supervision/calibration" element={<WatcherCalibration />} />
         <Route path="/supervision/rules" element={<RuleGovernance />} />
         <Route path="/supervision/trial" element={<TrialRun />} />
         <Route path="/supervision/providers" element={<ModelProviders />} />
