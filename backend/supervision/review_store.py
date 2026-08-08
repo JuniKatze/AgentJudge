@@ -1,6 +1,7 @@
 """事后审计队列(review queue)——审计员工作台数据源。
 
-需要复核的调用按 ``review_priority`` 写入本队列,由安全审计员按 SLA 消费:
+需要复核的调用按 ``review_priority`` 写入本队列,由安全审计员按目标复核时限消费
+(排序/展示用目标,不自动强制执行):
 - routine → 24h 内批量复核;urgent → 1h 内复核;critical → 即时 on-call。
 存储独立于 audit 表(不触碰 HMAC 链),只保存复核所需的最小事实 + 引用。
 """
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from store.pg import get_pool
+from time_budget import REVIEW_SLA_SECONDS as _REVIEW_SLA_SECONDS
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_items (
@@ -38,11 +40,7 @@ CREATE INDEX IF NOT EXISTS idx_review_items_pending
 ON review_items(state, priority, due_at);
 """
 
-SLA_SECONDS = {
-    "routine": 24 * 3600,
-    "urgent": 3600,
-    "critical": 15 * 60,
-}
+SLA_SECONDS = dict(_REVIEW_SLA_SECONDS)
 
 
 class ReviewStore:

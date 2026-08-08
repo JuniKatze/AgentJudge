@@ -22,7 +22,9 @@ export default function GroupSettings() {
   const [fallbackPriority, setFallbackPriority] = useState('inherit')
   const [maxSeverity, setMaxSeverity] = useState('inherit')
   const [minConfidence, setMinConfidence] = useState('')
+  const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
   const group = groups.find((item) => item.id === selected)
+  const timeoutLimits = systemConfig?.watcherLimits?.timeout
 
   useEffect(() => {
     if (!selected && groups.length) setSelected(groups[0].id)
@@ -63,8 +65,16 @@ export default function GroupSettings() {
     delete next.approvers
     delete next.approverIds
 
-    await updateGroupConfig(group.id, next)
-    await queryClient.invalidateQueries({ queryKey: ['groups'] })
+    try {
+      await updateGroupConfig(group.id, next)
+      setNotice({ text: '分组设置已保存', error: false })
+      await queryClient.invalidateQueries({ queryKey: ['groups'] })
+    } catch (error) {
+      setNotice({
+        text: error instanceof Error ? error.message : '保存失败，请稍后重试',
+        error: true,
+      })
+    }
   }
 
   return (
@@ -118,7 +128,8 @@ export default function GroupSettings() {
               </label>
               <label className="text-xs text-text-secondary">
                 <span className="mb-2 block">自动研判超时（秒）</span>
-                <input type="number" min={1} max={10} value={timeout} onChange={(event) => setTimeoutValue(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.timeout || 10}`} />
+                <input type="number" min={timeoutLimits?.min ?? 1} max={timeoutLimits?.max ?? 60} value={timeout} onChange={(event) => setTimeoutValue(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.timeout ?? timeoutLimits?.default ?? 10}`} />
+                <p className="mt-1 text-[10px] leading-4 text-text-muted">在线审批中实际预算 = min(设置值, Pointer 剩余时间 − 1s, 600s)；留空继承系统值。</p>
               </label>
               <label className="text-xs text-text-secondary">
                 <span className="mb-2 block">Watcher</span>
@@ -154,7 +165,9 @@ export default function GroupSettings() {
               </label>
               <div className="md:col-span-2 border-t border-border pt-4">
                 <Btn variant="solid" onClick={save}>保存分组设置</Btn>
-                <span className="ml-3 text-xs text-text-muted">配置版本 {group.version || 1}</span>
+                <span className={`ml-3 text-xs ${notice.error ? 'text-danger' : 'text-text-muted'}`}>
+                  {notice.text || `配置版本 ${group.version || 1}`}
+                </span>
               </div>
               </div>
             </div>

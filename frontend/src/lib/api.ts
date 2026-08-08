@@ -23,7 +23,6 @@ import type {
   TrialRunResult,
   WatcherDiagnosticsEntry,
   SelfCheckResult,
-  SignedDecisionResult,
   NotifyConfig,
   SkillSummary,
   SkillScan,
@@ -33,39 +32,58 @@ import type {
   ManualRuleInput,
   ReviewItem,
   ModelProvider,
+  WatcherLimits,
 } from './types'
 import type { EventItem } from './store'
+import { DEFAULT_REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } from './time-budget'
 
 const BASE = ''
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${url}`, {
-    credentials: 'same-origin',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    ...options,
-  })
-  if (!res.ok) {
-    const text = await res.text()
-    let message = text
-    try {
-      const parsed = JSON.parse(text) as { error?: string; detail?: unknown }
-      message = parsed.error
-        || (typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail))
-        || text
-    } catch {
-      // Keep a non-JSON response as-is.
+async function request<T>(
+  url: string,
+  options?: RequestInit,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const signal = options?.signal ?? controller.signal
+  try {
+    const res = await fetch(`${BASE}${url}`, {
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      ...options,
+      signal,
+    })
+    if (!res.ok) {
+      const text = await res.text()
+      let message = text
+      try {
+        const parsed = JSON.parse(text) as { error?: string; detail?: unknown }
+        message = parsed.error
+          || (typeof parsed.detail === 'string' ? parsed.detail : JSON.stringify(parsed.detail))
+          || text
+      } catch {
+        // Keep a non-JSON response as-is.
+      }
+      if (res.status === 401 && !url.startsWith('/api/auth/login')) {
+        window.dispatchEvent(new CustomEvent('agentjudge:unauthorized'))
+      }
+      const error = new Error(message || `请求失败（${res.status}）`) as Error & { status?: number }
+      error.status = res.status
+      throw error
     }
-    if (res.status === 401 && !url.startsWith('/api/auth/login')) {
-      window.dispatchEvent(new CustomEvent('agentjudge:unauthorized'))
+    if (res.status === 204) return undefined as T
+    return res.json()
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）`)
     }
-    const error = new Error(message || `请求失败（${res.status}）`) as Error & { status?: number }
-    error.status = res.status
     throw error
+  } finally {
+    clearTimeout(timer)
   }
-  if (res.status === 204) return undefined as T
-  return res.json()
 }
 
 // ── Administrator authentication ──
@@ -209,6 +227,7 @@ export function getConfig(): Promise<{
   ops: OpsConfig
   notify?: NotifyConfig
   watcherCredential: WatcherCredentialMeta
+  watcherLimits: WatcherLimits
   version: number
 }> {
   return request('/config')
@@ -231,7 +250,7 @@ export function testConnection(watcher: Partial<WatcherConfig>): Promise<{ ok: b
   return request('/config/test', {
     method: 'POST',
     body: JSON.stringify({ watcher }),
-  })
+  }, LONG_REQUEST_TIMEOUT_MS)
 }
 
 export function listWatcherModels(watcher: Partial<WatcherConfig>): Promise<{
@@ -242,7 +261,7 @@ export function listWatcherModels(watcher: Partial<WatcherConfig>): Promise<{
   return request('/config/models', {
     method: 'POST',
     body: JSON.stringify({ watcher }),
-  })
+  }, LONG_REQUEST_TIMEOUT_MS)
 }
 
 // ── 模型服务（Model Providers）─────────────────────────────────────────────
@@ -289,7 +308,11 @@ export function fetchProviderModels(id: string): Promise<{
   fetched_at?: string
   error?: string
 }> {
-  return request(`/api/model-providers/${encodeURIComponent(id)}/fetch-models`, { method: 'POST' })
+  return request(
+    `/api/model-providers/${encodeURIComponent(id)}/fetch-models`,
+    { method: 'POST' },
+    LONG_REQUEST_TIMEOUT_MS,
+  )
 }
 
 export function testModelProvider(id: string): Promise<{
@@ -297,7 +320,11 @@ export function testModelProvider(id: string): Promise<{
   models: Array<{ id: string; name: string }>
   error?: string
 }> {
-  return request(`/api/model-providers/${encodeURIComponent(id)}/test`, { method: 'POST' })
+  return request(
+    `/api/model-providers/${encodeURIComponent(id)}/test`,
+    { method: 'POST' },
+    LONG_REQUEST_TIMEOUT_MS,
+  )
 }
 
 // ── Audit Sessions ──
@@ -403,7 +430,7 @@ export function trialRun(body: {
   return request('/api/trial-run', {
     method: 'POST',
     body: JSON.stringify(body),
-  })
+  }, LONG_REQUEST_TIMEOUT_MS)
 }
 
 // ── Watcher 诊断 ──
@@ -415,22 +442,7 @@ export function getWatcherDiagnostics(limit = 50): Promise<{ entries: WatcherDia
 // ── 系统自检 ──
 
 export function runSelfCheck(): Promise<SelfCheckResult> {
-  return request('/api/system/self-check', { method: 'POST' })
-}
-
-// ── 签名审批与审计导出 ──
-
-export function submitSignedDecision(body: {
-  host_id: string
-  tool_call_id: string
-  action: 'allow' | 'deny'
-  token: string
-  reason?: string
-}): Promise<SignedDecisionResult> {
-  return request('/api/approvals/signed-decision', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  })
+  return request('/api/system/self-check', { method: 'POST' }, LONG_REQUEST_TIMEOUT_MS)
 }
 
 // ── 事后审计队列──────────────────────────────────────────────────────────────

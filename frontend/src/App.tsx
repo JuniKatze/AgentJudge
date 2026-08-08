@@ -19,7 +19,6 @@ const NotifySettings = lazy(() => import('./pages/settings/NotifySettings'))
 const AccountSettings = lazy(() => import('./pages/settings/AccountSettings'))
 const Login = lazy(() => import('./pages/Login'))
 const SelfCheck = lazy(() => import('./pages/SelfCheck'))
-const SignedApprove = lazy(() => import('./pages/SignedApprove'))
 
 function RouteFallback() {
   return <main className="flex min-h-screen items-center justify-center text-sm text-text-secondary">正在加载页面</main>
@@ -53,7 +52,6 @@ export default function App() {
   return (
     <Suspense fallback={<RouteFallback />}><Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/approve/:hostId/:toolCallId" element={<SignedApprove />} />
       <Route element={<ProtectedShell />}>
         <Route path="/" element={<Navigate to="/supervision/approvals" replace />} />
         <Route path="/reports/skills" element={<SkillReports />} />

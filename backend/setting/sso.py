@@ -17,6 +17,7 @@ import time
 import urllib.parse
 
 import httpx
+from time_budget import SSO_HTTP_TIMEOUT_S, SSO_LISTENER_TIMEOUT_S
 
 _logger = logging.getLogger("setting.sso")
 
@@ -52,7 +53,7 @@ async def _oidc_discovery() -> dict | None:
         return None
     try:
         async with httpx.AsyncClient(
-            timeout=8.0, follow_redirects=True, verify=True
+            timeout=SSO_HTTP_TIMEOUT_S, follow_redirects=True, verify=True
         ) as client:
             response = await client.get(f"{issuer}/.well-known/openid-configuration")
             response.raise_for_status()
@@ -85,7 +86,7 @@ async def exchange_and_verify(code: str, state: str, expected_state: str,
     discovery = await _oidc_discovery()
     if not discovery:
         return None
-    async with httpx.AsyncClient(timeout=10.0, verify=True) as client:
+    async with httpx.AsyncClient(timeout=SSO_HTTP_TIMEOUT_S, verify=True) as client:
         token_response = await client.post(discovery["token_endpoint"], data={
             "grant_type": "authorization_code",
             "code": code,
@@ -218,7 +219,7 @@ def authenticate_ldap(username: str, password: str) -> dict | None:
             tls=Tls(validate=ssl.CERT_REQUIRED),
         )
         conn = Connection(server, user=user_dn, password=password,
-                          receive_timeout=8, auto_bind=True)
+                          receive_timeout=SSO_LISTENER_TIMEOUT_S, auto_bind=True)
         conn.unbind()
     except Exception:
         return None

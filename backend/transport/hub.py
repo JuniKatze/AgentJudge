@@ -10,6 +10,7 @@ from collections import deque
 from typing import Any
 
 from log import get_logger
+from time_budget import BROADCAST_TIMEOUT_S
 
 _log = get_logger(__name__)
 
@@ -20,7 +21,7 @@ _REPLAYABLE = {
 }
 
 # Max seconds to wait for a single broadcast cycle before dropping slow viewers.
-_BROADCAST_TIMEOUT = 5.0
+_BROADCAST_TIMEOUT = BROADCAST_TIMEOUT_S
 
 
 class ViewerHub:

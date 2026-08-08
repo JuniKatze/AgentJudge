@@ -9,10 +9,10 @@
     "properties": {
       "approvalTimeoutMs": {
         "type": "number",
-        "description": "Initial automatic-analysis timeout in ms (default 20s); AgentJudge may replace it with a confirmed operator window",
+        "description": "Initial automatic-analysis timeout in ms (default 10min20s); AgentJudge 的 watcher 在此窗口内完成研判，超时才 fail-closed",
         "minimum": 1000,
-        "maximum": 20000,
-        "default": 20000
+        "maximum": 620000,
+        "default": 620000
       },
       "authToken": {
         "type": "string",

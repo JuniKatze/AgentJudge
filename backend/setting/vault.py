@@ -9,6 +9,7 @@ AGENTJUDGE_VAULT_PATH(KV v2 挂载路径,默认 secret/data)。
 from __future__ import annotations
 
 import os
+from time_budget import VAULT_TIMEOUT_S
 
 
 def _configured() -> tuple[str, str, str]:
@@ -24,7 +25,7 @@ async def resolve_vault_secret(name: str) -> str | None:
         return None
     try:
         import httpx
-        async with httpx.AsyncClient(timeout=8.0) as client:
+        async with httpx.AsyncClient(timeout=VAULT_TIMEOUT_S) as client:
             response = await client.get(
                 f"{addr}/v1/{path}/{name}",
                 headers={"X-Vault-Token": token},

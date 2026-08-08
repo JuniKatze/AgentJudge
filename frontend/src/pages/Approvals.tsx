@@ -9,6 +9,7 @@ import { useDash } from '../lib/dash-context'
 import type { EventItem, ToolEvent } from '../lib/store'
 import type { ReviewItem, ReviewPriority } from '../lib/types'
 import { toast } from '../lib/toast-store'
+import { APPROVAL_TICK_MS } from '../lib/time-budget'
 
 type Filters = { time: string; group: string; host: string; risk: string; source: string; query: string }
 
@@ -123,7 +124,7 @@ function source(item: EventItem) {
   if (item.decidedBy === 'audit') return '审计故障保护'
   if (item.analysis?.signals?.includes('watcher_disabled') || item.decidedBy === 'policy') return '默认策略'
   if (item.decidedBy && !['watcher'].includes(item.decidedBy)) return '人工（兼容）'
-  if (item.status !== 'resolved' && item.analysis?.decision === 'ask') return '复核（旧版）'
+  if (item.status !== 'resolved' && item.analysis?.decision === 'ask') return '复核（不应出现）'
   if (item.decidedBy === 'watcher' || item.analysis?.watcherDecision) return 'Watcher'
   return '监管策略'
 }
@@ -135,7 +136,7 @@ function status(item: EventItem) {
     return '处理中'
   }
   if (item.status === 'pending') return '研判中'
-  if (item.status === 'analyzed') return item.analysis?.decision === 'ask' ? '待复核（旧版）' : '研判完成'
+  if (item.status === 'analyzed') return '研判完成'
   return item.decision === 'allow' ? '已放行' : '已阻断'
 }
 
@@ -233,7 +234,7 @@ export default function Approvals() {
   )
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    const timer = window.setInterval(() => setNow(Date.now()), APPROVAL_TICK_MS)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -329,14 +330,14 @@ export default function Approvals() {
     <div className="flex min-h-full bg-card" data-testid="page-approvals">
       <div className="min-w-0 flex-1 p-5 md:p-7">
         <PageHeader title="自动裁决与复核">
-          Watcher Agent 自动裁决工具调用；需要复核的调用进入审计队列，由安全审计员按 SLA 处置。
+          Watcher Agent 自动裁决工具调用；需要复核的调用进入审计队列，由安全审计员按目标复核时限处置。
         </PageHeader>
         <div className="grid grid-cols-3 border-y border-border">
           <Metric label="待复核" value={demoMode ? 1 : sortedReviews.length} accent />
           <Metric label="范围内事件" value={demoMode ? 128 : filtered.length} />
           <Metric label="范围内高危" value={demoMode ? 7 : highCount} danger />
         </div>
-        <p className="mt-2 text-xs text-text-secondary">复核队列按优先级与 SLA 截止时间排序；下方事件流只按时间排列，不因新事件跳动。</p>
+        <p className="mt-2 text-xs text-text-secondary">复核队列按优先级与目标复核截止时间排序；下方事件流只按时间排列，不因新事件跳动。</p>
 
         <div className="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="grid w-full grid-cols-2 rounded-md border border-border bg-bg-subtle p-0.5 text-xs sm:w-[280px]">
@@ -366,7 +367,7 @@ export default function Approvals() {
           <div className="mb-2 flex items-center gap-2"><h2 id="reviews-title" className="text-[15px] font-semibold">复核队列</h2><span className="rounded bg-primary-pale px-1.5 py-0.5 font-mono text-[10px] text-primary">{sortedReviews.length}</span><span className="text-xs text-text-muted">critical 即时 / urgent 1h / routine 24h</span></div>
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full min-w-[960px] border-collapse text-left text-[11px]">
-              <thead className="bg-bg-subtle text-text-secondary"><tr><Th>优先级</Th><Th>复核截止</Th><Th>裁决</Th><Th>理由</Th><Th>严重度</Th><Th>主机</Th><Th>事件 ID</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
+              <thead className="bg-bg-subtle text-text-secondary"><tr><Th>优先级</Th><Th>目标复核</Th><Th>裁决</Th><Th>理由</Th><Th>严重度</Th><Th>主机</Th><Th>事件 ID</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
               <tbody>
                 {sortedReviews.map((item) => (
                   <tr key={item.tool_call_id} className="border-t border-border bg-card hover:bg-bg-subtle">
@@ -495,7 +496,7 @@ function watcherVerdict(item: ToolEvent) {
   if (['rule', 'contract', 'dataflow'].includes(item.analysis?.watcherDecision || '')) return '未执行（前置策略已裁决）'
   if (item.analysis?.decision === 'deny') return '建议阻断'
   if (item.analysis?.decision === 'allow') return '建议放行'
-  if (item.analysis?.decision === 'ask') return '需要复核（旧版）'
+  if (item.analysis?.decision === 'ask') return '不应出现'
   return '无 Watcher 结论'
 }
 

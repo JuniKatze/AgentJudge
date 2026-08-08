@@ -1,3 +1,5 @@
+import { TOAST_DURATION_MS } from './time-budget'
+
 export type ToastType = 'error' | 'ok' | 'info'
 export interface Toast {
   id: number
@@ -20,7 +22,7 @@ export function toast(msg: string, type: ToastType = 'info') {
   setTimeout(() => {
     items = items.filter((value) => value.id !== item.id)
     emit()
-  }, 4200)
+  }, TOAST_DURATION_MS)
 }
 
 export function currentToasts() {

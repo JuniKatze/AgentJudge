@@ -64,39 +64,6 @@ export function registerDashboardConn(api) {
             let msg;
             try { msg = JSON.parse(data.toString()); } catch { return; }
             if (!msg || typeof msg !== "object") return;
-            if (msg.type === "approval_window" && msg.toolCallId) {
-              const extensionId = String(msg.extensionId || "");
-              const entry = pending.get(msg.toolCallId);
-              let ack;
-              if (!entry) {
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: false, reason: "Tool call is not pending",
-                };
-              } else if (entry.extensionId === extensionId) {
-                // Idempotent ACK for a retry after the original ACK was lost.
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: true, timeoutMs: entry.timeoutMs, deadlineAt: entry.deadlineAt,
-                };
-              } else {
-                const timeoutMs = Math.max(1_000, Math.min(300_000, Number(msg.timeoutMs) || 60_000));
-                clearTimeout(entry.timer);
-                entry.extensionId = extensionId;
-                entry.timeoutMs = timeoutMs;
-                entry.deadlineAt = new Date(Date.now() + timeoutMs).toISOString();
-                entry.timer = setTimeout(entry.expire, timeoutMs);
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: true, timeoutMs, deadlineAt: entry.deadlineAt,
-                };
-                api.logger.info(
-                  `[pointer] operator window opened for ${msg.toolCallId?.slice(0, 8)} (${timeoutMs}ms)`
-                );
-              }
-              try { ws.send(JSON.stringify({ protocolVersion: 1, ...ack })); } catch {}
-              return;
-            }
             if (msg.type === "approval_decision" && msg.toolCallId) {
               const decisionId = String(msg.decisionId || `legacy:${msg.toolCallId}:${msg.decision}`);
               const entry = pending.get(msg.toolCallId);

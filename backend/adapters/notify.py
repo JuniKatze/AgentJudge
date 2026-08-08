@@ -15,6 +15,7 @@ from email.utils import formataddr
 from typing import Any
 
 from watcher.diagnostics import mask_secrets
+from time_budget import NOTIFY_FEISHU_TIMEOUT_S, NOTIFY_SMTP_TIMEOUT_S
 
 
 def normalize_notify_config(cfg: dict | None) -> dict:
@@ -89,13 +90,14 @@ async def _send_email(cfg: dict, message: dict) -> None:
             # 隐式 TLS 同样必须校验证书,否则 MITM 冒充 465 端口 SMTP
             # 服务器即可截获邮件中的一次性签名审批令牌。
             with smtplib.SMTP_SSL(
-                host, port, timeout=10, context=ssl.create_default_context()
+                host, port, timeout=NOTIFY_SMTP_TIMEOUT_S,
+                context=ssl.create_default_context(),
             ) as smtp:
                 if username:
                     smtp.login(username, password)
                 smtp.sendmail(from_addr, recipients, mail.as_string())
         else:
-            with smtplib.SMTP(host, port, timeout=10) as smtp:
+            with smtplib.SMTP(host, port, timeout=NOTIFY_SMTP_TIMEOUT_S) as smtp:
                 # STARTTLS 必须校验证书,否则 MITM 可截获签名审批令牌。
                 smtp.starttls(context=ssl.create_default_context())
                 if username:
@@ -132,7 +134,7 @@ async def _send_feishu(cfg: dict, message: dict) -> None:
         },
     }
     import httpx
-    async with httpx.AsyncClient(timeout=8.0) as client:
+    async with httpx.AsyncClient(timeout=NOTIFY_FEISHU_TIMEOUT_S) as client:
         response = await client.post(webhook, json=card)
         response.raise_for_status()
 

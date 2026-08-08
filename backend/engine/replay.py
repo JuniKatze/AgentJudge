@@ -13,10 +13,14 @@ from typing import Any
 from .evaluator import args_to_text
 from .learning import validate_pattern
 from .safe_regex import RegexMatchTimeout, compile_pattern, search_with_timeout
+from time_budget import (
+    REPLAY_SAMPLE_LIMIT as _REPLAY_SAMPLE_LIMIT,
+    REPLAY_TIME_BUDGET_S as _REPLAY_TIME_BUDGET_S,
+)
 
 # Hard bounds so a replay can never stall the approval path.
-REPLAY_SAMPLE_LIMIT = 500
-REPLAY_TIME_BUDGET_S = 2.0
+REPLAY_SAMPLE_LIMIT = _REPLAY_SAMPLE_LIMIT
+REPLAY_TIME_BUDGET_S = _REPLAY_TIME_BUDGET_S
 
 
 def sample_events(events: list[dict], limit: int = REPLAY_SAMPLE_LIMIT) -> list[dict]:

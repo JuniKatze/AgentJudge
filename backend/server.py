@@ -38,18 +38,24 @@ from fastapi.staticfiles import StaticFiles
 from log import get_logger, setup_logging
 from engine.learning import promotion_advice
 from engine.replay import REPLAY_SAMPLE_LIMIT, REPLAY_TIME_BUDGET_S, replay_pattern
-from adapters.notify import (
-    build_approval_message,
-    normalize_notify_config,
-    send_approval_notification,
-)
 from audit.export import build_export_payload, dumps_json, render_audit_html
-from setting.sign import load_signing_secret, sign_decision
 from setting.vault import resolve_vault_secret
 from setting.model_providers import (
     PLACEHOLDER_KEY,
     ModelProviderStore,
     resolve_watcher_runtime,
+)
+from time_budget import (
+    AUDIT_RETENTION_DAYS_DEFAULT,
+    CLUSTER_CLIENT_TIMEOUT_S,
+    LOGIN_MAX_FAILURES,
+    LOGIN_WINDOW_S,
+    OIDC_STATE_TTL_S,
+    REPLAY_WINDOW_DAYS,
+    SESSION_TTL_S,
+    WATCHER_LIMITS,
+    WATCHER_PROBE_TIMEOUT_S,
+    WATCHER_RUNTIME_DEFAULT_S,
 )
 
 _log = get_logger(__name__)
@@ -80,7 +86,7 @@ class AppState:
 _state = AppState()
 
 # OIDC 授权状态（进程内，10 分钟过期；与当前单运行实例边界一致）。
-_OIDC_STATE_TTL = 10 * 60
+_OIDC_STATE_TTL = OIDC_STATE_TTL_S
 _oidc_states: dict[str, tuple[float, str]] = {}
 
 
@@ -89,8 +95,8 @@ _oidc_states: dict[str, tuple[float, str]] = {}
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _SESSION_COOKIE = "agentjudge_session"
-_LOGIN_WINDOW_SECONDS = 5 * 60
-_LOGIN_MAX_FAILURES = 5
+_LOGIN_WINDOW_SECONDS = LOGIN_WINDOW_S
+_LOGIN_MAX_FAILURES = LOGIN_MAX_FAILURES
 _login_failures: dict[str, list[float]] = {}
 
 
@@ -122,7 +128,7 @@ def _set_session_cookie(response: Response, request: Request, token: str) -> Non
     # 生产强制 TLS;本地 HTTP 开发可通过 AGENTJUDGE_COOKIE_SECURE=1 显式开启。
     secure = request.url.scheme == "https" or os.environ.get("AGENTJUDGE_COOKIE_SECURE") == "1"
     response.set_cookie(
-        _SESSION_COOKIE, token, max_age=12 * 60 * 60,
+        _SESSION_COOKIE, token, max_age=SESSION_TTL_S,
         httponly=True, secure=secure, samesite="strict", path="/",
     )
 
@@ -265,7 +271,7 @@ async def lifespan(app: FastAPI):
         config_store.watcher(), model_providers, credential_store
     )
     watcher.set_concurrency(runtime_watcher_cfg["concurrency"])
-    watcher.set_timeout(runtime_watcher_cfg.get("timeout", 15))
+    watcher.set_timeout(runtime_watcher_cfg.get("timeout", WATCHER_RUNTIME_DEFAULT_S))
     watcher.configure(runtime_watcher_cfg)
     policy.configure(config_store.policy())
     pipeline.configure_dlp(config_store.dlp())
@@ -275,12 +281,6 @@ async def lifespan(app: FastAPI):
     pipeline.set_session_allow(ops_cfg.get("sessionAllow", False))
     viewer_sessions: dict[str, set] = {}
     viewer_identities: dict[str, dict] = {}
-    pipeline.set_operator_presence_provider(
-        lambda: list(viewer_identities.values())
-    )
-    # A restarted instance may inherit unclaimed PG pending rows before any
-    # browser reconnects. Start the grace now; an eligible reconnect cancels it.
-    await pipeline.operator_presence_changed()
 
     def _resolver(host_id):
         group_id = (registry.get(host_id) or {}).get("group_id", "")
@@ -297,94 +297,8 @@ async def lifespan(app: FastAPI):
             "rules_disabled": set(),
             "rules_added": rules_store.effective_rules(group_id),
             "shadow_rules": rules_store.shadow_rules(group_id),
-            "approvers": (group_cfg or {}).get("approvers") or [],
-            "approver_ids": (group_cfg or {}).get("approverIds") or [],
         }
     pipeline.set_host_resolver(_resolver)
-
-    # ── 待审批通知(邮件/飞书) ───────────────────────────────────────────────────
-    async def _notify_with_retry(
-        cfg: dict, message: dict, tool_call_id: str,
-        channels: list[str], attempt: int,
-    ) -> None:
-        """对失败通道重试（最多 3 次）并把每次尝试写入审计留痕。"""
-        partial = dict(cfg)
-        if "email" not in channels:
-            partial["email"] = {**cfg.get("email", {}), "enabled": False}
-        if "feishu" not in channels:
-            partial["feishu"] = {**cfg.get("feishu", {}), "enabled": False}
-        result = await send_approval_notification(partial, message)
-        audit_store = getattr(_state, "audit", None)
-        still_failed = []
-        for channel in channels:
-            ok = result.get(channel) is True
-            error = next(
-                (entry for entry in result["errors"]
-                 if entry.startswith(f"{channel}:")), ""
-            )
-            if audit_store is not None:
-                try:
-                    await audit_store.note_notification(
-                        tool_call_id, channel,
-                        "sent" if ok else "failed", error, attempt,
-                    )
-                except Exception:
-                    pass
-            if not ok:
-                still_failed.append(channel)
-        if still_failed and attempt < 3:
-            delay = 3.0 if attempt == 2 else 10.0
-            _asyncio.ensure_future(_notify_with_retry(
-                cfg, message, tool_call_id, still_failed, attempt + 1,
-            ))
-
-    async def _approval_notifier(item: dict) -> None:
-        notify_cfg = normalize_notify_config(config_store.notify())
-        if not notify_cfg.get("enabled"):
-            return
-        secret = load_signing_secret()
-        host_id = str(item.get("host_id") or "")
-        tool_call_id = str(item.get("tool_call_id") or "")
-        if not (secret and host_id and tool_call_id):
-            return
-        base_url = notify_cfg.get("publicBaseUrl") or f"http://localhost:{PORT}"
-        base_url = base_url.rstrip("/")
-        allow_url = (
-            f"{base_url}/approve/{host_id}/{tool_call_id}"
-            f"?token={sign_decision(secret, host_id, tool_call_id, 'allow')}&action=allow"
-        )
-        deny_url = (
-            f"{base_url}/approve/{host_id}/{tool_call_id}"
-            f"?token={sign_decision(secret, host_id, tool_call_id, 'deny')}&action=deny"
-        )
-        message = build_approval_message(item, allow_url, deny_url)
-        result = await send_approval_notification(notify_cfg, message)
-        audit_store = getattr(_state, "audit", None)
-        failed = []
-        for channel in ("email", "feishu"):
-            ok = result.get(channel) is True
-            error = next(
-                (entry for entry in result["errors"]
-                 if entry.startswith(f"{channel}:")), ""
-            )
-            if audit_store is not None:
-                try:
-                    await audit_store.note_notification(
-                        tool_call_id, channel,
-                        "sent" if ok else "failed", error, 1,
-                    )
-                except Exception:
-                    pass
-            if not ok:
-                failed.append(channel)
-        if failed:
-            _log.warning("approval notification retry %s for %s",
-                         failed, tool_call_id[:8])
-            _asyncio.ensure_future(_notify_with_retry(
-                notify_cfg, message, tool_call_id, failed, 2,
-            ))
-
-    pipeline.set_notifier(_approval_notifier)
 
     # Expose to app state
     _state.config_store = config_store
@@ -523,29 +437,19 @@ app.add_middleware(HTTPSecurityMiddleware)
 # Administrator session API (the only intentionally public API is status/login)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-async def _disconnect_session_viewers(
-    session_id: str, *, intentional: bool = False, reason: str = "",
-    decided_by: str = "",
-) -> None:
-    identity = getattr(_state, "viewer_identities", {}).pop(session_id, None)
+async def _disconnect_session_viewers(session_id: str, *, close_code: int = 4001) -> None:
+    getattr(_state, "viewer_identities", {}).pop(session_id, None)
     viewers = list(getattr(_state, "viewer_sessions", {}).pop(session_id, set()))
     for websocket in viewers:
         _state.hub.discard(websocket)
         try:
-            await websocket.close(code=4000 if intentional else 4001)
+            await websocket.close(code=close_code)
         except Exception:
             pass
-    await _state.pipeline.operator_presence_changed(
-        immediate=intentional,
-        reason=reason or "审批人主动退出 — 无合格审批人在线，fail-closed 自动拒绝",
-        decided_by=decided_by or ("operator_logout" if intentional else "policy"),
-        departed_operator=identity,
-    )
 
 
 async def _disconnect_user_viewers(
-    user_id: int, *, reason: str, decided_by: str,
-    exclude_session_id: str = "",
+    user_id: int, *, exclude_session_id: str = "",
 ) -> None:
     identities = getattr(_state, "viewer_identities", {})
     session_ids = [
@@ -555,7 +459,7 @@ async def _disconnect_user_viewers(
     ]
     for session_id in session_ids:
         await _disconnect_session_viewers(
-            session_id, intentional=True, reason=reason, decided_by=decided_by,
+            session_id, close_code=4000,
         )
 
 
@@ -612,7 +516,7 @@ async def auth_logout(request: Request):
             "logout", username=(session or {}).get("username", ""),
             remote_addr=_remote_addr(request), detail=session_id,
         )
-        await _disconnect_session_viewers(session_id, intentional=True)
+        await _disconnect_session_viewers(session_id, close_code=4000)
     response = JSONResponse({"ok": True})
     _clear_session_cookie(response)
     return response
@@ -830,8 +734,6 @@ async def auth_change_password(request: Request):
     current_session_id = request.state.admin["sessionId"]
     await _disconnect_user_viewers(
         int(request.state.admin["userId"]),
-        reason="审批账户凭据已变更 — 无合格审批人在线，fail-closed 自动拒绝",
-        decided_by="operator_revoked",
         exclude_session_id=current_session_id,
     )
     await _state.auth_store.record_event(
@@ -903,8 +805,6 @@ async def update_user(user_id: str, request: Request):
         if not active:
             await _disconnect_user_viewers(
                 int(user_id),
-                reason="审批账户已停用 — 无合格审批人在线，fail-closed 自动拒绝",
-                decided_by="operator_disabled",
             )
     users = await _state.auth_store.list_users()
     target = next((u for u in users if str(u["userId"]) == str(user_id)), None)
@@ -931,8 +831,6 @@ async def reset_user_password(user_id: str, request: Request):
         raise HTTPException(status_code=404, detail="User not found")
     await _disconnect_user_viewers(
         int(user_id),
-        reason="审批账户凭据已重置 — 无合格审批人在线，fail-closed 自动拒绝",
-        decided_by="operator_revoked",
     )
     await _state.auth_store.record_event(
         "password_reset", username=f"user#{user_id}",
@@ -1193,6 +1091,8 @@ async def put_group_config(group_id: str, request: Request):
     except Exception:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid JSON")
+    if isinstance(body.get("watcher"), dict):
+        _validate_watcher_limits(body["watcher"])
     group = await _state.registry.update_group(group_id, {"config": body})
     if group is None:
         from fastapi import HTTPException
@@ -1218,6 +1118,7 @@ async def get_config():
         )
     return JSONResponse({
         "watcher": watcher_cfg,
+        "watcherLimits": WATCHER_LIMITS,
         "policy": cfg.get("policy", {}),
         "dlp": cfg.get("dlp", {}),
         "ops": cfg.get("ops", {}),
@@ -1226,6 +1127,25 @@ async def get_config():
         "watcherCredential": credential,
         "version": _state.config_store.version,
     })
+
+
+def _validate_watcher_limits(watcher_body: dict) -> None:
+    """Reject out-of-range watcher numbers instead of silently clamping them."""
+    for key in ("timeout", "concurrency"):
+        if key not in watcher_body:
+            continue
+        limits = WATCHER_LIMITS[key]
+        try:
+            value = int(watcher_body[key])
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400, detail=f"watcher.{key} 必须是整数",
+            )
+        if not limits["min"] <= value <= limits["max"]:
+            raise HTTPException(
+                status_code=400,
+                detail=f"watcher.{key} 必须在 {limits['min']}–{limits['max']} 之间",
+            )
 
 
 @router.put("/config", tags=["Config"], status_code=204, dependencies=[Depends(require_admin)])
@@ -1240,6 +1160,7 @@ async def put_config(request: Request):
     actor = request.state.admin["username"]
     if "watcher" in body:
         watcher_body = body["watcher"] if isinstance(body["watcher"], dict) else {}
+        _validate_watcher_limits(watcher_body)
         # 模型服务关联校验：provider_id 必须指向已存在的模型服务。
         provider_id = str(watcher_body.get("provider_id") or "").strip()
         if provider_id and not await _state.model_providers.get(provider_id):
@@ -1278,7 +1199,7 @@ async def put_config(request: Request):
     )
     _state.watcher.configure(runtime_watcher_cfg)
     _state.watcher.set_concurrency(runtime_watcher_cfg["concurrency"])
-    _state.watcher.set_timeout(runtime_watcher_cfg.get("timeout", 15))
+    _state.watcher.set_timeout(runtime_watcher_cfg.get("timeout", WATCHER_RUNTIME_DEFAULT_S))
     _state.policy.configure(_state.config_store.policy())
     _state.pipeline.configure_dlp(_state.config_store.dlp())
     ops_cfg = _state.config_store.ops()
@@ -1325,7 +1246,7 @@ async def test_connection(request: Request):
                 return JSONResponse({"ok": False, "error": "anthropic package not installed"}, status_code=500)
             client = AnthropicClient(
                 api_key=api_key, base_url=base_url or None,
-                timeout=10.0, max_retries=0,
+                timeout=WATCHER_PROBE_TIMEOUT_S, max_retries=0,
             )
             await _asyncio.to_thread(
                 lambda: client.messages.create(
@@ -1338,7 +1259,7 @@ async def test_connection(request: Request):
                 return JSONResponse({"ok": False, "error": "openai package not installed"}, status_code=500)
             client = OpenAIClient(
                 api_key=api_key, base_url=base_url,
-                timeout=10.0, max_retries=0,
+                timeout=WATCHER_PROBE_TIMEOUT_S, max_retries=0,
             )
             await _asyncio.to_thread(
                 lambda: client.chat.completions.create(
@@ -1424,7 +1345,7 @@ async def list_models(request: Request):
                 return JSONResponse({"ok": False, "error": "openai package not installed", "models": []}, status_code=500)
             client = OpenAIClient(
                 api_key=api_key, base_url=base_url,
-                timeout=10.0, max_retries=0,
+                timeout=WATCHER_PROBE_TIMEOUT_S, max_retries=0,
             )
             resp = await _asyncio.to_thread(lambda: client.models.list())
             models = [{"id": m.id, "name": getattr(m, "name", m.id)} for m in resp.data]
@@ -1474,7 +1395,7 @@ async def _provider_model_call(provider: dict) -> tuple[bool, list[dict] | str]:
                 return False, "anthropic 包未安装"
             client = AnthropicClient(
                 api_key=api_key, base_url=base_url or None,
-                timeout=10.0, max_retries=0,
+                timeout=WATCHER_PROBE_TIMEOUT_S, max_retries=0,
             )
             resp = await _asyncio.to_thread(lambda: client.models.list())
         else:
@@ -1482,7 +1403,7 @@ async def _provider_model_call(provider: dict) -> tuple[bool, list[dict] | str]:
                 return False, "openai 包未安装"
             client = OpenAIClient(
                 api_key=api_key, base_url=base_url,
-                timeout=10.0, max_retries=0,
+                timeout=WATCHER_PROBE_TIMEOUT_S, max_retries=0,
             )
             resp = await _asyncio.to_thread(lambda: client.models.list())
         models = [{"id": m.id, "name": getattr(m, "name", m.id)} for m in resp.data]
@@ -1570,7 +1491,7 @@ async def delete_model_provider(provider_id: str, request: Request):
         )
         _state.watcher.configure(runtime)
         _state.watcher.set_concurrency(runtime.get("concurrency", 5))
-        _state.watcher.set_timeout(runtime.get("timeout", 15))
+        _state.watcher.set_timeout(runtime.get("timeout", WATCHER_RUNTIME_DEFAULT_S))
         _log.info("model provider deleted; watcher provider link cleared")
     await _refresh_watcher_model_clients()
     return JSONResponse({"ok": True})
@@ -1662,59 +1583,6 @@ async def approval_state_history(host_id: str, tool_call_id: str):
         "history": _mask_display(rows),
         "reviews": _mask_display(reviews),
     })
-
-
-@app.post("/api/approvals/signed-decision", tags=["Approvals"])
-async def signed_approval_decision(request: Request):
-    """一次性签名审批入口:不登录、只允许裁决单个事件。"""
-    from setting.sign import load_signing_secret, verify_decision
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid JSON")
-    body = body if isinstance(body, dict) else {}
-    host_id = str(body.get("host_id") or "").strip()
-    tool_call_id = str(body.get("tool_call_id") or "").strip()
-    action = str(body.get("action") or "").strip()
-    token = str(body.get("token") or "").strip()
-    reason = str(body.get("reason") or "").strip()
-    if action not in ("allow", "deny"):
-        raise HTTPException(status_code=400, detail="action must be allow or deny")
-    if action == "allow" and not reason:
-        raise HTTPException(status_code=400, detail="放行必须填写理由")
-    secret = load_signing_secret()
-    if not secret:
-        raise HTTPException(status_code=503, detail="签名密钥不可用（未初始化）")
-    ok, verification_reason = verify_decision(secret, token, host_id, tool_call_id, action)
-    if not ok:
-        raise HTTPException(status_code=403, detail=verification_reason)
-    # 令牌一次性消费(原子 INSERT,重复使用返回 409)。
-    import hashlib
-    from store.pg import get_pool
-    token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            "CREATE TABLE IF NOT EXISTS signed_decision_uses ("
-            " token_hash TEXT PRIMARY KEY, used_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
-        )
-        used = await conn.fetchval(
-            "INSERT INTO signed_decision_uses (token_hash) VALUES ($1) "
-            "ON CONFLICT (token_hash) DO NOTHING RETURNING used_at",
-            token_hash,
-        )
-    if used is None:
-        raise HTTPException(status_code=409, detail="该签名链接已被使用")
-    resolved = await _state.pipeline.resolve_operator_decision(
-        tool_call_id, action, operator=f"signed:{host_id[:8]}", reason=reason,
-        role="auditor", allow_session=False,
-        # 签名链接令牌已绑定 host+tool_call_id+action,跳过组授权,
-        # 否则 approverIds 配置下签名审批对任何分组事件都会失效。
-        bypass_group_check=True,
-    )
-    if not resolved:
-        raise HTTPException(status_code=409, detail="该事件已被处理或不存在")
-    return JSONResponse({"ok": True, "decision": action, "tool_call_id": tool_call_id})
 
 
 @router.get("/api/notifications", tags=["Approvals"])
@@ -1890,12 +1758,14 @@ def _retention_days(value: object) -> int:
     try:
         return max(1, min(3650, int(value)))
     except (TypeError, ValueError):
-        return 90
+        return AUDIT_RETENTION_DAYS_DEFAULT
 
 
 @router.get("/api/audit/retention", tags=["Audit"])
 async def audit_retention_status(days: int | None = None):
-    configured = _retention_days(os.environ.get("AGENTJUDGE_AUDIT_RETENTION_DAYS", 90))
+    configured = _retention_days(os.environ.get(
+        "AGENTJUDGE_AUDIT_RETENTION_DAYS", AUDIT_RETENTION_DAYS_DEFAULT
+    ))
     return JSONResponse(await _state.audit.retention_status(days or configured))
 
 
@@ -1910,7 +1780,9 @@ async def audit_retention_run(request: Request):
     if not isinstance(body, dict) or body.get("confirm") != "PURGE":
         raise HTTPException(status_code=400, detail="confirm must be PURGE")
     days = _retention_days(body.get(
-        "days", os.environ.get("AGENTJUDGE_AUDIT_RETENTION_DAYS", 90),
+        "days", os.environ.get(
+            "AGENTJUDGE_AUDIT_RETENTION_DAYS", AUDIT_RETENTION_DAYS_DEFAULT
+        ),
     ))
     try:
         limit = max(1, min(1000, int(body.get("limit", 1000))))
@@ -1926,7 +1798,10 @@ async def audit_retention_run(request: Request):
     return JSONResponse({**result, "days": days, "cutoff": cutoff.isoformat()})
 
 
-def _prometheus_text(audit_stats: dict, approval_counts: dict, host_status: dict) -> str:
+def _prometheus_text(
+    audit_stats: dict, approval_counts: dict, host_status: dict,
+    timeout_counts: dict,
+) -> str:
     """Render a deliberately low-cardinality Prometheus exposition."""
     lines = [
         "# HELP agentjudge_tool_calls_total Supervised tool calls persisted in the audit log.",
@@ -1956,6 +1831,13 @@ def _prometheus_text(audit_stats: dict, approval_counts: dict, host_status: dict
     for status, count in sorted(status_counts.items()):
         safe_status = status.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
         lines.append(f'agentjudge_pointer_hosts{{status="{safe_status}"}} {count}')
+    lines.extend([
+        "# HELP agentjudge_timeout_events_total Timeout/escalation events by kind.",
+        "# TYPE agentjudge_timeout_events_total counter",
+    ])
+    for kind, count in sorted(timeout_counts.items()):
+        safe_kind = kind.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
+        lines.append(f'agentjudge_timeout_events_total{{kind="{safe_kind}"}} {int(count)}')
     return "\n".join(lines) + "\n"
 
 
@@ -1977,6 +1859,7 @@ async def prometheus_metrics(request: Request):
     )
     body = _prometheus_text(
         audit_stats, approval_counts, dict(_state.cluster.host_status),
+        _state.pipeline.timeout_counts(),
     )
     return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
@@ -2043,7 +1926,7 @@ async def shadow_candidate(candidate_id: str, request: Request):
     return JSONResponse(result)
 
 
-_REPLAY_WINDOW = timedelta(days=7)
+_REPLAY_WINDOW = timedelta(days=REPLAY_WINDOW_DAYS)
 
 
 async def _replay_for_rule(pattern: str, tool_selector: str) -> dict:
@@ -2475,7 +2358,6 @@ async def viewer_ws(websocket: WebSocket):
     await websocket.accept()
     hub = _state.hub
     cluster = _state.cluster
-    pipeline = _state.pipeline
     registry = _state.registry
 
     hub.add(websocket)
@@ -2485,7 +2367,6 @@ async def viewer_ws(websocket: WebSocket):
         "username": str(session.get("username") or ""),
         "role": str(session.get("role") or ""),
     }
-    await pipeline.operator_presence_changed()
     _log.info(f"viewer connected ({hub.count})")
 
     for h in registry.all():
@@ -2506,47 +2387,8 @@ async def viewer_ws(websocket: WebSocket):
         while True:
             expires_at = datetime.fromisoformat(session["expiresAt"])
             remaining = max(0.0, (expires_at - datetime.now(timezone.utc)).total_seconds())
-            data = await _asyncio.wait_for(websocket.receive_text(), timeout=remaining)
-            try:
-                msg = json.loads(data)
-            except Exception:
-                continue
-            mtype = msg.get("type")
-            if mtype == "approval_decision" and msg.get("toolCallId"):
-                tool_call_id = msg["toolCallId"]
-                decision = str(msg.get("decision") or "")
-                if decision not in ("allow", "deny", "refuse"):
-                    _log.warning("invalid approval decision ignored: %r", decision)
-                    continue
-                # Identity comes from the authenticated server-side session,
-                # never from a browser-provided display string.
-                live_session = await _state.auth_store.session(token)
-                if not live_session:
-                    await websocket.close(code=4001)
-                    break
-                if live_session.get("role") not in ("admin", "auditor"):
-                    await websocket.send_text(json.dumps({
-                        "type": "approval_error",
-                        "toolCallId": tool_call_id,
-                        "message": "需要审计权限",
-                    }))
-                    continue
-                reason = str(msg.get("reason") or "")
-                if decision == "allow" and not reason.strip():
-                    await websocket.send_text(json.dumps({
-                        "type": "approval_error",
-                        "toolCallId": tool_call_id,
-                        "message": "放行必须填写理由",
-                    }))
-                    continue
-                operator = live_session["username"]
-                _log.info(f"approval_decision: {decision} {tool_call_id[:8]} by {operator}")
-                await pipeline.resolve_operator_decision(
-                    tool_call_id, decision, operator, reason,
-                    role=live_session.get("role", ""),
-                    operator_id=str(live_session.get("userId") or ""),
-                    allow_session=bool(msg.get("allowSession")),
-                )
+            # 纯只读实时通道：watcher 裁决后广播，浏览器不再回传审批决策。
+            await _asyncio.wait_for(websocket.receive_text(), timeout=remaining)
     except _asyncio.TimeoutError:
         try:
             await websocket.close(code=4001)
@@ -2563,7 +2405,6 @@ async def viewer_ws(websocket: WebSocket):
             _state.viewer_sessions.pop(session_id, None)
             _state.viewer_identities.pop(session_id, None)
     _log.info(f"viewer disconnected ({hub.count})")
-    await pipeline.operator_presence_changed()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

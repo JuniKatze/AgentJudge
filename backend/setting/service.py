@@ -16,13 +16,23 @@ import uuid
 import asyncpg
 
 from store.pg import get_pool
+from time_budget import (
+    WATCHER_CONFIG_DEFAULT_S,
+    WATCHER_CONFIG_MAX_S,
+    WATCHER_CONFIG_MIN_S,
+    WATCHER_CONCURRENCY_DEFAULT,
+    WATCHER_CONCURRENCY_MAX,
+    WATCHER_CONCURRENCY_MIN,
+    clamp_int,
+)
 
 # ── Resolution helpers ──────────────────────────────────────────────────────
 
 _SECTIONS = ("watcher", "policy", "dlp")
 DEFAULT_GROUP_ID = "default"
 _GROUP_WATCHER_KEYS = {"enabled", "model", "timeout"}
-_WATCHER_TIMEOUT_MAX_SECONDS = 10
+# Back-compat alias; new code should use time_budget directly.
+_WATCHER_TIMEOUT_MAX_SECONDS = WATCHER_CONFIG_MAX_S
 
 
 def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
@@ -39,7 +49,8 @@ def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
         base.update(grp)
         if seg == "watcher":
             base["timeout"] = max(
-                1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(base.get("timeout", 10)))
+                WATCHER_CONFIG_MIN_S,
+                min(WATCHER_CONFIG_MAX_S, int(base.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
             )
         out[seg] = base
     return out
@@ -54,23 +65,9 @@ def sanitize_group_config(config: dict) -> dict:
             key: value for key, value in watcher_cfg.items()
             if key in _GROUP_WATCHER_KEYS
         }
-    if isinstance(cleaned.get("approverIds"), list):
-        approver_ids = []
-        for raw in cleaned["approverIds"]:
-            try:
-                value = int(raw)
-            except (TypeError, ValueError):
-                continue
-            if value > 0 and value not in approver_ids:
-                approver_ids.append(value)
-        cleaned["approverIds"] = approver_ids[:500]
-        # Presence of the immutable-ID field is authoritative even when empty.
-        cleaned.pop("approvers", None)
-    elif isinstance(cleaned.get("approvers"), list):
-        # Read-only compatibility for groups saved before immutable user IDs.
-        cleaned["approvers"] = [
-            str(name).strip() for name in cleaned["approvers"] if str(name).strip()
-        ][:500]
+    # 人工审批已淘汰：approvers/approverIds 不再参与任何裁决逻辑，直接丢弃。
+    cleaned.pop("approvers", None)
+    cleaned.pop("approverIds", None)
     return cleaned
 
 # ── Session skill extraction ────────────────────────────────────────────────
@@ -128,8 +125,8 @@ DEFAULT_CONFIG: dict = {
         "apiFormat": "openai",
         "model": "deepseek-v4-pro",
         "provider_id": "builtin-deepseek",
-        "concurrency": 5,
-        "timeout": 10,
+        "concurrency": WATCHER_CONCURRENCY_DEFAULT,
+        "timeout": WATCHER_CONFIG_DEFAULT_S,
     },
     "policy": {
         # 与 supervision/policy.py 的 DEFAULT_POLICY 使用同一套键,
@@ -356,7 +353,8 @@ class ConfigStore:
     def watcher(self) -> dict:
         watcher_cfg = dict(self._config.get("watcher", DEFAULT_CONFIG["watcher"]))
         watcher_cfg["timeout"] = max(
-            1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(watcher_cfg.get("timeout", 10)))
+            WATCHER_CONFIG_MIN_S,
+            min(WATCHER_CONFIG_MAX_S, int(watcher_cfg.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
         )
         watcher_cfg["apiKey"] = self._watcher_api_key
         return watcher_cfg
@@ -405,9 +403,16 @@ class ConfigStore:
                 str(w.get("credential", cur.get("credential", "watcher_api_key"))).strip()
                 or "watcher_api_key"
             ),
-            "concurrency": max(1, min(20, int(w.get("concurrency", cur.get("concurrency", 5))))),
-            "timeout": max(1, min(_WATCHER_TIMEOUT_MAX_SECONDS,
-                                  int(w.get("timeout", cur.get("timeout", 10))))),
+            "concurrency": clamp_int(
+                w.get("concurrency", cur.get("concurrency", WATCHER_CONCURRENCY_DEFAULT)),
+                WATCHER_CONCURRENCY_MIN, WATCHER_CONCURRENCY_MAX,
+                WATCHER_CONCURRENCY_DEFAULT,
+            ),
+            "timeout": clamp_int(
+                w.get("timeout", cur.get("timeout", WATCHER_CONFIG_DEFAULT_S)),
+                WATCHER_CONFIG_MIN_S, WATCHER_CONFIG_MAX_S,
+                WATCHER_CONFIG_DEFAULT_S,
+            ),
             "fallback_models": fallback_models[:5],
         })
 
@@ -572,7 +577,8 @@ class ConfigStore:
         cfg = copy.deepcopy(self._config)
         w = cfg.get("watcher", {})
         w["timeout"] = max(
-            1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(w.get("timeout", 10)))
+            WATCHER_CONFIG_MIN_S,
+            min(WATCHER_CONFIG_MAX_S, int(w.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
         )
         key = self._watcher_api_key
         w["apiKey"] = f"********{key[-4:]}" if key else ""

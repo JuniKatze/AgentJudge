@@ -154,46 +154,6 @@ test("terminal outcome is idempotent across ACK loss and new decision IDs", () =
   state.registered = false;
 });
 
-test("operator window replaces the short timer and retries are idempotent", () => {
-  dashboards.clear();
-  pending.clear();
-  terminalDecisions.clear();
-  state.registered = false;
-
-  const ws = connectDashboard();
-  const entry = {
-    resolve() {},
-    expire() {},
-    timer: setTimeout(() => {}, 10_000),
-    extensionId: null,
-    deadlineAt: new Date(Date.now() + 10_000).toISOString(),
-  };
-  pending.set("call-window", entry);
-
-  const request = {
-    type: "approval_window", extensionId: "window-1",
-    toolCallId: "call-window", timeoutMs: 60_000,
-  };
-  ws.emit("message", Buffer.from(JSON.stringify(request)));
-  const firstTimer = entry.timer;
-  const firstDeadline = entry.deadlineAt;
-  assert.equal(ws.sent.at(-1).type, "approval_window_ack");
-  assert.equal(ws.sent.at(-1).applied, true);
-  assert.equal(ws.sent.at(-1).timeoutMs, 60_000);
-
-  ws.emit("message", Buffer.from(JSON.stringify(request)));
-  assert.equal(entry.timer, firstTimer);
-  assert.equal(entry.deadlineAt, firstDeadline);
-  assert.equal(ws.sent.at(-1).applied, true);
-
-  clearTimeout(entry.timer);
-  pending.delete("call-window");
-  ws.emit("close");
-  dashboards.clear();
-  terminalDecisions.clear();
-  state.registered = false;
-});
-
 test("reconnect snapshot reports pending and terminal calls without extending deadlines", () => {
   dashboards.clear();
   pending.clear();

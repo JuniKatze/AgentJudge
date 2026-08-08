@@ -9,7 +9,6 @@ from adapters.notify import (
     send_approval_notification,
 )
 from audit.export import build_export_payload, render_audit_html
-from setting.sign import sign_decision
 
 
 def test_notify_config_normalization_defaults():
@@ -164,16 +163,6 @@ def _restore_state(old):
             setattr(server._state, name, value)
 
 
-class _FakePipeline:
-    def __init__(self, resolved=True):
-        self.resolved = resolved
-        self.calls = []
-
-    async def resolve_operator_decision(self, tool_call_id, action, operator="", reason="", **kwargs):
-        self.calls.append((tool_call_id, action, operator, reason))
-        return self.resolved
-
-
 class _FakeAudit:
     async def sessions(self, limit=100, host_id=None):
         return [{"session_id": "s1", "host_name": "h1"}]
@@ -186,69 +175,6 @@ class _FakeAudit:
 
     async def verify_integrity(self):
         return {"ok": True, "total": 1, "verified": 1}
-
-
-class _FakeRequest:
-    def __init__(self, body):
-        self._body = body
-
-    async def json(self):
-        return self._body
-
-
-async def test_signed_decision_endpoint(monkeypatch):
-    import os
-    monkeypatch.setenv("AGENTJUDGE_SIGNING_SECRET", "test-secret-0123456789abcdef")
-    from setting.sign import load_signing_secret
-    secret = load_signing_secret()
-    token = sign_decision(secret, "host-a", "call-1", "allow", ttl_seconds=3600)
-    pipeline = _FakePipeline(resolved=True)
-    old = _install_state(pipeline=pipeline)
-    try:
-        response = await server.signed_approval_decision(_FakeRequest({
-            "host_id": "host-a", "tool_call_id": "call-1",
-            "action": "allow", "token": token, "reason": "操作员电话确认",
-        }))
-        payload = json.loads(response.body)
-        assert payload["ok"] is True
-        assert pipeline.calls and pipeline.calls[0][:3] == (
-            "call-1", "allow", "signed:host-a"
-        )
-        assert pipeline.calls[0][3] == "操作员电话确认"
-        # 同一令牌只能消费一次。
-        try:
-            await server.signed_approval_decision(_FakeRequest({
-                "host_id": "host-a", "tool_call_id": "call-1",
-                "action": "allow", "token": token, "reason": "重复使用",
-            }))
-        except Exception as exc:
-            assert getattr(exc, "status_code", None) == 409
-        else:
-            raise AssertionError("expected 409 for reused token")
-    finally:
-        _restore_state(old)
-        monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)
-
-
-async def test_signed_decision_rejects_bad_token(monkeypatch):
-    monkeypatch.setenv("AGENTJUDGE_SIGNING_SECRET", "test-secret-0123456789abcdef")
-    pipeline = _FakePipeline()
-    old = _install_state(pipeline=pipeline)
-    try:
-        try:
-            await server.signed_approval_decision(_FakeRequest({
-                "host_id": "host-a", "tool_call_id": "call-1",
-                "action": "allow", "token": "bad.token",
-                "reason": "x",
-            }))
-        except Exception as exc:
-            assert getattr(exc, "status_code", None) == 403
-        else:
-            raise AssertionError("expected 403")
-        assert pipeline.calls == []
-    finally:
-        _restore_state(old)
-        monkeypatch.delenv("AGENTJUDGE_SIGNING_SECRET", raising=False)
 
 
 async def test_audit_export_endpoint():

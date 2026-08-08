@@ -18,6 +18,14 @@ _log = get_logger(__name__)
 from aiohttp import ClientSession, ClientTimeout, ClientWebSocketResponse, WSMsgType
 
 from .hub import ViewerHub
+from time_budget import (
+    ACK_ATTEMPTS,
+    ACK_TIMEOUT_S,
+    CLUSTER_CLIENT_TIMEOUT_S,
+    CLUSTER_HEARTBEAT_S,
+    CLUSTER_RECONNECT_BASE_S,
+    CLUSTER_RECONNECT_MAX_S,
+)
 
 
 def normalize_pointer_url(address: str) -> str:
@@ -57,8 +65,8 @@ def pointer_ssl_context(url: str) -> ssl.SSLContext | None:
 class ClusterManager:
     def __init__(
         self, hub: ViewerHub,
-        reconnect_base_delay: float = 2.0,
-        reconnect_max_delay: float = 30.0,
+        reconnect_base_delay: float = CLUSTER_RECONNECT_BASE_S,
+        reconnect_max_delay: float = CLUSTER_RECONNECT_MAX_S,
     ):
         self._hub = hub
         self.host_connections: dict[str, ClientWebSocketResponse | None] = {}
@@ -67,7 +75,6 @@ class ClusterManager:
         self._handler_tasks: set[asyncio.Task] = set()   # track in-flight message handlers
         self._message_handler = None                     # async (host_id, host_name, raw) -> None
         self._decision_waiters: dict[tuple[str, str], asyncio.Future] = {}
-        self._approval_window_waiters: dict[tuple[str, str], asyncio.Future] = {}
         self._reconnect_base_delay = max(0.01, float(reconnect_base_delay))
         self._reconnect_max_delay = max(
             self._reconnect_base_delay, float(reconnect_max_delay)
@@ -90,12 +97,6 @@ class ClusterManager:
         if isinstance(transport_data, dict) and transport_data.get("type") == "approval_decision_ack":
             decision_id = str(transport_data.get("decisionId") or "")
             waiter = self._decision_waiters.get((host_id, decision_id))
-            if waiter is not None and not waiter.done():
-                waiter.set_result(transport_data)
-            return
-        if isinstance(transport_data, dict) and transport_data.get("type") == "approval_window_ack":
-            extension_id = str(transport_data.get("extensionId") or "")
-            waiter = self._approval_window_waiters.get((host_id, extension_id))
             if waiter is not None and not waiter.done():
                 waiter.set_result(transport_data)
             return
@@ -144,7 +145,8 @@ class ClusterManager:
 
     async def send_decision_to_pointer(
         self, host_id: str, tool_call_id: str, decision: str, reason: str = "",
-        decision_id: str = "", ack_timeout: float = 0.75, attempts: int = 2,
+        decision_id: str = "", ack_timeout: float = ACK_TIMEOUT_S,
+        attempts: int = ACK_ATTEMPTS,
     ) -> dict:
         decision_id = decision_id or str(uuid.uuid4())
         payload = {
@@ -189,52 +191,6 @@ class ClusterManager:
             if not waiter.done():
                 waiter.cancel()
 
-    async def open_operator_window(
-        self, host_id: str, tool_call_id: str, timeout_seconds: float = 60.0,
-        ack_timeout: float = 0.75, attempts: int = 2,
-    ) -> dict:
-        """Replace Pointer's short analysis timer with a human review window.
-
-        The extension ID makes retries idempotent: an ACK retry cannot keep
-        pushing the terminal deadline farther into the future.
-        """
-        extension_id = str(uuid.uuid4())
-        timeout_ms = max(1_000, min(300_000, int(timeout_seconds * 1000)))
-        payload = {
-            "type": "approval_window",
-            "extensionId": extension_id,
-            "toolCallId": tool_call_id,
-            "timeoutMs": timeout_ms,
-        }
-        loop = asyncio.get_running_loop()
-        waiter = loop.create_future()
-        key = (host_id, extension_id)
-        self._approval_window_waiters[key] = waiter
-        try:
-            for attempt in range(max(1, attempts)):
-                if not await self.send_to_host(host_id, payload):
-                    return {"acknowledged": False, "applied": False, "reason": "host_disconnected"}
-                try:
-                    ack = await asyncio.wait_for(
-                        asyncio.shield(waiter), timeout=max(0.1, ack_timeout)
-                    )
-                    return {
-                        "acknowledged": True,
-                        "applied": bool(ack.get("applied")),
-                        "extensionId": extension_id,
-                        "timeoutMs": int(ack.get("timeoutMs") or timeout_ms),
-                        "deadlineAt": str(ack.get("deadlineAt") or ""),
-                        "reason": str(ack.get("reason") or ""),
-                    }
-                except asyncio.TimeoutError:
-                    if attempt + 1 >= max(1, attempts):
-                        break
-            return {"acknowledged": False, "applied": False, "reason": "ack_timeout"}
-        finally:
-            self._approval_window_waiters.pop(key, None)
-            if not waiter.done():
-                waiter.cancel()
-
     # ── Connection (single attempt) ──
     async def connect_to_host(self, host: dict) -> None:
         host_id = host["id"]
@@ -250,9 +206,9 @@ class ClusterManager:
         _log.info(f" connecting to {host['name']} ({url})")
 
         try:
-            async with ClientSession(timeout=ClientTimeout(total=10)) as session:
+            async with ClientSession(timeout=ClientTimeout(total=CLUSTER_CLIENT_TIMEOUT_S)) as session:
                 async with session.ws_connect(
-                    url, heartbeat=30, headers=headers,
+                    url, heartbeat=CLUSTER_HEARTBEAT_S, headers=headers,
                     ssl=tls if tls is not None else True,
                 ) as ws:
                     self.host_connections[host_id] = ws

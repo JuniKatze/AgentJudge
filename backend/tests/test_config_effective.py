@@ -134,9 +134,9 @@ async def test_notify_config_persists_and_masks_secrets(config):
     assert all("open.feishu.cn" not in json.dumps(dict(row)) for row in changes)
 
 
-def test_immutable_approver_ids_override_legacy_names_even_when_empty():
+def test_legacy_approver_fields_are_dropped():
     cleaned = sanitize_group_config({
         "approverIds": [], "approvers": ["renamed-user"],
     })
-    assert cleaned["approverIds"] == []
+    assert "approverIds" not in cleaned
     assert "approvers" not in cleaned

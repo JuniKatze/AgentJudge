@@ -5,9 +5,23 @@ PG_IMAGE ?= postgres:16-alpine
 TEST_DB ?= agentjudge_test
 TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 
+# 前端 Node 版本管理：优先用 fnm/mise 的受管 Node（读取 .nvmrc/.node-version/
+# .mise.toml），未安装任何管理器时回退系统 npm。
+FNM := $(shell command -v fnm 2>/dev/null)
+MISE := $(shell command -v mise 2>/dev/null)
+ifeq ($(FNM),)
+ifeq ($(MISE),)
+FRONTEND_NPM := npm
+else
+FRONTEND_NPM := mise exec -- npm
+endif
+else
+FRONTEND_NPM := fnm exec --using=22 -- npm
+endif
+
 install:
 	cd backend && uv sync
-	cd frontend && npm install
+	cd frontend && $(FRONTEND_NPM) install
 	cd adapters/openclaw && npm install --omit=peer
 
 # 正式安装方式:把 Pointer 插件源码同步到 OpenClaw 数据目录(不依赖 bind mount),
@@ -24,21 +38,21 @@ install-pointer:
 	@echo "  ⚠ 首次安装请核对 openclaw.json 的 plugins.load.paths 与 authToken 配置"
 
 build:
-	cd frontend && npm run build
+	cd frontend && $(FRONTEND_NPM) run build
 
 dev:
 	@echo "Terminal 1 (PG):  make pg-up"
 	@echo "Terminal 2 (API): cd backend && AGENTJUDGE_DB_DSN='postgresql://agentjudge@localhost:5432/agentjudge' uv run python -m server"
-	@echo "Terminal 3 (Web): cd frontend && npm run dev"
+	@echo "Terminal 3 (Web): cd frontend && $(FRONTEND_NPM) run dev"
 
 test: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q --durations=8
-	cd frontend && npm test && npm run build && npm run lint
+	cd frontend && $(FRONTEND_NPM) test && $(FRONTEND_NPM) run build && $(FRONTEND_NPM) run lint
 	cd adapters/openclaw && npm test
 
 test-fast: test-db-up
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q -m 'not slow' --durations=8
-	cd frontend && npm test && npm run build && npm run lint
+	cd frontend && $(FRONTEND_NPM) test && $(FRONTEND_NPM) run build && $(FRONTEND_NPM) run lint
 	cd adapters/openclaw && npm test
 
 test-db-up: pg-up
@@ -81,7 +95,7 @@ restart:
 	@kill $$(ps aux | grep '[p]ython -m server' | awk '{print $$2}') 2>/dev/null; true
 	@sleep 1
 	@echo "==> Building frontend..."
-	@cd frontend && npm run build
+	@cd frontend && $(FRONTEND_NPM) run build
 	@echo "==> Starting backend..."
 	@set -a; \
 		if [ -f ./.env ]; then . ./.env; fi; \

@@ -12,7 +12,7 @@ const watcherDefaults: WatcherConfig = {
   apiKey: '',
   apiFormat: 'openai',
   model: '',
-  concurrency: 4,
+  concurrency: 5,
   timeout: 10,
   fallback_models: [],
 }
@@ -34,9 +34,12 @@ export default function WatcherSettings() {
   const [policy, setPolicy] = useState<PolicyConfig | null>(null)
   const [dlp, setDlp] = useState<DlpConfig | null>(null)
   const [ops, setOps] = useState<OpsConfig | null>(null)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
   const [modelOpen, setModelOpen] = useState(false)
   const [fallbackInput, setFallbackInput] = useState('')
+  const watcherLimits = data?.watcherLimits
+  const timeoutLimits = watcherLimits?.timeout
+  const concurrencyLimits = watcherLimits?.concurrency
   const providers: ModelProvider[] = providerData?.providers || []
   const boundProvider = providers.find((item) => item.id === watcher.provider_id)
   // 模型池 = 所有模型服务的模型合集；备用模型可从任意服务选择（运行时按模型切换服务）。
@@ -62,9 +65,16 @@ export default function WatcherSettings() {
 
   const save = async () => {
     if (!policy || !dlp || !ops) return
-    await putSystemConfig({ watcher, policy, dlp, ops })
-    setNotice('Watcher 与策略配置已保存')
-    await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+    try {
+      await putSystemConfig({ watcher, policy, dlp, ops })
+      setNotice({ text: 'Watcher 与策略配置已保存', error: false })
+      await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+    } catch (error) {
+      setNotice({
+        text: error instanceof Error ? error.message : '保存失败，请稍后重试',
+        error: true,
+      })
+    }
   }
 
   const toggleModels = () => {
@@ -211,10 +221,11 @@ export default function WatcherSettings() {
             </div>
           </Field>
           <Field label="并发数">
-            <input type="number" min={1} max={64} value={watcher.concurrency} onChange={(event) => setWatcherField('concurrency', Number(event.target.value))} className="field" />
+            <input type="number" min={concurrencyLimits?.min ?? 1} max={concurrencyLimits?.max ?? 20} value={watcher.concurrency} onChange={(event) => setWatcherField('concurrency', Number(event.target.value))} className="field" />
           </Field>
           <Field label="自动研判超时（秒）">
-            <input type="number" min={1} max={10} value={watcher.timeout || 10} onChange={(event) => setWatcherField('timeout', Number(event.target.value))} className="field" />
+            <input type="number" min={timeoutLimits?.min ?? 1} max={timeoutLimits?.max ?? 60} value={watcher.timeout ?? timeoutLimits?.default ?? 10} onChange={(event) => setWatcherField('timeout', Number(event.target.value))} className="field" />
+            <p className="mt-1 text-[10px] leading-4 text-text-muted">试运行/诊断按完整设置值执行；在线审批中实际预算 = min(设置值, Pointer 剩余时间 − 1s, 600s)，默认 300s（5 分钟）。</p>
           </Field>
         </div>
         <div className="mt-5 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
@@ -338,7 +349,9 @@ export default function WatcherSettings() {
 
       <div className="flex items-center border-t border-border pt-5">
         <Btn variant="solid" onClick={save} disabled={!watcher.provider_id}>保存 Watcher 与策略</Btn>
-        <span className="ml-3 text-xs text-text-muted">{notice || `当前配置版本 ${data?.version || 1}；主机组继承此处的 Watcher 设置`}</span>
+        <span className={`ml-3 text-xs ${notice.error ? 'text-danger' : 'text-text-muted'}`}>
+          {notice.text || `当前配置版本 ${data?.version || 1}；主机组继承此处的 Watcher 设置`}
+        </span>
       </div>
     </div>
   )

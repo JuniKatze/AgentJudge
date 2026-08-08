@@ -66,24 +66,6 @@ async def test_login_wrong_password_is_rejected(client):
     assert resp.status_code == 401
 
 
-async def test_signed_decision_rejects_invalid_token(client, monkeypatch):
-    """签名端点走完整路由接线:无效令牌 → 403(而不是 500/404)。"""
-    monkeypatch.setenv("AGENTJUDGE_SIGNING_SECRET", "test-secret-0123456789abcdef")
-    resp = await client.post("/api/approvals/signed-decision", json={
-        "host_id": "host-x", "tool_call_id": "call-x",
-        "action": "allow", "token": "invalid.token", "reason": "x",
-    })
-    assert resp.status_code == 403
-
-
-async def test_signed_decision_requires_action_and_reason(client):
-    resp = await client.post("/api/approvals/signed-decision", json={
-        "host_id": "host-x", "tool_call_id": "call-x",
-        "action": "allow", "token": "x", "reason": "",
-    })
-    assert resp.status_code == 400
-
-
 async def test_hosts_requires_auth_even_with_invalid_session(client):
     resp = await client.get(
         "/hosts", headers={"Cookie": "agentjudge_session=bogus-token"},

@@ -22,6 +22,7 @@ from .prompts import (
     build_agent_user_prompt,
     post_filter,
 )
+from time_budget import WATCHER_RUNTIME_DEFAULT_S
 
 # ── LLM clients ─────────────────────────────────────────────────────────────────
 try:
@@ -63,7 +64,10 @@ def _client_with_timeout(client, timeout: float | None):
 
 
 class Watcher:
-    def __init__(self, history: SessionHistory, concurrency: int = 5, timeout: float = 15.0):
+    def __init__(
+        self, history: SessionHistory, concurrency: int = 5,
+        timeout: float = WATCHER_RUNTIME_DEFAULT_S,
+    ):
         self._history = history
         self._client = None        # opaque LLM client (OpenAI or Anthropic)
         self._format = ""           # "openai" | "anthropic"

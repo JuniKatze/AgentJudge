@@ -107,26 +107,6 @@ class _AckingConnection(_RecordingConnection):
         )
 
 
-class _WindowAckingConnection(_RecordingConnection):
-    def __init__(self, cluster):
-        super().__init__()
-        self.cluster = cluster
-
-    async def send_str(self, payload):
-        await super().send_str(payload)
-        sent = json.loads(payload)
-        await self.cluster._handle_message_safely(
-            "host-A", "A", json.dumps({
-                "type": "approval_window_ack",
-                "extensionId": sent["extensionId"],
-                "toolCallId": sent["toolCallId"],
-                "applied": True,
-                "timeoutMs": sent["timeoutMs"],
-                "deadlineAt": "2026-07-28T13:00:00Z",
-            }),
-        )
-
-
 async def test_handler_exception_immediately_fails_closed():
     async def broken_handler(*_args):
         raise RuntimeError("boom")
@@ -173,18 +153,3 @@ async def test_disconnected_host_returns_unconfirmed_receipt():
     assert receipt["applied"] is False
     assert receipt["reason"] == "host_disconnected"
 
-
-async def test_operator_window_waits_for_pointer_ack():
-    cluster = ClusterManager(_RecordingHub())
-    cluster.set_message_handler(_noop_handler)
-    conn = _WindowAckingConnection(cluster)
-    cluster.host_connections["host-A"] = conn
-
-    receipt = await cluster.open_operator_window(
-        "host-A", "call-1", timeout_seconds=60,
-    )
-
-    assert receipt["acknowledged"] is True
-    assert receipt["applied"] is True
-    assert receipt["timeoutMs"] == 60_000
-    assert receipt["deadlineAt"] == "2026-07-28T13:00:00Z"

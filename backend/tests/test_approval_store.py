@@ -134,48 +134,6 @@ def test_serializable_context_removes_process_local_values():
     assert value == {"session_id": "s", "dlp_config": {"enabled": False}}
 
 
-async def test_pipeline_recovers_pending_operator_from_pointer_snapshot():
-    store = ApprovalStateStore()
-    await store.init()
-    deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
-    context = {
-        "host_id": "host-r", "host_name": "recovery-host",
-        "tool_call_id": "call-r", "session_id": "session-r",
-        "tool_name": "exec", "args": "echo ok", "ts": datetime.now(timezone.utc).isoformat(),
-    }
-    request = {
-        "type": "approval_request", "hostId": "host-r",
-        "toolCallId": "call-r", "toolName": "exec",
-    }
-    analysis = {
-        "type": "approval_analysis", "hostId": "host-r",
-        "toolCallId": "call-r", "llm_analysis": {"decision": "ask"},
-    }
-    await store.transition("host-r", "call-r", "received", context=context, request_event=request)
-    await store.transition(
-        "host-r", "call-r", "pending_operator", context=context,
-        analysis_event=analysis, deadline_at=deadline,
-    )
-
-    hub = _Hub()
-    pipeline = ApprovalPipeline(
-        hub, _Unused(), _Cluster(), _Unused(), _Unused(), approval_store=store,
-    )
-    await pipeline.reconcile_pointer_state("host-r", {
-        "pending": [{"toolCallId": "call-r", "deadlineAt": deadline.isoformat()}],
-        "terminal": [],
-    })
-    assert await pipeline.has_pending() is True
-    assert [event["type"] for event in hub.events] == [
-        "approval_request", "approval_analysis",
-    ]
-
-    assert await pipeline.resolve_operator_decision("call-r", "deny", "admin") is True
-    row = await store.get("host-r", "call-r")
-    assert row["state"] == "closed"
-    assert row["delivery_status"] == "applied"
-
-
 async def test_deliver_decision_reports_conflict_ack():
     """D2③: Pointer ACK 报告不同终态(conflict)时必须记为冲突,
     终态迁移到 closed 且 delivery_status='conflict',而不是伪装成已应用。"""

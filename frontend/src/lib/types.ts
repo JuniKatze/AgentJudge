@@ -357,6 +357,11 @@ export interface WatcherConfig {
   provider?: { id: string; name: string; configured: boolean }
 }
 
+export interface WatcherLimits {
+  timeout: { min: number; max: number; default: number }
+  concurrency: { min: number; max: number; default: number }
+}
+
 export interface ModelProvider {
   id: string
   name: string
@@ -434,12 +439,6 @@ export interface NotifyConfig {
   publicBaseUrl: string
   email: NotifyEmailConfig
   feishu: NotifyFeishuConfig
-}
-
-export interface SignedDecisionResult {
-  ok: boolean
-  decision?: string
-  tool_call_id?: string
 }
 
 export interface WatcherCredentialMeta {

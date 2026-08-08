@@ -53,8 +53,13 @@ def test_group_overrides_global():
     # Global fields still inherited
     assert eff["watcher"]["enabled"] is True
     assert eff["policy"]["minAllowConfidence"] == 0.6
-    # Group timeout is accepted but capped by the automatic-analysis phase.
-    assert eff["watcher"]["timeout"] == 10
+    # Group timeout is accepted; the automatic-analysis phase caps it at runtime.
+    assert eff["watcher"]["timeout"] == 45
+
+
+def test_group_timeout_is_clamped_to_config_max():
+    eff = resolve_effective(GLOBAL, {"watcher": {"timeout": 601}})
+    assert eff["watcher"]["timeout"] == 600
 
 
 def test_group_cannot_override_system_watcher_service_or_credential():

@@ -12,6 +12,10 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from .prompts import extract_first_json
+from time_budget import (
+    WATCHER_AGENT_TIMEOUT_S,
+    WATCHER_LLM_CALL_TIMEOUT_S,
+)
 
 if TYPE_CHECKING:
     from .watcher import Watcher
@@ -19,9 +23,9 @@ if TYPE_CHECKING:
 # 宽松硬上限:正常路径 1-3 轮即可,这里兜底防死循环。
 MAX_ITERATIONS = 8
 # 整个 agent 推理(含工具执行)的全局硬超时(秒);超时 → fail-close deny。
-AGENT_TIMEOUT = 15.0
+AGENT_TIMEOUT = WATCHER_AGENT_TIMEOUT_S
 # 单次 LLM 调用(含 tool_calls)超时(秒)。
-LLM_CALL_TIMEOUT = 10.0
+LLM_CALL_TIMEOUT = WATCHER_LLM_CALL_TIMEOUT_S
 
 
 def _fail_safe_proposal(

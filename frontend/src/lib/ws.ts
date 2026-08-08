@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback, useState } from 'react'
 import type { WsMessage } from './types'
+import { WS_RECONNECT_MS } from './time-budget'
 
 export function useWebSocket(onMessage: (msg: WsMessage) => void) {
   const [connected, setConnected] = useState(false)
@@ -38,7 +39,7 @@ export function useWebSocket(onMessage: (msg: WsMessage) => void) {
             return
           }
           if (event.code === 4000) return
-          timer = setTimeout(connect, 3000)
+          timer = setTimeout(connect, WS_RECONNECT_MS)
         }
       }
 

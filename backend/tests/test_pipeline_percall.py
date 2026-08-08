@@ -72,7 +72,7 @@ def test_effective_group_config_is_threaded_to_engines():
     assert rules.seen["extra"] == [{"id": "h1", "pattern": "z"}]
     assert dlp.cfg == {"enabled": True, "trustedHosts": ["x.com"]}
     assert watcher.kw["model"] == "deepseek-reasoner" and watcher.kw["enabled"] is True
-    assert 0 < watcher.kw["timeout"] <= 15
+    assert 0 < watcher.kw["timeout"] <= 600
     assert watcher.kw["precontext"] is not None and watcher.kw["tools"] is not None
     assert policy.cfg == {"maxAutoAllowSeverity": "low"}
 
@@ -105,7 +105,6 @@ def test_policy_tightened_deny_broadcasts_final_action_and_review_priority():
         assert resolved["watcherDecision"] == "allow"
         assert resolved["adjusted"] is True
         assert resolved["reviewPriority"] == "urgent"
-        assert not await pipeline.has_pending()
 
     asyncio.run(go())
 
@@ -123,7 +122,6 @@ def test_legacy_ask_policy_is_fail_closed_to_deny():
         )
         await pipeline.handle_message("host-A", "A", _request("legacy-ask"))
         assert cluster.sent[-1][2] == "deny"
-        assert not await pipeline.has_pending()
 
     asyncio.run(go())
 
@@ -229,29 +227,13 @@ def test_agent_failure_fails_closed_without_pending():
         pipeline = ApprovalPipeline(
             _Hub(), _FailingWatcher(), cluster, _Rules(), Policy(), dlp=_Dlp()
         )
-        pipeline._drain_grace = 0
         await pipeline.handle_message("host-A", "A", _request("agent-fail"))
-        await asyncio.wait_for(pipeline._drain_task, timeout=1) if pipeline._drain_task else None
         assert cluster.sent[-1][2] == "deny"
-        assert not await pipeline.has_pending()
 
     asyncio.run(go())
 
 
-def test_no_pending_after_normal_flow_and_drain_is_noop():
-    async def go():
-        pipeline = ApprovalPipeline(
-            _Hub(), _Watcher(), _Cluster(), _Rules(), _Policy(), dlp=_Dlp()
-        )
-        await pipeline.handle_message("host-A", "A", _request("normal"))
-        assert not await pipeline.has_pending()
-        await pipeline.drain_on_no_viewers()
-        assert not await pipeline.has_pending()
-
-    asyncio.run(go())
-
-
-def test_pointer_timeout_without_pending_is_noop():
+def test_pointer_timeout_mirrors_fail_closed_deny():
     async def go():
         cluster = _Cluster()
         pipeline = ApprovalPipeline(
@@ -259,27 +241,7 @@ def test_pointer_timeout_without_pending_is_noop():
         )
         await pipeline.handle_message("host-A", "A", _request("no-pending"))
         ok = await pipeline.resolve_pointer_timeout("host-A", "no-pending")
-        assert ok is False
-
-    asyncio.run(go())
-
-
-def test_operator_decision_is_bound_to_request_host():
-    async def go():
-        cluster = _Cluster()
-        pipeline = ApprovalPipeline(
-            _Hub(), _Watcher(), cluster, _Rules(), _Policy(), dlp=_Dlp()
-        )
-        # 直接 seed 一条 pending(兼容旧前端路径)。
-        await pipeline._pending_asks.add("bound", {
-            "host_id": "trusted-host", "session_id": "s", "tool_name": "bash",
-            "args": '{"command":"ls"}', "severity": "medium", "confidence": 0.8,
-            "tool_call_id": "bound",
-        })
-        assert await pipeline.resolve_operator_decision("bound", "allow", "local-dashboard")
-        assert cluster.sent[-1][0] == "trusted-host"
-        assert cluster.sent[-1][1] == "bound"
-        assert cluster.sent[-1][2] == "allow"
+        assert ok is True
 
     asyncio.run(go())
 

@@ -119,7 +119,6 @@ async def test_full_chain_layers_and_no_side_effects():
     assert result["effective_config"]["watcher"]["model"] == "m1"
     assert result["input"]["args_text"] == '{"command": "ls"}'
     assert pipeline._hub.events == []          # 无广播
-    assert not await pipeline.has_pending()    # 无人审批登记
 
 
 async def test_rules_deny_is_decisive_even_if_watcher_allows():

@@ -26,7 +26,6 @@ from .dataflow import DataFlowGuard, DataflowEdge
 from engine.honeytokens import HoneytokenRegistry
 from .policy import Policy
 from .decision import Decision
-from .pending_registry import PendingRegistry
 from .review_store import ReviewStore
 from watcher.prompts import FAIL_SAFE_DECISION
 from watcher.decision import PreContext
@@ -43,24 +42,27 @@ from skill.coexist import dangerous_pairs
 from skill.model import loaded_skill_from_files
 from skill.scanner import SkillScanner
 from setting.service import active_skills
+from time_budget import (
+    POINTER_ANALYSIS_MAX_MS,
+    POINTER_ANALYSIS_MIN_MS,
+    TRANSPORT_RESERVE_S,
+    WATCHER_PHASE_MAX_S,
+    WATCHER_RUNTIME_DEFAULT_S,
+    ms_to_s,
+)
 
 RELAY_TYPES = {
     "approval_request", "approval_timeout", "approval_state_snapshot",
     "llm_input", "llm_output", "model_call_ended",
 }
 
-# Frontend / plugin use "refuse"; the audit log normalises to allow|deny.
-_ACTION_NORM = {"allow": "allow", "deny": "deny", "refuse": "deny", "block": "deny"}
-
 # Pointer owns the initial 20-second machine-analysis timer.  Automatic
 # decisions are produced within it (keeping them fast) with a transport
 # reserve held back for the reply; a pending-operator event gets its own
-# backend-tracked deadline instead.
-_DEFAULT_APPROVAL_TIMEOUT_MS = 20_000
-_WATCHER_PHASE_MAX_SECONDS = 15.0
-_OPERATOR_TRANSITION_RESERVE_SECONDS = 2.0
-_OPERATOR_WINDOW_SECONDS = 60.0
-_TRANSPORT_RESERVE_SECONDS = 1.0
+# backend-tracked deadline instead.  Values come from time_budget.
+_DEFAULT_APPROVAL_TIMEOUT_MS = POINTER_ANALYSIS_MAX_MS
+_WATCHER_PHASE_MAX_SECONDS = WATCHER_PHASE_MAX_S
+_TRANSPORT_RESERVE_SECONDS = TRANSPORT_RESERVE_S
 _MAX_ARGS_TEXT_CHARS = 100_000
 
 
@@ -96,15 +98,8 @@ class ApprovalPipeline:
         self._rules_store = rules_store
         self._scanner = HiddenAsciiScanner()
         self._dlp = dlp or DataFlowGuard()
-        # 生产使用 PG 注册表以支持重启恢复；RuntimeLease 仍强制单运行实例。
-        self._pending_asks = PendingRegistry(use_db=approval_store is not None)
-        self._drain_grace = 20.0
-        self._drain_task: asyncio.Task | None = None
-        # Server 注入当前实例的在线认证身份。Pipeline 只根据角色、分组分派和
-        # 待审批上下文判断是否真的有人能处理，不再把任意 Viewer 当审批人。
-        self._operator_presence_provider = None
-        self._expiry_tasks: dict[str, asyncio.Task] = {}
-        self._sla_tasks: dict[str, asyncio.Task] = {}
+        # 无人工审批：watcher 直接裁决，人工只做事后审计。不再保留 pending/窗口。
+        self._timeout_events: dict[str, int] = {}
         # 事后审计队列:review_priority != none 的调用写入,由审计员按 SLA 消费。
         self._review_store = review_store
         self._resolve = host_resolver or (lambda _hid: {
@@ -131,13 +126,8 @@ class ApprovalPipeline:
         # 避免瞬间创建大量线程和模型请求，也不占用运行时审批的 Watcher 信号量。
         self._skill_ingest_sem = asyncio.Semaphore(4)
         self._approval_store = approval_store
-        # 待审批通知钩子（邮件/飞书等；由 server 注入，失败只记录不阻塞）。
-        self._notifier = None
         # 实时广播脱敏:展示通道掩码,审计仍存原始事实。
         self._mask_broadcast = True
-        # 审批运营参数
-        self._operator_window_seconds = _OPERATOR_WINDOW_SECONDS
-        self._sla_seconds = 45.0
         self._allowlist: list[dict] = []
         self._session_allow_enabled = False
         self._session_allows: "OrderedDict[tuple, None]" = OrderedDict()
@@ -193,18 +183,6 @@ class ApprovalPipeline:
 
     def configure_dlp(self, cfg: dict) -> None:
         self._dlp.configure(cfg)
-
-    def set_notifier(self, fn) -> None:
-        """注入异步通知函数：``await fn(item_context_dict)``。"""
-        self._notifier = fn
-
-    def set_operator_presence_provider(self, fn) -> None:
-        """注入在线身份快照提供器，返回 ``[{username, role}, ...]``。
-
-        身份按认证会话产生；传输层不参与分组授权，事件级授权仍由 Pipeline
-        使用待审批记录中的 ``_approvers`` 判断。
-        """
-        self._operator_presence_provider = fn
 
     def set_masking(self, enabled: bool) -> None:
         self._mask_broadcast = bool(enabled)
@@ -424,231 +402,14 @@ class ApprovalPipeline:
             except Exception as e:
                 _log.info(f" dataflow_edge persist failed: {e!r}")
 
-    # ── No-eligible-operator fail-closed, with a grace period ──
-    def note_viewer_connected(self) -> None:
-        """Legacy hook kept for transport-compatible tests.
-
-        Production uses :meth:`operator_presence_changed`, because an auditor
-        connection must not cancel fail-closed protection.
-        """
-        if self._drain_task and not self._drain_task.done():
-            self._drain_task.cancel()
-        self._drain_task = None
-
-    async def schedule_drain_on_no_viewers(self) -> None:
-        """Compatibility name for recalculating event-level approval capacity."""
-        await self.operator_presence_changed()
-
-    async def _online_operators(self) -> list[dict]:
-        if self._operator_presence_provider is None:
-            # Isolated pipeline tests historically expose only hub.count. Keep
-            # that fallback without weakening production, where Server always
-            # installs the authenticated identity provider.
-            if self._hub.count > 0:
-                return [{"username": "legacy-viewer", "role": "admin"}]
-            return []
-        try:
-            operators = self._operator_presence_provider()
-            if inspect.isawaitable(operators):
-                operators = await operators
-        except Exception as exc:
-            _log.warning("operator presence unavailable; treating as unattended: %r", exc)
-            return []
-        unique: dict[str, dict] = {}
-        for operator in operators or []:
-            if not isinstance(operator, dict):
-                continue
-            username = str(operator.get("username") or "").strip()
-            role = str(operator.get("role") or "").strip()
-            user_id = str(operator.get("userId") or "")
-            if username and role in ("admin", "auditor"):
-                unique[user_id or username] = {
-                    "userId": user_id, "username": username, "role": role,
-                }
-        return list(unique.values())
-
-    @staticmethod
-    def _operator_can_handle(ask_info: dict, operator: dict) -> bool:
-        role = str(operator.get("role") or "")
-        username = str(operator.get("username") or "")
-        user_id = str(operator.get("userId") or "")
-        if role == "admin":
-            return True
-        if role != "auditor" or not username:
-            return False
-        approver_ids = [str(value) for value in (ask_info.get("_approver_ids") or [])]
-        if approver_ids:
-            return bool(user_id) and user_id in approver_ids
-        approvers = ask_info.get("_approvers") or []
-        return not approvers or username in approvers
-
-    async def _unattended_pending(self) -> list[tuple[str, dict]]:
-        operators = await self._online_operators()
-        return [
-            (tool_call_id, ask_info)
-            for tool_call_id, ask_info in await self._pending_asks.items()
-            if not any(self._operator_can_handle(ask_info, op) for op in operators)
-        ]
-
-    async def operator_presence_changed(
-        self, *, immediate: bool = False, reason: str = "",
-        decided_by: str = "policy", departed_operator: dict | None = None,
-    ) -> None:
-        """Re-evaluate every pending event after a login/logout/disconnect.
-
-        A single online approver may cover one host group but not another, so
-        the decision is event-specific. Intentional session revocation drains
-        newly unattended events immediately; network loss uses the grace.
-        """
-        unattended = await self._unattended_pending()
-        if not unattended:
-            if self._drain_task and not self._drain_task.done():
-                self._drain_task.cancel()
-            self._drain_task = None
-            return
-        if immediate and departed_operator:
-            newly_unattended = [
-                item for item in unattended
-                if self._operator_can_handle(item[1], departed_operator)
-            ]
-            if newly_unattended:
-                await self._deny_pending(
-                    newly_unattended,
-                    reason or "无合格审批人在线 — fail-closed 自动拒绝",
-                    decided_by,
-                )
-                unattended = await self._unattended_pending()
-                if not unattended:
-                    if self._drain_task and not self._drain_task.done():
-                        self._drain_task.cancel()
-                    self._drain_task = None
-                    return
-        if self._drain_task and not self._drain_task.done():
-            return
-        self._drain_task = asyncio.create_task(self._delayed_drain())
-
-    async def _add_pending_ask(self, tool_call_id: str, item: dict,
-                               analysis: dict, rule: dict | None = None) -> bool:
-        """Register an operator decision and start the no-viewer deadline.
-
-        Previously the grace timer was only started when the last connected
-        viewer disconnected.  A request created while the viewer count was
-        already zero therefore remained pending until Pointer's much longer
-        transport timeout.  Starting it at registration covers both paths.
-        """
-        host_id = str(item.get("host_id") or "")
-        if self._approval_store is not None:
-            saved = await self._state_transition(
-                host_id, tool_call_id, "pending_operator",
-                context=item,
-                request_event=item.get("_request_payload") or {},
-                analysis_event={
-                    "type": "approval_analysis", "toolCallId": tool_call_id,
-                    "hostId": host_id, "llm_analysis": analysis,
-                    **({"rule": rule} if rule else {}),
-                },
-                rule=rule or {}, deadline_at=item.get("_deadline_at"),
-                reason=str(analysis.get("reason") or ""),
-            )
-            if saved is None:
-                return False
-        await self._register_pending_memory(tool_call_id, item)
-        if self._notifier is not None:
-            asyncio.ensure_future(self._notify_pending(tool_call_id, item))
-        return True
-
-    async def _notify_pending(self, tool_call_id: str, item: dict) -> None:
-        try:
-            await self._notifier(item)
-        except Exception as exc:
-            _log.warning("approval notification failed call=%s: %r",
-                         tool_call_id[:8], exc)
-
-    async def _register_pending_memory(self, tool_call_id: str, item: dict) -> None:
-        await self._pending_asks.add(tool_call_id, item)
-        sla_seconds = max(1.0, self._sla_seconds)
-        old_sla = self._sla_tasks.pop(tool_call_id, None)
-        if old_sla and not old_sla.done():
-            old_sla.cancel()
-        self._sla_tasks[tool_call_id] = asyncio.create_task(
-            self._escalate_pending(tool_call_id, sla_seconds)
+    def _record_timeout(self, kind: str, tool_call_id: str) -> None:
+        self._timeout_events[kind] = self._timeout_events.get(kind, 0) + 1
+        _log.warning(
+            "timeout_event kind=%s tool_call_id=%s", kind, str(tool_call_id)[:8],
         )
-        deadline = item.get("_deadline_mono")
-        if deadline is not None:
-            old = self._expiry_tasks.pop(tool_call_id, None)
-            if old and not old.done():
-                old.cancel()
-            self._expiry_tasks[tool_call_id] = asyncio.create_task(
-                self._expire_pending(tool_call_id, max(0.0, float(deadline) - time.monotonic()))
-            )
-        await self.operator_presence_changed()
 
-    async def _expire_pending(self, tool_call_id: str, delay: float) -> None:
-        try:
-            await asyncio.sleep(delay)
-            item = await self._pending_asks.pop(tool_call_id)
-            if item is not None:
-                reason = "审批总时限已到 — fail-closed 自动拒绝"
-                host_id = item.get("host_id", "")
-                receipt = await self._deliver_decision(
-                    host_id, tool_call_id, "deny", reason,
-                )
-                await self._audit_resolve_ask(
-                    item, "deny", reason, "backend_timeout",
-                )
-                await self._broadcast({
-                    "type": "approval_resolved",
-                    "toolCallId": tool_call_id,
-                    "decision": "deny",
-                    "hostId": host_id,
-                    "reason": reason,
-                    "auto": True,
-                    "decidedBy": "backend_timeout",
-                    "durationMs": self._elapsed_ms(item),
-                    "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                    "deliveryApplied": bool(receipt.get("applied")),
-                    "deliveryReason": str(receipt.get("reason") or ""),
-                    **self._version_field(host_id, tool_call_id),
-                })
-        except asyncio.CancelledError:
-            return
-        finally:
-            current = self._expiry_tasks.get(tool_call_id)
-            if current is asyncio.current_task():
-                self._expiry_tasks.pop(tool_call_id, None)
-
-    async def _escalate_pending(self, tool_call_id: str, delay: float) -> None:
-        """SLA 升级：窗口内无人认领时广播升级并再次通知（仍无人则按硬时限 fail-closed）。"""
-        try:
-            await asyncio.sleep(delay)
-            item = await self._pending_asks.get(tool_call_id)
-            if item is None or item.get("_escalated"):
-                return
-            item["_escalated"] = True
-            host_id = str(item.get("host_id") or "")
-            await self._broadcast({
-                "type": "approval_escalated",
-                "toolCallId": tool_call_id,
-                "hostId": host_id,
-                "reason": "审批 SLA 到期，等待更高级处理",
-                **self._version_field(host_id, tool_call_id),
-            })
-            if self._notifier is not None:
-                asyncio.ensure_future(self._notify_pending(tool_call_id, item))
-        except asyncio.CancelledError:
-            return
-        finally:
-            current = self._sla_tasks.get(tool_call_id)
-            if current is asyncio.current_task():
-                self._sla_tasks.pop(tool_call_id, None)
-
-    def _cancel_expiry(self, tool_call_id: str) -> None:
-        task = self._expiry_tasks.pop(tool_call_id, None)
-        if task and task is not asyncio.current_task() and not task.done():
-            task.cancel()
-        sla = self._sla_tasks.pop(tool_call_id, None)
-        if sla and sla is not asyncio.current_task() and not sla.done():
-            sla.cancel()
+    def timeout_counts(self) -> dict[str, int]:
+        return dict(self._timeout_events)
 
     @staticmethod
     def _elapsed_ms(context: dict) -> int | None:
@@ -656,26 +417,6 @@ class ApprovalPipeline:
         if started is None:
             return None
         return max(0, int((time.perf_counter() - started) * 1000))
-
-    async def _delayed_drain(self) -> None:
-        try:
-            await asyncio.sleep(self._drain_grace)
-        except asyncio.CancelledError:
-            return
-        finally:
-            if self._drain_task is asyncio.current_task():
-                self._drain_task = None
-        unattended = await self._unattended_pending()
-        if unattended:
-            _log.info(
-                " no eligible operators for %.0fs — denying %d unattended ask(s)",
-                self._drain_grace, len(unattended),
-            )
-            await self._deny_pending(
-                unattended,
-                "无合格审批人在线 — fail-closed 自动拒绝",
-                "policy",
-            )
 
     async def _audit_record(self, rec: dict) -> bool:
         """Persist one decision row and report whether the write committed."""
@@ -761,34 +502,6 @@ class ApprovalPipeline:
             except Exception as exc:
                 _log.warning("decision delivery audit failed: %r", exc)
         return receipt
-
-    async def _open_operator_window(
-        self, host_id: str, tool_call_id: str,
-        timeout_seconds: float | None = None,
-    ) -> dict:
-        """Ask Pointer to replace its analysis deadline with a human deadline.
-
-        Older transport test doubles do not implement the staged protocol; in
-        that case retain the legacy deadline so decision-policy unit tests stay
-        independent of transport details. Production ClusterManager always
-        returns an acknowledged receipt.
-        """
-        open_window = getattr(self._cluster, "open_operator_window", None)
-        if open_window is None:
-            return {"acknowledged": None, "applied": None, "reason": "legacy_transport"}
-        try:
-            window_seconds = (
-                self._operator_window_seconds
-                if timeout_seconds is None else timeout_seconds
-            )
-            return await open_window(
-                host_id, tool_call_id, timeout_seconds=window_seconds
-            )
-        except Exception as exc:
-            _log.warning("operator window failed host=%s call=%s: %r",
-                         host_id[:8], tool_call_id[:8], exc)
-            return {"acknowledged": False, "applied": False, "reason": repr(exc)}
-
 
     async def handle_message(self, host_id: str, host_name: str, raw: str) -> None:
         try:
@@ -951,8 +664,6 @@ class ApprovalPipeline:
                 backend_outcome = str(row.get("outcome") or "")
                 backend_decision_id = str(row.get("decision_id") or "")
                 backend_state = str(row.get("state") or "")
-                await self._pending_asks.pop(tool_call_id)
-                self._cancel_expiry(tool_call_id)
                 if backend_state in ("decision_sent", "pointer_ack") and backend_outcome:
                     # Backend 已有权威裁决(decision_id/outcome),Pointer terminal
                     # 只提供 delivery 事实。与 Backend 裁决不一致时必须报告 conflict,
@@ -998,35 +709,6 @@ class ApprovalPipeline:
                 continue
 
             pending = pointer_pending.get(tool_call_id)
-            if row.get("state") == "pending_operator" and pending:
-                deadline_text = str(pending.get("deadlineAt") or row.get("deadline_at") or "")
-                try:
-                    remaining = datetime.fromisoformat(
-                        deadline_text.replace("Z", "+00:00")
-                    ).timestamp() - time.time()
-                except (TypeError, ValueError):
-                    remaining = 0.0
-                context["_deadline_at"] = deadline_text
-                context["_deadline_mono"] = time.monotonic() + max(0.0, remaining - _TRANSPORT_RESERVE_SECONDS)
-                if await self._pending_asks.get(tool_call_id) is None:
-                    await self._register_pending_memory(tool_call_id, context)
-                request_event = row.get("request_event") or {}
-                analysis_event = row.get("analysis_event") or {}
-                if request_event:
-                    await self._broadcast({
-                        **self._mask_event(request_event),
-                        **self._version_field(host_id, tool_call_id),
-                    })
-                if analysis_event:
-                    analysis_event = {
-                        **self._mask_event(analysis_event),
-                        "operatorDeadlineAt": deadline_text or None,
-                        "operatorWindowExtended": True,
-                        **self._version_field(host_id, tool_call_id),
-                    }
-                    await self._broadcast(analysis_event)
-                continue
-
             if row.get("state") in ("decision_sent", "pointer_ack") and pending:
                 await self._deliver_decision(
                     host_id, tool_call_id, str(row.get("outcome") or "deny"),
@@ -1074,9 +756,12 @@ class ApprovalPipeline:
             approval_timeout_ms = _DEFAULT_APPROVAL_TIMEOUT_MS
         # 第一阶段机器分析上限固定为 20 秒(下限 1 秒),无论 Pointer 上报多少;
         # 裁决回传与 Watcher 预算都从该时限推导。
-        approval_timeout_ms = max(1_000, min(_DEFAULT_APPROVAL_TIMEOUT_MS, approval_timeout_ms))
+        approval_timeout_ms = max(
+            POINTER_ANALYSIS_MIN_MS,
+            min(_DEFAULT_APPROVAL_TIMEOUT_MS, approval_timeout_ms),
+        )
         deadline_mono = time.monotonic() + max(
-            0.1, approval_timeout_ms / 1000.0 - _TRANSPORT_RESERVE_SECONDS
+            0.1, ms_to_s(approval_timeout_ms) - _TRANSPORT_RESERVE_SECONDS
         )
         # 地基:approval_request 通常只带 runId，用 SessionResolver 还原真实会话键，
         # 让跨步污点/合约/审计在整段对话(而非单个 run)上保持一致。
@@ -1110,8 +795,6 @@ class ApprovalPipeline:
             "session_reliable": resolution.reliable and bool(resolution.session_id),
             "_t0": t0, "_deadline_mono": deadline_mono,
             "approval_timeout_ms": approval_timeout_ms,
-            "_approvers": list(eff.get("approvers") or []),
-            "_approver_ids": list(eff.get("approver_ids") or []),
         }
 
         # 1) Show card immediately — viewers see the tool call without waiting.
@@ -1461,6 +1144,7 @@ class ApprovalPipeline:
         remaining = deadline_mono - time.monotonic()
         watcher_budget = remaining - _TRANSPORT_RESERVE_SECONDS
         if watcher_budget <= 0.1:
+            self._record_timeout("watcher_deadline_budget", tool_call_id)
             llm_result = {
                 "decision": FAIL_SAFE_DECISION,
                 "reason": "审批剩余时间不足以调用 Watcher —— 安全回退阻断",
@@ -1472,11 +1156,11 @@ class ApprovalPipeline:
                 "watcher_failure": "deadline_budget",
             }
         else:
-            configured_timeout = wcfg.get("timeout", 15)
+            configured_timeout = wcfg.get("timeout", WATCHER_RUNTIME_DEFAULT_S)
             try:
                 configured_timeout = max(0.1, float(configured_timeout))
             except (TypeError, ValueError):
-                configured_timeout = 15.0
+                configured_timeout = WATCHER_RUNTIME_DEFAULT_S
             watcher_tools = (
                 WatcherTools(
                     rules=self._rules,
@@ -1502,6 +1186,8 @@ class ApprovalPipeline:
         if isinstance(llm_result, dict):
             llm_result["guard_ask_hits"] = precontext.guard_hit_count()
             llm_result["session_allow"] = precontext.session_allow
+            if llm_result.get("watcher_failure") == "timeout":
+                self._record_timeout("watcher_timeout", tool_call_id)
 
         llm_decision = llm_result.get("decision", FAIL_SAFE_DECISION)
         llm_reason = llm_result.get("reason", "")
@@ -1780,7 +1466,7 @@ class ApprovalPipeline:
             })
         else:
             try:
-                timeout = min(float(wcfg.get("timeout") or 15.0),
+                timeout = min(float(wcfg.get("timeout") or WATCHER_RUNTIME_DEFAULT_S),
                               _WATCHER_PHASE_MAX_SECONDS)
             except (TypeError, ValueError):
                 timeout = _WATCHER_PHASE_MAX_SECONDS
@@ -1934,27 +1620,21 @@ class ApprovalPipeline:
                                       reason: str = "") -> bool:
         """Mirror Pointer's terminal timeout into backend/UI state.
 
-        Pointer is the enforcement boundary and may time out while browser
-        viewers remain connected.  Once that happens the operation can no
-        longer be approved, so remove it from the pending registry and record
-        the same fail-closed result without sending a redundant decision back.
+        Pointer is the enforcement boundary and may time out while watcher is
+        still evaluating.  Once that happens the operation can no longer be
+        approved, so record the same fail-closed result without sending a
+        redundant decision back.
         """
         if not tool_call_id:
             return False
-        ask_info = await self._pending_asks.pop(tool_call_id)
-        self._cancel_expiry(tool_call_id)
-        if ask_info is None:
-            return False
-        host_id = ask_info.get("host_id", "")
-        final_reason = reason or "审批超时(无人裁决)— fail-closed 自动拒绝"
-        await self._state_transition(
-            host_id, tool_call_id, "closed", outcome="deny",
-            actor="pointer_timeout", reason=final_reason,
-            delivery_status="pointer_timeout",
-        )
-        await self._audit_resolve_ask(
-            ask_info, "deny", final_reason, "pointer_timeout"
-        )
+        self._record_timeout("pointer_timeout", tool_call_id)
+        final_reason = reason or "Watcher 未在时限内完成研判 — fail-closed 自动拒绝"
+        if host_id:
+            await self._state_transition(
+                host_id, tool_call_id, "closed", outcome="deny",
+                actor="pointer_timeout", reason=final_reason,
+                delivery_status="pointer_timeout",
+            )
         await self._broadcast({
             "type": "approval_resolved",
             "toolCallId": tool_call_id,
@@ -1963,154 +1643,9 @@ class ApprovalPipeline:
             "reason": final_reason,
             "auto": True,
             "decidedBy": "pointer_timeout",
-            "durationMs": self._elapsed_ms(ask_info),
             **self._version_field(host_id, tool_call_id),
         })
         return True
-
-    # ── Operator decision arriving from a browser viewer ──
-    async def resolve_operator_decision(
-        self, tool_call_id: str, decision: str, operator: str = "operator",
-        reason: str = "", role: str = "", allow_session: bool = False,
-        operator_id: str = "", bypass_group_check: bool = False,
-    ) -> bool:
-        pending = await self._pending_asks.get(tool_call_id)
-        if pending is None:
-            await self._broadcast({
-                "type": "approval_conflict",
-                "toolCallId": tool_call_id,
-                "hostId": "",
-                "resolvedBy": "",
-                "reason": "该调用已经被处理",
-            })
-            return False
-
-        # 分组审批权限：未分配给你所在分组的审批人不能处理（管理员除外）。
-        # 签名审批链接的令牌本身已绑定 host_id + tool_call_id + action
-        # (sign.py 验签),允许其跳过组授权,避免 approverIds 配置下
-        # 邮件/IM 签名链接 100% 失效的功能回归。
-        approver_ids = [str(value) for value in (pending.get("_approver_ids") or [])]
-        approvers = pending.get("_approvers") or []
-        assigned = (
-            str(operator_id) in approver_ids if approver_ids
-            else (not approvers or operator in approvers)
-        )
-        if role != "admin" and not bypass_group_check and not assigned:
-            await self._broadcast({
-                "type": "approval_error",
-                "toolCallId": tool_call_id,
-                "message": "该事件未分配给你所在主机组",
-            })
-            return False
-
-        # 原子认领:并发裁决只有一人成功,先审人身份不会被后写者覆盖;
-        # 单个审计员或管理员即可裁决,不存在双人复核限制。
-        ask_info, winner = await self._pending_asks.claim(tool_call_id, operator)
-        self._cancel_expiry(tool_call_id)
-        if ask_info is None:
-            await self._broadcast({
-                "type": "approval_conflict",
-                "toolCallId": tool_call_id,
-                "hostId": "",
-                "resolvedBy": winner,
-                "reason": "该调用已经被处理",
-            })
-            return False
-
-        # The browser never chooses the transport target.  Bind the decision to
-        # the host captured with the original approval request.
-        host_id = ask_info.get("host_id", "")
-        norm = _ACTION_NORM.get(decision, "deny")
-        decision = "allow" if norm == "allow" else "refuse"
-        note = str(reason or "").strip()
-        if note:
-            ask_info["operator_note"] = note[:500]
-        audit_reason = f"[{operator}] {decision}"
-        if note:
-            audit_reason += f" · {note[:300]}"
-        audit_ok = await self._audit_resolve_ask(
-            ask_info, norm, audit_reason, operator
-        )
-        if norm == "allow" and not audit_ok:
-            norm = "deny"
-            decision = "refuse"
-            operator = "audit"
-
-        delivery_reason = ""
-        if operator == "audit":
-            delivery_reason = "审计存储不可用 — fail-closed 自动拒绝"
-        elif ask_info and ask_info.get("llmReason"):
-            delivery_reason = ask_info["llmReason"]
-        receipt = await self._deliver_decision(
-            host_id, tool_call_id, norm, delivery_reason, actor=operator
-        )
-        await self._broadcast({
-            "type": "approval_resolved",
-            "toolCallId": tool_call_id,
-            "decision": decision,
-            "hostId": host_id,
-            "decidedBy": operator,
-            "reason": f"[{operator}] {decision}",
-            "durationMs": self._elapsed_ms(ask_info),
-            "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-            "deliveryApplied": bool(receipt.get("applied")),
-            "deliveryReason": str(receipt.get("reason") or ""),
-            **self._version_field(host_id, tool_call_id),
-        })
-
-        # 操作员放行 → 该调用真正发生,折进会话污点台账(与自动放行路径一致)。
-        if norm == "allow":
-            self._dlp.observe(ask_info.get("session_id", ""), ask_info.get("tool_name", ""),
-                              ask_info.get("args", ""), tool_call_id,
-                              cfg=ask_info.get("_dlp_config", {}))
-            if allow_session and self._session_allow_enabled:
-                self._remember_session_allow(
-                    ask_info.get("session_id", ""),
-                    ask_info.get("tool_name", ""),
-                    ask_info.get("args", ""),
-                )
-        return True
-
-    async def _deny_pending(
-        self, pending: list[tuple[str, dict]], reason: str, decided_by: str,
-    ) -> None:
-        """Atomically deny the selected still-unclaimed events."""
-        for tool_call_id, _snapshot in pending:
-            ask_info, _winner = await self._pending_asks.claim(
-                tool_call_id, decided_by
-            )
-            if ask_info is None:
-                continue
-            self._cancel_expiry(tool_call_id)
-            host_id = str(ask_info.get("host_id") or "")
-            _log.info(
-                " no eligible operator, auto-denying pending ask %s",
-                tool_call_id[:8],
-            )
-            receipt = await self._deliver_decision(
-                host_id, tool_call_id, "deny", reason, actor=decided_by,
-            )
-            await self._broadcast({
-                "type": "approval_resolved",
-                "toolCallId": tool_call_id,
-                "decision": "refuse",
-                "hostId": host_id,
-                "decidedBy": decided_by,
-                "reason": reason,
-                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                "deliveryApplied": bool(receipt.get("applied")),
-                "deliveryReason": str(receipt.get("reason") or ""),
-                "durationMs": self._elapsed_ms(ask_info),
-                **self._version_field(host_id, tool_call_id),
-            })
-            await self._audit_resolve_ask(ask_info, "deny", reason, decided_by)
-
-    # ── Compatibility: explicitly deny every still-pending event ──
-    async def drain_on_no_viewers(
-        self, reason: str = "操作员全部断开 — 无人审核，fail-closed 自动拒绝",
-        decided_by: str = "policy",
-    ) -> None:
-        await self._deny_pending(await self._pending_asks.items(), reason, decided_by)
 
     async def _audit_resolve_ask(
         self, ask_info: dict, final_action: str, final_reason: str, decided_by: str
@@ -2132,6 +1667,3 @@ class ApprovalPipeline:
             "rule_versions": ask_info.get("rule_versions", []),
             "_t0": ask_info.get("_t0"),
         })
-
-    async def has_pending(self) -> bool:
-        return await self._pending_asks.has()

@@ -12,9 +12,10 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from store.pg import get_pool
+from time_budget import SESSION_TTL_MIN_S, SESSION_TTL_S
 
 
-SESSION_TTL_SECONDS = 12 * 60 * 60
+SESSION_TTL_SECONDS = SESSION_TTL_S
 _USERNAME_RE = re.compile(r"^[^\x00-\x1f\x7f]{2,40}$")
 _PASSWORD_MIN_LENGTH = 8
 _SCRYPT_N = 2**14
@@ -94,7 +95,7 @@ def _token_hash(token: str) -> str:
 
 class AuthStore:
     def __init__(self, session_ttl_seconds: int = SESSION_TTL_SECONDS) -> None:
-        self._session_ttl = max(300, int(session_ttl_seconds))
+        self._session_ttl = max(SESSION_TTL_MIN_S, int(session_ttl_seconds))
         self._dummy_hash = _password_hash(secrets.token_urlsafe(24))
 
     async def init(self) -> None:
