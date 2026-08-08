@@ -434,11 +434,19 @@ export interface NotifyFeishuConfig {
   webhook: string
 }
 
+export interface NotifyReviewAlertsConfig {
+  enabled: boolean
+  immediatePriorities: Array<'critical' | 'urgent' | 'routine'>
+  digestIntervalSeconds: number
+  maxDigestItems: number
+}
+
 export interface NotifyConfig {
   enabled: boolean
   publicBaseUrl: string
   email: NotifyEmailConfig
   feishu: NotifyFeishuConfig
+  reviewAlerts: NotifyReviewAlertsConfig
 }
 
 export interface WatcherCredentialMeta {

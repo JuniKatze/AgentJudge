@@ -10,6 +10,7 @@ const notifyDefaults: NotifyConfig = {
   publicBaseUrl: '',
   email: { enabled: false, smtpHost: '', smtpPort: 465, username: '', password: '', useTls: true, from: '', to: [] },
   feishu: { enabled: false, webhook: '' },
+  reviewAlerts: { enabled: false, immediatePriorities: ['critical'], digestIntervalSeconds: 300, maxDigestItems: 20 },
 }
 
 export default function NotifySettings() {
@@ -35,7 +36,7 @@ export default function NotifySettings() {
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-text">通知与集成</h3>
-            <p className="mt-1 text-xs text-text-muted">critical/urgent 复核事件发生时通过邮件/飞书推送提醒审计员；签名审批链接为 v2 兼容入口。</p>
+            <p className="mt-1 text-xs text-text-muted">复核队列有新条目时通过邮件/飞书提醒审计员；通知只含查看链接，不含审批操作。</p>
           </div>
           <label className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
             <input type="checkbox" checked={notify.enabled} onChange={(event) => setNotify({ ...notify, enabled: event.target.checked })} />
@@ -43,7 +44,7 @@ export default function NotifySettings() {
           </label>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="对外访问地址（用于审批链接）">
+          <Field label="对外访问地址（用于复核链接）">
             <input value={notify.publicBaseUrl} onChange={(event) => setNotify({ ...notify, publicBaseUrl: event.target.value })} className="field" placeholder="https://agentjudge.example.com" />
           </Field>
           <Field label="邮件收件人（逗号分隔）">
@@ -92,6 +93,46 @@ export default function NotifySettings() {
             <input type="checkbox" checked={notify.feishu.enabled} onChange={(event) => setNotify({ ...notify, feishu: { ...notify.feishu, enabled: event.target.checked } })} />
             飞书通知
           </label>
+        </div>
+        <div className="mt-6 rounded-md border border-border bg-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-text">复核提醒</div>
+              <div className="mt-0.5 text-[11px] text-text-muted">critical 默认即时推送；urgent/routine 默认聚合为摘要，避免刷屏。</div>
+            </div>
+            <label className="flex shrink-0 items-center gap-1.5 text-xs text-text-secondary">
+              <input type="checkbox" checked={notify.reviewAlerts.enabled} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, enabled: event.target.checked } })} />
+              启用复核提醒
+            </label>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <div>
+              <span className="mb-1.5 block text-[10px] text-text-muted">即时推送优先级</span>
+              <div className="flex gap-4 text-xs text-text-secondary">
+                {(['critical', 'urgent'] as const).map((priority) => (
+                  <label key={priority} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={notify.reviewAlerts.immediatePriorities.includes(priority)}
+                      onChange={(event) => {
+                        const next = event.target.checked
+                          ? [...notify.reviewAlerts.immediatePriorities, priority]
+                          : notify.reviewAlerts.immediatePriorities.filter((item) => item !== priority)
+                        setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, immediatePriorities: next.length ? next : ['critical'] } })
+                      }}
+                    />
+                    {priority === 'critical' ? 'critical 立即' : 'urgent 立即'}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <Field label="摘要间隔（分钟）">
+              <input type="number" min={1} max={1440} value={Math.round(notify.reviewAlerts.digestIntervalSeconds / 60)} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, digestIntervalSeconds: Math.max(60, Math.min(86400, Number(event.target.value) * 60)) } })} className="field" />
+            </Field>
+            <Field label="单封摘要上限（条）">
+              <input type="number" min={1} max={100} value={notify.reviewAlerts.maxDigestItems} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, maxDigestItems: Math.max(1, Math.min(100, Number(event.target.value))) } })} className="field" />
+            </Field>
+          </div>
         </div>
       </section>
 

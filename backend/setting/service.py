@@ -168,6 +168,12 @@ DEFAULT_CONFIG: dict = {
             "enabled": False,
             "webhook": "",
         },
+        "reviewAlerts": {
+            "enabled": False,
+            "immediatePriorities": ["critical"],
+            "digestIntervalSeconds": 300,
+            "maxDigestItems": 20,
+        },
     },
     "masking": {
         "enabled": True,
@@ -451,6 +457,36 @@ class ConfigStore:
         webhook = str(incoming_feishu.get("webhook", "")).strip()
         if webhook and not is_masked(webhook):
             feishu["webhook"] = webhook
+
+        alerts = cur.setdefault(
+            "reviewAlerts", dict(DEFAULT_CONFIG["notify"]["reviewAlerts"])
+        )
+        incoming_alerts = (
+            n.get("reviewAlerts") if isinstance(n.get("reviewAlerts"), dict) else {}
+        )
+        if "enabled" in incoming_alerts:
+            alerts["enabled"] = bool(incoming_alerts["enabled"])
+        priorities = incoming_alerts.get("immediatePriorities")
+        if isinstance(priorities, list):
+            valid = [
+                str(p) for p in priorities
+                if str(p) in ("critical", "urgent", "routine")
+            ]
+            alerts["immediatePriorities"] = valid[:3] or ["critical"]
+        if "digestIntervalSeconds" in incoming_alerts:
+            try:
+                alerts["digestIntervalSeconds"] = max(
+                    30, min(86400, int(incoming_alerts["digestIntervalSeconds"]))
+                )
+            except (TypeError, ValueError):
+                pass
+        if "maxDigestItems" in incoming_alerts:
+            try:
+                alerts["maxDigestItems"] = max(
+                    1, min(100, int(incoming_alerts["maxDigestItems"]))
+                )
+            except (TypeError, ValueError):
+                pass
 
     async def update_watcher(self, w: dict) -> None:
         """Apply the non-secret part of an incoming Watcher config patch."""

@@ -44,6 +44,13 @@ TRANSPORT_RESERVE_S = 1.0
 ACK_TIMEOUT_S = 0.75
 ACK_ATTEMPTS = 2
 
+# Review-queue alerts to auditors (soft signals; never block decisions).
+REVIEW_DIGEST_INTERVAL_S = 300
+REVIEW_DIGEST_MAX_ITEMS = 20
+NOTIFY_RETRY_MAX_ATTEMPTS = 3
+NOTIFY_RETRY_DELAY_ATTEMPT2_S = 10.0
+NOTIFY_RETRY_DELAY_ATTEMPT3_S = 3.0
+
 # ── Transport / external calls ─────────────────────────────────────────────
 BROADCAST_TIMEOUT_S = 5.0
 CLUSTER_RECONNECT_BASE_S = 2.0

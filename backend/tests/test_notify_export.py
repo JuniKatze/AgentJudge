@@ -5,6 +5,7 @@ import json
 import server
 from adapters.notify import (
     build_approval_message,
+    build_review_message,
     normalize_notify_config,
     send_approval_notification,
 )
@@ -16,6 +17,25 @@ def test_notify_config_normalization_defaults():
     assert cfg["enabled"] is False
     assert cfg["email"]["smtpPort"] == 465
     assert cfg["feishu"]["webhook"] == ""
+    assert cfg["reviewAlerts"]["immediatePriorities"] == ["critical"]
+
+
+def test_build_review_message_uses_login_only_link():
+    cfg = {"enabled": True, "publicBaseUrl": "https://aj.example.com"}
+    msg = build_review_message(cfg, [{
+        "tool_call_id": "call-1",
+        "host_id": "host-a",
+        "host_name": "host-a",
+        "tool_name": "bash",
+        "args": '{"command":"cat /etc/shadow"}',
+        "priority": "critical",
+        "decision": "deny",
+        "reason": "敏感文件",
+        "due_at": "2026-08-08T00:00:00+00:00",
+    }])
+    assert msg["review_url"] == "https://aj.example.com/supervision/approvals?review=call-1"
+    assert "allow_url" not in msg and "deny_url" not in msg
+    assert "查看复核" not in msg["text"]  # 邮件正文只放链接文本，不放审批按钮
 
 
 def test_build_approval_message_masks_args():

@@ -214,6 +214,11 @@ export default function Approvals() {
   const [reviewResolution, setReviewResolution] = useState<'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule'>('confirmed')
   const [reviewNote, setReviewNote] = useState('')
   const [resolving, setResolving] = useState(false)
+  const [highlightReview, setHighlightReview] = useState<string | null>(null)
+  const reviewParam = useMemo(
+    () => typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('review'),
+    [],
+  )
 
   const { data: persistedItems = [], isError: historyError, refetch } = useQuery({
     queryKey: ['runtime-events', filters.time],
@@ -237,6 +242,16 @@ export default function Approvals() {
     const timer = window.setInterval(() => setNow(Date.now()), APPROVAL_TICK_MS)
     return () => window.clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (!reviewParam) return
+    const el = document.getElementById(`review-${reviewParam}`)
+    if (el) {
+      setActiveSection('reviews')
+      setHighlightReview(reviewParam)
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }, [reviews, reviewParam])
 
   const sourceItems = useMemo(() => {
     if (demoMode && state.items.length === 0) return DEMO_ITEMS
@@ -370,7 +385,7 @@ export default function Approvals() {
               <thead className="bg-bg-subtle text-text-secondary"><tr><Th>优先级</Th><Th>目标复核</Th><Th>裁决</Th><Th>理由</Th><Th>严重度</Th><Th>主机</Th><Th>事件 ID</Th><Th>请求时间</Th><Th>操作</Th></tr></thead>
               <tbody>
                 {sortedReviews.map((item) => (
-                  <tr key={item.tool_call_id} className="border-t border-border bg-card hover:bg-bg-subtle">
+                  <tr key={item.tool_call_id} id={`review-${item.tool_call_id}`} className={`border-t border-border bg-card hover:bg-bg-subtle ${highlightReview === item.tool_call_id ? 'bg-primary-pale/50' : ''}`}>
                     <Td><span className={`rounded px-1.5 py-0.5 font-medium ${priorityClass(item.priority)}`}>{priorityLabel(item.priority)}</span></Td>
                     <Td mono>{deadlineText(item.due_at, now)}</Td>
                     <Td><Result value={item.decision === 'allow' ? '已放行' : '已阻断'} /></Td>

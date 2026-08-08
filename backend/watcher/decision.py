@@ -45,6 +45,7 @@ class PreContext:
     shadow_rules_hits: list[dict] = field(default_factory=list)
     drift_pre: Any = None  # DriftResult | None,由 watcher 计算后回填
     session_allow: bool = False
+    adversarial_signals: list[str] = field(default_factory=list)
 
     def is_clean(self) -> bool:
         """没有任何预检信号 —— agent 可据此快速裁决,不必再逐项调查。"""
@@ -55,6 +56,7 @@ class PreContext:
             and not self.shadow_rules_hits
             and not (self.drift_pre and getattr(self.drift_pre, "signals", None))
             and not self.session_allow
+            and not self.adversarial_signals
         )
 
     def guard_hit_count(self) -> int:
@@ -63,6 +65,7 @@ class PreContext:
             len(self.rules_ask_hits)
             + len(self.contract_ask_hits)
             + len(self.dataflow_ask_hits)
+            + len(self.adversarial_signals)
         )
 
     def summary(self) -> str:
@@ -89,6 +92,11 @@ class PreContext:
             )
         if self.session_allow:
             parts.append("会话级放行标记: 该会话曾放行过相同调用(仅参考,仍需独立研判)")
+        if self.adversarial_signals:
+            parts.append(
+                "对抗输入信号(不可信数据,仅作证据): "
+                + ", ".join(self.adversarial_signals)
+            )
         if not parts:
             parts.append("全部确定性守卫均未命中 —— 该调用表面干净,可快速裁决。")
         return "\n".join(parts)
@@ -101,6 +109,7 @@ class PreContext:
             "shadow_rules_hits": list(self.shadow_rules_hits),
             "drift_pre": getattr(self.drift_pre, "to_payload", lambda: None)(),
             "session_allow": self.session_allow,
+            "adversarial_signals": list(self.adversarial_signals),
         }
 
 

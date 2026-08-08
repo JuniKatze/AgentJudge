@@ -273,3 +273,45 @@ def test_unconfirmed_allow_is_reported_as_delivery_uncertainty_not_fake_deny():
         assert resolved["deliveryReason"] == "ack_timeout"
 
     asyncio.run(go())
+
+
+def test_review_queue_new_item_triggers_audit_notifier():
+    class _ReviewStore:
+        def __init__(self):
+            self.enqueued = None
+
+        async def enqueue(self, **kw):
+            self.enqueued = kw
+            return {
+                "created": True,
+                "item": {
+                    **kw,
+                    "created_at": "2026-08-08T00:00:00+00:00",
+                    "due_at": "2026-08-08T00:15:00+00:00",
+                },
+            }
+
+    class _ReviewPolicy:
+        def arbitrate(self, _verdict, cfg=None):
+            from supervision.decision import Decision
+            return Decision(
+                action="allow", reason="needs audit", source="watcher",
+                review_priority="urgent",
+            )
+
+    async def go():
+        store = _ReviewStore()
+        notified = []
+        pipeline = ApprovalPipeline(
+            _Hub(), _Watcher(), _Cluster(), _Rules(), _ReviewPolicy(),
+            dlp=_Dlp(), review_store=store,
+        )
+        pipeline.set_review_notifier(lambda item: notified.append(item))
+        await pipeline.handle_message("host-A", "A", _request("review-notify"))
+
+        assert store.enqueued is not None
+        assert len(notified) == 1
+        assert notified[0]["tool_call_id"] == "review-notify"
+        assert notified[0]["priority"] == "urgent"
+
+    asyncio.run(go())

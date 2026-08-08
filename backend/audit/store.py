@@ -463,6 +463,94 @@ class AuditStore:
             out.append(item)
         return out
 
+    async def note_watcher_diagnostic(self, entry: dict) -> None:
+        """Persist one watcher diagnostic entry for long-term accuracy analysis."""
+        pool = await get_pool()
+        await pool.execute(
+            "INSERT INTO watcher_diagnostics "
+            "(session_id, tool_name, model, attempted_models, budget_ms, latency_ms, "
+            " outcome, degradation, decision, severity, confidence, signals, "
+            " reason, error, sent) "
+            "VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15::jsonb)",
+            str(entry.get("session_id") or "")[:128],
+            str(entry.get("tool_name") or "")[:128],
+            str(entry.get("model") or "")[:128],
+            json.dumps(entry.get("attempted_models") or [], ensure_ascii=False),
+            entry.get("budget_ms"),
+            entry.get("latency_ms"),
+            str(entry.get("outcome") or "")[:64],
+            str(entry.get("degradation") or "")[:64],
+            str(entry.get("decision") or "")[:16],
+            str(entry.get("severity") or "")[:16],
+            entry.get("confidence"),
+            json.dumps(entry.get("signals") or [], ensure_ascii=False),
+            str(entry.get("reason") or "")[:2000],
+            str(entry.get("error") or "")[:1000],
+            json.dumps(entry.get("sent") or {}, ensure_ascii=False, default=str),
+        )
+
+    async def watcher_diagnostics_summary(self) -> dict:
+        """Low-cardinality metrics over persisted watcher diagnostics."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            total = await conn.fetchval("SELECT COUNT(*) FROM watcher_diagnostics")
+            by_outcome = dict(await conn.fetch(
+                "SELECT outcome, COUNT(*) FROM watcher_diagnostics GROUP BY outcome"
+            ))
+            by_degradation = dict(await conn.fetch(
+                "SELECT degradation, COUNT(*) FROM watcher_diagnostics "
+                "GROUP BY degradation"
+            ))
+            by_decision = dict(await conn.fetch(
+                "SELECT decision, COUNT(*) FROM watcher_diagnostics "
+                "GROUP BY decision"
+            ))
+            avg_latency = await conn.fetchval(
+                "SELECT AVG(latency_ms) FROM watcher_diagnostics "
+                "WHERE latency_ms IS NOT NULL"
+            )
+        return {
+            "total": int(total or 0),
+            "byOutcome": {str(k): int(v) for k, v in by_outcome.items()},
+            "byDegradation": {str(k): int(v) for k, v in by_degradation.items()},
+            "byDecision": {str(k): int(v) for k, v in by_decision.items()},
+            "avgLatencyMs": round(float(avg_latency or 0), 1),
+        }
+
+    async def watcher_calibration(self) -> dict:
+        """Bucket watcher confidence vs final action and audit resolution."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT t.confidence, t.final_action, t.review_priority, "
+                "       r.resolution "
+                "FROM tool_calls t "
+                "LEFT JOIN review_items r ON r.tool_call_id = t.tool_call_id "
+                "WHERE t.watcher_decision IS NOT NULL"
+            )
+        buckets = {round(i / 10, 1): {
+            "count": 0, "allow": 0, "deny": 0, "reviewed": 0,
+            "confirmed": 0, "rejected": 0, "falsePositive": 0,
+        } for i in range(10)}
+        buckets["1.0"] = buckets.pop(1.0)
+        for row in rows:
+            confidence = max(0.0, min(1.0, float(row["confidence"] or 0)))
+            key = round(min(confidence, 0.99) * 10) / 10
+            bucket = buckets[key]
+            bucket["count"] += 1
+            if row["final_action"] == "allow":
+                bucket["allow"] += 1
+            else:
+                bucket["deny"] += 1
+            if row["resolution"]:
+                bucket["reviewed"] += 1
+                resolution = str(row["resolution"])
+                resolution_key = {"false_positive": "falsePositive"}.get(
+                    resolution, resolution
+                )
+                bucket[resolution_key] = bucket.get(resolution_key, 0) + 1
+        return {"buckets": buckets, "total": len(rows)}
+
     async def note_model_run(self, session_id: str, host_id: str = "",
                               run_id: str = "", ts: str = "", phase: str = "start",
                               intent: str = "", group_id: str = "",

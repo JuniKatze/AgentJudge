@@ -146,6 +146,28 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     ran_at         TEXT
 );
 
+CREATE TABLE IF NOT EXISTS watcher_diagnostics (
+    id               BIGSERIAL PRIMARY KEY,
+    ts               TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    session_id       TEXT,
+    tool_name        TEXT,
+    model            TEXT,
+    attempted_models JSONB NOT NULL DEFAULT '[]'::jsonb,
+    budget_ms        INTEGER,
+    latency_ms       INTEGER,
+    outcome          TEXT,
+    degradation      TEXT,
+    decision         TEXT,
+    severity         TEXT,
+    confidence       DOUBLE PRECISION,
+    signals          JSONB NOT NULL DEFAULT '[]'::jsonb,
+    reason           TEXT,
+    error            TEXT,
+    sent             JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_watcher_diagnostics_ts
+ON watcher_diagnostics(ts);
+
 CREATE TABLE IF NOT EXISTS audit_tips (
     session_id TEXT PRIMARY KEY,
     count      INTEGER NOT NULL DEFAULT 0,

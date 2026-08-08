@@ -6,13 +6,14 @@ from supervision.review_store import ReviewStore
 async def test_enqueue_list_resolve_roundtrip():
     store = ReviewStore()
     await store.init()
-    await store.enqueue(
+    first = await store.enqueue(
         tool_call_id="call-r1", host_id="host-a", session_id="sess-1",
         priority="urgent", decision="allow", reason="守卫亮灯后放行",
         severity="medium", confidence=0.55,
         agent_trace=[{"iteration": 1, "role": "tool_call", "content": "check_dataflow"}],
         precontext={"rules_ask_hits": [{"rule_id": "r1"}]},
     )
+    assert first is not None and first["created"] is True
     pending = await store.list_pending()
     assert len(pending) == 1
     item = pending[0]
@@ -24,8 +25,11 @@ async def test_enqueue_list_resolve_roundtrip():
     assert item["due_at"] > item["created_at"]
 
     # 幂等:重复入队只刷新,不产生第二行。
-    await store.enqueue(tool_call_id="call-r1", host_id="host-a", session_id="sess-1",
-                        priority="critical", decision="deny", reason="升级")
+    updated = await store.enqueue(
+        tool_call_id="call-r1", host_id="host-a", session_id="sess-1",
+        priority="critical", decision="deny", reason="升级",
+    )
+    assert updated is not None and updated["created"] is False
     assert len(await store.list_pending()) == 1
 
     resolved = await store.resolve(
@@ -34,6 +38,8 @@ async def test_enqueue_list_resolve_roundtrip():
     assert resolved is not None and resolved["resolution"] == "confirmed"
     assert resolved["resolved_by"] == "audit-1"
     assert await store.list_pending() == []
+    # 已处理条目不可重新打开，也不应触发重复通知。
+    assert await store.enqueue(tool_call_id="call-r1", priority="critical") is None
     assert await store.resolve("call-r1", "confirmed") is None  # 已处理不可重复处置
 
 

@@ -80,6 +80,7 @@ class WatcherAgent:
         user_prompt: str,
         tools: Any | None,
         call_timeout: float = LLM_CALL_TIMEOUT,
+        require_verification: bool = False,
     ) -> dict:
         """执行完整推理循环,返回最终二态判定 dict(不抛异常)。
 
@@ -122,6 +123,11 @@ class WatcherAgent:
             if not tool_calls:
                 proposal = extract_first_json(text) if text else None
                 if proposal is not None:
+                    if require_verification and not self._attempts:
+                        # 命中确定性守卫/对抗输入信号时必须先调用调查工具，
+                        # 不允许模型跳过验证直接放行。
+                        last_err = "verification_required"
+                        break
                     latency = int((time.perf_counter() - t0) * 1000)
                     return self._finalize(proposal, latency)
                 last_err = "agent_parse_failure"
@@ -172,6 +178,9 @@ class WatcherAgent:
         elif "parse" in last_err:
             failure = "parse_failure"
             signals.append("watcher_agent_parse_failure")
+        elif last_err == "verification_required":
+            failure = "verification_required"
+            signals.append("watcher_verification_required")
         _log_safe("watcher agent 未产出合法判定", last_err or "iteration_exhausted")
         return _fail_safe_proposal(
             f"Watcher Agent 无法完成研判({last_err or 'iteration_exhausted'}) —— "

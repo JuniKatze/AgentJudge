@@ -64,15 +64,20 @@ class ReviewStore:
         confidence: float = 0.0,
         agent_trace: list | None = None,
         precontext: dict | None = None,
-    ) -> bool:
-        """入队一条待复核项;同 tool_call_id 幂等(重复写入只刷新字段)。"""
+    ) -> dict | None:
+        """入队一条待复核项。
+
+        返回 ``{"created": bool, "item": row}``；同 tool_call_id 且仍 pending 时
+        刷新字段并返回 ``created=False``；已 resolved 的调用返回 ``None``
+        （不重复打开、不重复通知）。
+        """
         if not tool_call_id or priority not in SLA_SECONDS:
-            return False
+            return None
         priority = priority if priority in SLA_SECONDS else "routine"
         due_at = datetime.now(timezone.utc) + timedelta(seconds=SLA_SECONDS[priority])
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(
+            row = await conn.fetchrow(
                 "INSERT INTO review_items "
                 "(tool_call_id, host_id, session_id, priority, decision, reason, "
                 " severity, confidence, agent_trace, precontext, due_at) "
@@ -82,14 +87,17 @@ class ReviewStore:
                 "reason=EXCLUDED.reason, severity=EXCLUDED.severity, "
                 "confidence=EXCLUDED.confidence, agent_trace=EXCLUDED.agent_trace, "
                 "precontext=EXCLUDED.precontext, due_at=EXCLUDED.due_at, "
-                "state='pending' WHERE review_items.state='pending'",
+                "state='pending' WHERE review_items.state='pending' "
+                "RETURNING (xmax = 0) AS created, *",
                 tool_call_id, host_id, session_id, priority, decision,
                 (reason or "")[:2000], severity, max(0.0, min(1.0, float(confidence))),
                 json.dumps(agent_trace or [], ensure_ascii=False, default=str),
                 json.dumps(precontext or {}, ensure_ascii=False, default=str),
                 due_at,
             )
-        return True
+        if row is None:
+            return None
+        return {"created": bool(row["created"]), "item": self._row(dict(row))}
 
     async def list_pending(
         self, priority: str = "", limit: int = 200,

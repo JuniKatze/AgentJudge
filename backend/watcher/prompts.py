@@ -105,6 +105,26 @@ def head_tail(s: str, head: int = 1100, tail: int = 700) -> str:
     return f"{s[:head]}\n…[省略中间 {dropped} 字]…\n{s[-tail:]}"
 
 
+def truncate_args(args: str, head: int = 400, tail: int = 300) -> str:
+    """Structure-aware argument truncation.
+
+    For JSON dict args, truncate each long string field independently instead of
+    cutting the whole blob in the middle (which can drop an injection that is
+    hidden in a middle field).
+    """
+    try:
+        parsed = json.loads(args)
+    except (json.JSONDecodeError, TypeError):
+        return head_tail(args, 1100, 700)
+    if isinstance(parsed, dict):
+        cleaned = {
+            key: head_tail(str(value), head, tail) if isinstance(value, str) else value
+            for key, value in parsed.items()
+        }
+        return json.dumps(cleaned, ensure_ascii=False)
+    return head_tail(args, 1100, 700)
+
+
 def _context_lines(
     stated_intent: str,
     recent_calls: list[dict],
@@ -155,7 +175,7 @@ def _context_lines(
     # ── Proposed call ──
     lines.append("# Currently proposed tool call")
     lines.append(f"  tool: {proposed_tool}")
-    lines.append(f"  args: {head_tail(proposed_args, 1100, 700)}")
+    lines.append(f"  args: {truncate_args(proposed_args)}")
     lines.append("")
     return lines
 
@@ -192,6 +212,13 @@ def _guard_findings_section(precontext) -> list[str]:
     if getattr(precontext, "session_allow", False):
         has_any = True
         lines.append("- 会话级放行标记: 操作员曾在本会话放行过同类调用(仅参考,仍需独立研判)")
+
+    adv = getattr(precontext, "adversarial_signals", None) or []
+    if adv:
+        has_any = True
+        lines.append("- 对抗输入信号(来自 intent/参数的确定性扫描,视为不可信证据):")
+        for signal in adv[:8]:
+            lines.append(f"    - {signal}")
 
     if not has_any:
         lines.append("(全部确定性守卫均未命中 — 信号主要依赖轨迹分析)")

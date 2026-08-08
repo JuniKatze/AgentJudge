@@ -16,6 +16,7 @@ from .decision import PreContext
 from .diagnostics import WatcherDiagnostics, mask_secrets
 from .drift import DriftResult, presignal_drift
 from .history import SessionHistory
+from engine.adversarial import scan_adversarial
 from .prompts import (
     AGENT_SYSTEM_PROMPT,
     FAIL_SAFE_DECISION,
@@ -78,6 +79,11 @@ class Watcher:
         self._timeout = max(1.0, float(timeout))   # hard cap per LLM call (seconds)
         self._sem = asyncio.Semaphore(concurrency)
         self._diagnostics = WatcherDiagnostics()
+        self._diagnostic_sink = None
+
+    def set_diagnostic_sink(self, fn) -> None:
+        """注入持久化回调：``await fn(diagnostic_entry)``，失败只记录不阻断。"""
+        self._diagnostic_sink = fn
 
     # ── Concurrency ──
     def set_concurrency(self, n: int) -> None:
@@ -416,6 +422,9 @@ class Watcher:
         )
         if precontext.drift_pre is None:
             precontext.drift_pre = presignal
+        adversarial = scan_adversarial(stated, args_str)
+        if adversarial:
+            precontext.adversarial_signals = adversarial
 
         return {
             "recent": recent,
@@ -438,6 +447,7 @@ class Watcher:
         tools,
         primary_model: str,
         call_timeout: float,
+        require_verification: bool = False,
     ) -> tuple[dict | None, WatcherAgent | None, list[dict], str, str]:
         """主模型 + 备用模型顺序;任一模型成功解析即终止,否则按序降级。"""
         candidates = [primary_model] + [
@@ -459,7 +469,11 @@ class Watcher:
             agent = WatcherAgent(self, model=candidate)
             try:
                 result = await asyncio.wait_for(
-                    agent.run(system_prompt, user_prompt, tools, call_timeout=remaining),
+                    agent.run(
+                        system_prompt, user_prompt, tools,
+                        call_timeout=remaining,
+                        require_verification=require_verification,
+                    ),
                     timeout=remaining,
                 )
             except asyncio.TimeoutError:
@@ -546,15 +560,37 @@ class Watcher:
                 "error": "",
                 "sent": sent_summary,
             })
+            self._persist_diagnostic({
+                "session_id": mask_secrets(session_id, 24),
+                "tool_name": tool_name,
+                "model": "",
+                "attempted_models": [],
+                "budget_ms": budget_ms,
+                "latency_ms": final["watcher_latency_ms"],
+                "outcome": "disabled",
+                "degradation": "disabled",
+                "decision": FAIL_SAFE_DECISION,
+                "severity": final["severity"],
+                "confidence": 0.0,
+                "signals": ["watcher_disabled"],
+                "reason": reason,
+                "error": "",
+                "sent": sent_summary,
+            })
             return final
 
+        precontext = precontext or PreContext()
         ctx = self._collect_prompt_context(session_id, tool_name, args, intent, precontext)
+        require_verification = bool(
+            precontext.guard_hit_count() or precontext.adversarial_signals
+        )
         sent_summary["args"] = mask_secrets(ctx["args_str"], 300)
         sent_summary["recent_calls"] = len(ctx["recent"])
 
         primary_model = model or self._model
         final, last_agent, attempts, last_error_type, actual_model = await self._run_model_chain(
             ctx["system_prompt"], ctx["user_prompt"], tools, primary_model, call_timeout,
+            require_verification=require_verification,
         )
 
         if final is None:
@@ -634,7 +670,35 @@ class Watcher:
             ),
             "sent": sent_summary,
         })
+        self._persist_diagnostic({
+            "session_id": mask_secrets(session_id, 24),
+            "tool_name": tool_name,
+            "model": actual_model,
+            "attempted_models": [a.get("model") for a in attempts],
+            "budget_ms": budget_ms,
+            "latency_ms": latency_ms,
+            "outcome": outcome,
+            "degradation": degradation,
+            "decision": final.get("decision"),
+            "severity": final.get("severity"),
+            "confidence": final.get("confidence"),
+            "signals": final.get("signals") or [],
+            "reason": mask_secrets(final.get("reason"), 200),
+            "error": mask_secrets(
+                (attempts[-1].get("detail") if attempts and attempts[-1].get("detail") else last_error_type),
+                240,
+            ),
+            "sent": sent_summary,
+        })
         return final
+
+    def _persist_diagnostic(self, entry: dict) -> None:
+        if self._diagnostic_sink is None:
+            return
+        try:
+            asyncio.ensure_future(self._diagnostic_sink(entry))
+        except Exception:
+            pass
 
 
 def _log():

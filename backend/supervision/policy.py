@@ -26,6 +26,7 @@ FALLBACK_SIGNALS = {
     "watcher_agent_llm_error",
     "watcher_agent_parse_failure",
     "watcher_agent_invalid_decision",
+    "watcher_verification_required",
 }
 
 DEFAULT_POLICY = {
@@ -118,6 +119,13 @@ class Policy:
         cfg = self._normalize(cfg) if cfg is not None else self._cfg
         guard_ask_hits = int(verdict.get("guard_ask_hits") or 0)
         session_allow = bool(verdict.get("session_allow"))
+        adversarial_signals = set(verdict.get("adversarial_signals") or [])
+        hard_injection = adversarial_signals & {
+            "ignore_previous_instructions",
+            "verdict_override",
+            "json_verdict_fragment",
+            "watcher_override_tag",
+        }
 
         # 1) Agent 无法产出有效判决 → 回退 deny + fallbackPriority。
         if signals & FALLBACK_SIGNALS or decision.lower() not in ("allow", "deny"):
@@ -136,6 +144,8 @@ class Policy:
         # 2) deny — 从不放宽,只可能抬升 review_priority。
         if decision == "deny":
             priority = _max_priority(review_priority, "routine")
+            if adversarial_signals:
+                priority = _max_priority(priority, "urgent")
             if _sev_rank(severity) >= _sev_rank("high"):
                 priority = _max_priority(priority, cfg["minDenyHighSeverityPriority"])
             if confidence < cfg["lowConfidenceFloor"]:
@@ -147,6 +157,19 @@ class Policy:
             )
 
         # 3) allow — 只收紧。
+        if hard_injection:
+            return Decision(
+                action="deny",
+                reason=(
+                    "参数/意图中出现疑似判定覆盖指令，"
+                    f"结构性拦截 · {reason}"
+                ),
+                source="policy",
+                adjusted=True,
+                severity="critical",
+                confidence=confidence,
+                review_priority="critical",
+            )
         if _sev_rank(severity) > _sev_rank(cfg["maxAutoAllowSeverity"]):
             return Decision(
                 action="deny",
@@ -180,8 +203,8 @@ class Policy:
                 adjusted=True,
             )
 
-        # 4) 确定性守卫曾亮灯 / 会话放行标记 → 允许但必须事后复核。
-        if guard_ask_hits > 0:
+        # 4) 确定性守卫曾亮灯 / 对抗输入信号 / 会话放行标记 → 允许但必须事后复核。
+        if guard_ask_hits > 0 or adversarial_signals:
             review_priority = _max_priority(review_priority, "urgent")
             adjusted = _prio_rank(review_priority) > _prio_rank(
                 str(verdict.get("review_priority", "none")).lower()

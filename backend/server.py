@@ -39,6 +39,11 @@ from log import get_logger, setup_logging
 from engine.learning import promotion_advice
 from engine.replay import REPLAY_SAMPLE_LIMIT, REPLAY_TIME_BUDGET_S, replay_pattern
 from audit.export import build_export_payload, dumps_json, render_audit_html
+from adapters.notify import (
+    build_review_message,
+    normalize_notify_config,
+    send_review_notification,
+)
 from setting.vault import resolve_vault_secret
 from setting.model_providers import (
     PLACEHOLDER_KEY,
@@ -51,7 +56,12 @@ from time_budget import (
     LOGIN_MAX_FAILURES,
     LOGIN_WINDOW_S,
     OIDC_STATE_TTL_S,
+    NOTIFY_RETRY_DELAY_ATTEMPT2_S,
+    NOTIFY_RETRY_DELAY_ATTEMPT3_S,
+    NOTIFY_RETRY_MAX_ATTEMPTS,
     REPLAY_WINDOW_DAYS,
+    REVIEW_DIGEST_INTERVAL_S,
+    REVIEW_DIGEST_MAX_ITEMS,
     SESSION_TTL_S,
     WATCHER_LIMITS,
     WATCHER_PROBE_TIMEOUT_S,
@@ -84,6 +94,10 @@ class AppState:
 
 
 _state = AppState()
+
+# 事后审计提醒的摘要缓冲（单进程；复核队列本身在 PG，通知丢失不影响审计）。
+_review_digest: list[dict] = []
+_review_digest_task: _asyncio.Task | None = None
 
 # OIDC 授权状态（进程内，10 分钟过期；与当前单运行实例边界一致）。
 _OIDC_STATE_TTL = OIDC_STATE_TTL_S
@@ -300,6 +314,101 @@ async def lifespan(app: FastAPI):
         }
     pipeline.set_host_resolver(_resolver)
 
+    # ── 事后审计提醒（复核队列 → 邮件/飞书）──────────────────────────────
+    async def _deliver_review_alert(items: list[dict], attempt: int = 1) -> None:
+        cfg = normalize_notify_config(_state.config_store.notify())
+        message = build_review_message(cfg, items)
+        channels = [
+            channel for channel in ("email", "feishu")
+            if (cfg.get(channel) or {}).get("enabled")
+        ]
+        if not channels:
+            return
+        result = await send_review_notification(cfg, message)
+        audit_store = getattr(_state, "audit", None)
+        still_failed = []
+        for channel in channels:
+            ok = result.get(channel) is True
+            error = next(
+                (entry for entry in result["errors"]
+                 if entry.startswith(f"{channel}:")), ""
+            )
+            if audit_store is not None:
+                for item in items:
+                    try:
+                        await audit_store.note_notification(
+                            str(item.get("tool_call_id") or ""), channel,
+                            "sent" if ok else "failed", error, attempt,
+                        )
+                    except Exception:
+                        pass
+            if not ok:
+                still_failed.append(channel)
+        if still_failed and attempt < NOTIFY_RETRY_MAX_ATTEMPTS:
+            delay = (
+                NOTIFY_RETRY_DELAY_ATTEMPT3_S
+                if attempt == 2 else NOTIFY_RETRY_DELAY_ATTEMPT2_S
+            )
+
+            async def _retry() -> None:
+                await _asyncio.sleep(delay)
+                await _deliver_review_alert(items, attempt + 1)
+
+            _asyncio.ensure_future(_retry())
+
+    async def _send_review_digest_now() -> None:
+        global _review_digest_task
+        if _review_digest_task is not None and not _review_digest_task.done():
+            _review_digest_task.cancel()
+        _review_digest_task = None
+        items = list(_review_digest)
+        _review_digest.clear()
+        if items:
+            await _deliver_review_alert(items)
+
+    async def _flush_review_digest() -> None:
+        global _review_digest_task
+        try:
+            alerts = (
+                normalize_notify_config(_state.config_store.notify())
+                .get("reviewAlerts") or {}
+            )
+            interval = int(alerts.get("digestIntervalSeconds") or REVIEW_DIGEST_INTERVAL_S)
+            await _asyncio.sleep(max(1, interval))
+        except _asyncio.CancelledError:
+            _review_digest_task = None
+            return
+        _review_digest_task = None
+        await _send_review_digest_now()
+
+    def _schedule_review_digest() -> None:
+        global _review_digest_task
+        if _review_digest_task is None or _review_digest_task.done():
+            _review_digest_task = _asyncio.create_task(_flush_review_digest())
+
+    async def _review_notifier(item: dict) -> None:
+        try:
+            cfg = normalize_notify_config(_state.config_store.notify())
+            alerts = cfg.get("reviewAlerts") or {}
+            if not cfg.get("enabled") or not alerts.get("enabled", False):
+                return
+            immediate = str(item.get("priority") or "") in (
+                alerts.get("immediatePriorities") or ["critical"]
+            )
+            if immediate:
+                await _deliver_review_alert([item])
+                return
+            _review_digest.append(item)
+            max_items = int(alerts.get("maxDigestItems") or REVIEW_DIGEST_MAX_ITEMS)
+            if len(_review_digest) >= max_items:
+                await _send_review_digest_now()
+            else:
+                _schedule_review_digest()
+        except Exception as exc:
+            _log.warning("review notifier failed: %r", exc)
+
+    pipeline.set_review_notifier(_review_notifier)
+
     # Expose to app state
     _state.config_store = config_store
     _state.credential_store = credential_store
@@ -308,6 +417,15 @@ async def lifespan(app: FastAPI):
     _state.watcher = watcher
     _state.policy = policy
     _state.audit = audit
+    async def _persist_watcher_diag(entry: dict) -> None:
+        audit_store = getattr(_state, "audit", None)
+        if audit_store is None:
+            return
+        try:
+            await audit_store.note_watcher_diagnostic(entry)
+        except Exception:
+            pass
+    watcher.set_diagnostic_sink(_persist_watcher_diag)
     _state.skill_store = skill_store
     _state.rules_engine = rules
     _state.rules_store = rules_store
@@ -350,6 +468,8 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         # ── Shutdown ──
+        if _review_digest_task is not None and not _review_digest_task.done():
+            _review_digest_task.cancel()
         try:
             await cluster.shutdown()
         finally:
@@ -1754,6 +1874,13 @@ async def audit_verify():
     return JSONResponse(result)
 
 
+@router.get("/api/audit/watcher-calibration", tags=["Audit"],
+            dependencies=[Depends(require_auditor)])
+async def watcher_calibration():
+    """置信度校准报告：按 confidence 分桶统计最终裁决与审计复核结果。"""
+    return JSONResponse(await _state.audit.watcher_calibration())
+
+
 def _retention_days(value: object) -> int:
     try:
         return max(1, min(3650, int(value)))
@@ -1800,7 +1927,7 @@ async def audit_retention_run(request: Request):
 
 def _prometheus_text(
     audit_stats: dict, approval_counts: dict, host_status: dict,
-    timeout_counts: dict,
+    timeout_counts: dict, watcher_stats: dict,
 ) -> str:
     """Render a deliberately low-cardinality Prometheus exposition."""
     lines = [
@@ -1838,6 +1965,18 @@ def _prometheus_text(
     for kind, count in sorted(timeout_counts.items()):
         safe_kind = kind.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
         lines.append(f'agentjudge_timeout_events_total{{kind="{safe_kind}"}} {int(count)}')
+    lines.extend([
+        "# HELP agentjudge_watcher_outcomes_total Watcher diagnostics by outcome.",
+        "# TYPE agentjudge_watcher_outcomes_total counter",
+    ])
+    for outcome, count in sorted((watcher_stats.get("byOutcome") or {}).items()):
+        safe = str(outcome).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
+        lines.append(f'agentjudge_watcher_outcomes_total{{outcome="{safe}"}} {int(count)}')
+    avg_latency = float(watcher_stats.get("avgLatencyMs") or 0)
+    if avg_latency:
+        lines.append("# HELP agentjudge_watcher_latency_ms Average watcher latency.")
+        lines.append("# TYPE agentjudge_watcher_latency_ms gauge")
+        lines.append(f"agentjudge_watcher_latency_ms {avg_latency}")
     return "\n".join(lines) + "\n"
 
 
@@ -1857,9 +1996,10 @@ async def prometheus_metrics(request: Request):
     audit_stats, approval_counts = await _asyncio.gather(
         _state.audit.stats(), _state.approval_store.state_counts(),
     )
+    watcher_stats = await _state.audit.watcher_diagnostics_summary()
     body = _prometheus_text(
         audit_stats, approval_counts, dict(_state.cluster.host_status),
-        _state.pipeline.timeout_counts(),
+        _state.pipeline.timeout_counts(), watcher_stats,
     )
     return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 

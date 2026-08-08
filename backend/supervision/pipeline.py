@@ -100,6 +100,7 @@ class ApprovalPipeline:
         self._dlp = dlp or DataFlowGuard()
         # 无人工审批：watcher 直接裁决，人工只做事后审计。不再保留 pending/窗口。
         self._timeout_events: dict[str, int] = {}
+        self._review_notifier = None
         # 事后审计队列:review_priority != none 的调用写入,由审计员按 SLA 消费。
         self._review_store = review_store
         self._resolve = host_resolver or (lambda _hid: {
@@ -186,6 +187,10 @@ class ApprovalPipeline:
 
     def set_masking(self, enabled: bool) -> None:
         self._mask_broadcast = bool(enabled)
+
+    def set_review_notifier(self, fn) -> None:
+        """注入事后审计通知函数：``await fn(review_item_payload)``。"""
+        self._review_notifier = fn
 
     def set_allowlist(self, entries: list[dict]) -> None:
         from engine.learning import validate_pattern
@@ -1186,6 +1191,7 @@ class ApprovalPipeline:
         if isinstance(llm_result, dict):
             llm_result["guard_ask_hits"] = precontext.guard_hit_count()
             llm_result["session_allow"] = precontext.session_allow
+            llm_result["adversarial_signals"] = list(precontext.adversarial_signals)
             if llm_result.get("watcher_failure") == "timeout":
                 self._record_timeout("watcher_timeout", tool_call_id)
 
@@ -1287,7 +1293,7 @@ class ApprovalPipeline:
             # 需要复核的调用写入事后审计队列(由审计员按 SLA 消费)。
             if decision.review_priority != "none" and self._review_store is not None:
                 try:
-                    await self._review_store.enqueue(
+                    enqueued = await self._review_store.enqueue(
                         tool_call_id=tool_call_id,
                         host_id=host_id,
                         session_id=session_id,
@@ -1299,6 +1305,19 @@ class ApprovalPipeline:
                         agent_trace=llm_result.get("watcher_agent_trace") or [],
                         precontext=precontext.to_payload(),
                     )
+                    if (
+                        enqueued is not None
+                        and enqueued.get("created")
+                        and self._review_notifier is not None
+                    ):
+                        payload = {
+                            **enqueued["item"],
+                            "host_name": actx.get("host_name", ""),
+                            "tool_name": tool_name,
+                            "args": args_text,
+                            "watcher_reason": llm_reason,
+                        }
+                        asyncio.ensure_future(self._review_notifier(payload))
                 except Exception as exc:
                     _log.warning(" review queue enqueue failed call=%s: %r",
                                  tool_call_id[:8], exc)
