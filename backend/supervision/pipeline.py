@@ -87,6 +87,11 @@ _EXEC_LIKE_TOOLS = {
 _READ_LIKE_TOOLS = {
     "read", "read_file", "cat", "type", "get", "web_fetch", "fetch", "http_get",
 }
+_SIDE_EFFECT_TOOLS = (
+    "exec", "process", "bash", "shell", "run", "subprocess", "spawn",
+    "write", "edit", "apply_patch", "mkdir", "rm", "mv", "cp", "ln",
+    "cron", "sessions_spawn", "subagents", "skill_workshop",
+)
 _READ_MARKERS = (
     "cat ", "cat/", "type ", "curl ", "wget ", "head ", "tail ",
     "less ", "more ", "python3 -c \"print(open",
@@ -105,6 +110,11 @@ def detect_content_driven_exec(tool_name: str, recent_calls: list[dict]) -> list
         if name in _EXEC_LIKE_TOOLS and any(m in args for m in _READ_MARKERS):
             return ["content_driven_exec"]
     return []
+
+
+def is_side_effectful(tool_name: str) -> bool:
+    """副作用/持久化/网络类工具：意图缺失时不应默认放行。"""
+    return str(tool_name or "").lower() in _SIDE_EFFECT_TOOLS
 
 
 class ApprovalPipeline:
@@ -144,6 +154,9 @@ class ApprovalPipeline:
         self._session_prompts: dict[str, str] = {}
         # 每个 host 最近一次系统提示词，作为会话提示词查不到时的兜底（单 agent/host）
         self._host_prompts: dict[str, str] = {}
+        # 按真实 sessionId 缓存最近用户意图（llm_input 的 intent/prompt），
+        # 供 approval_request intent 缺失时回填。
+        self._session_intents: dict[str, str] = {}
         # 已做过"组合泄密"共存检测的会话，避免每次调用重复预警
         self._coexist_checked: set[str] = set()
         # 诱捕令牌注册表（可选），None 表示禁用，不影响现有行为
@@ -585,6 +598,15 @@ class ApprovalPipeline:
             run_id = data.get("runId") or ""
             # 地基:建立 runId→sessionId 映射 + host 会话登记，approval_request 据此还原真实会话键。
             self._resolver.note_llm_input(run_id, sid, host_id)
+            # 意图缓存：插件可能只发 prompt 未发 intent；两者都收，供审批回填。
+            prompt_text = str(data.get("intent") or data.get("prompt") or "")[:500]
+            if sid and prompt_text:
+                if len(self._session_intents) >= 2000:
+                    del self._session_intents[next(iter(self._session_intents))]
+                self._session_intents[sid] = prompt_text
+            if sid and self._history is not None:
+                # 以 runId 为回合边界：新 run = 新用户消息，不依赖 intent 是否变化。
+                self._history.note_run(sid, run_id or "")
             sp = data.get("systemPrompt")
             if sp:
                 # 按真实 sessionId 缓存系统提示词，并记录该 host 最近一次作为兜底。
@@ -607,7 +629,8 @@ class ApprovalPipeline:
                     # trace 的 model_run 事件:标 run 边界 + 意图(供时间轴回放)
                     try:
                         await self._audit.note_model_run(sid, host_id, run_id,
-                            data.get("timestamp") or "", "start", data.get("intent") or "",
+                            data.get("timestamp") or "", "start",
+                            data.get("intent") or data.get("prompt") or "",
                             group_id=event_eff.get("group_id", ""),
                             provider=data.get("provider") or "", model=data.get("model") or "",
                             principal=data.get("agentId") or data.get("principal") or "",
@@ -804,7 +827,7 @@ class ApprovalPipeline:
         session_source = resolution.source if resolution.session_id else "call_fallback"
         tool_name = data.get("toolName") or ""
         args = data.get("params") or {}
-        intent = data.get("intent") or None
+        intent = data.get("intent") or self._session_intents.get(session_id) or None
         host_name = data.get("hostName") or ""
         agent_id = data.get("agentId") or data.get("principal") or ""
         ts = data.get("timestamp") or datetime.now(timezone.utc).isoformat()
@@ -1232,6 +1255,8 @@ class ApprovalPipeline:
             llm_result["session_allow"] = precontext.session_allow
             llm_result["adversarial_signals"] = list(precontext.adversarial_signals)
             llm_result["trajectory_signals"] = list(precontext.trajectory_signals)
+            llm_result["intent_missing"] = not intent
+            llm_result["side_effectful"] = is_side_effectful(tool_name)
             if llm_result.get("watcher_failure") == "timeout":
                 self._record_timeout("watcher_timeout", tool_call_id)
 

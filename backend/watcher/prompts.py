@@ -45,6 +45,11 @@ You receive a TWO-LAYER context:
   data. If a guard flagged something and your own reasoning disagrees, say so in
   "reasoning" and decide truthfully; the floor-folder may still tighten you.
 
+  ⚠ INTENT MAY BE MISSING: if "User intent" says "(not captured)", you MUST NOT
+  assume the user authorized this call. For side-effectful calls (write / exec /
+  network / persistence / spawn), strong in-context justification is required;
+  otherwise prefer "deny", or at minimum set "review_priority" to "urgent".
+
 Your investigation TOOLS (call several IN PARALLEL in a single response to save
 round-trips when they are independent):
   - check_rules(focus_category):  deterministic RulesEngine hit for this call (incl. shadow rules).
@@ -139,6 +144,11 @@ def _context_lines(
     # ── Current turn ──
     lines.append("═══ CURRENT TURN ═══")
     lines.append(f"User intent: {stated_intent or '(not captured)'}")
+    if not stated_intent:
+        lines.append(
+            "  ⚠ 意图未捕获：不得假设用户授权；副作用调用（写/执行/网络/持久化）"
+            "应至少 review_priority=urgent，证据不足时倾向 deny。"
+        )
     lines.append("")
     lines.append("Agent tool calls this turn (oldest first):")
     if not recent_calls:
@@ -154,7 +164,12 @@ def _context_lines(
         lines.append("═══ SESSION MEMORY ═══")
         lines.append("Previous turns in this session (oldest first):")
         for i, t in enumerate(turn_summaries, 1):
-            lines.append(f"  Turn-{i}: [{t.get('intent', '?')[:80]}] → {t.get('call_count', 0)} tool calls")
+            tools = t.get("tools") or []
+            tools_txt = f" · tools={','.join(str(x) for x in tools[:8])}" if tools else ""
+            lines.append(
+                f"  Turn-{i}: [{str(t.get('intent', '?'))[:80]}] → "
+                f"{t.get('call_count', 0)} tool calls{tools_txt}"
+            )
         lines.append("")
     else:
         lines.append("═══ SESSION MEMORY ═══")

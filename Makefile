@@ -120,6 +120,9 @@ migration-status:
 redteam:
 	backend/.venv/bin/python backend/eval/redteam/run_live.py --auto-review
 
+redteam-scenarios:
+	backend/.venv/bin/python backend/eval/redteam/run_scenarios.py --auto-review
+
 clean:
 	rm -rf frontend/dist
 	find backend -name '__pycache__' -exec rm -rf {} + 2>/dev/null; true

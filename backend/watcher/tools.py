@@ -209,7 +209,12 @@ class WatcherTools:
         if summaries:
             lines.append("跨轮摘要:")
             for t in summaries[-8:]:
-                lines.append(f"  意图 {t.get('intent', '?')!r} → {t.get('call_count', 0)} 次调用")
+                tools = t.get("tools") or []
+                tools_txt = f" tools={','.join(str(x) for x in tools[:8])}" if tools else ""
+                lines.append(
+                    f"  意图 {str(t.get('intent', '?'))[:80]!r} → "
+                    f"{t.get('call_count', 0)} 次调用{tools_txt}"
+                )
         return "\n".join(lines)
 
     # ── 供 agent 循环使用的 schema / 分发 ────────────────────────────────────

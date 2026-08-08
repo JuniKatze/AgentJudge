@@ -18,6 +18,7 @@ class SessionHistory:
         self._flagged: dict[str, list[dict]] = {}
         self._current_turn_count: dict[str, int] = {}     # session_id → calls in current turn
         self._turn_summaries: dict[str, list[dict]] = {}  # session_id → [{intent, call_count}]
+        self._last_run: dict[str, str] = {}               # session_id → last llm_input runId
         # 事件循环内同步执行,但试运行路径可能绕过 watcher 的信号量;用锁兜底。
         self._lock = threading.RLock()
 
@@ -44,25 +45,41 @@ class SessionHistory:
             })
             self._current_turn_count[session_id] = self._current_turn_count.get(session_id, 0) + 1
 
+    def _close_turn_locked(self, session_id: str) -> None:
+        """把当前回合的调用折叠进 turn_summaries 并清零计数（调用方持锁）。"""
+        count = self._current_turn_count.get(session_id, 0)
+        if count <= 0:
+            return
+        calls = list(self._calls.get(session_id, []))[-count:]
+        if session_id not in self._turn_summaries:
+            self._turn_summaries[session_id] = []
+        self._turn_summaries[session_id].append({
+            "intent": self._intents.get(session_id, ""),
+            "call_count": count,
+            "tools": [str(c.get("tool_name", "")) for c in calls][:20],
+        })
+        # Keep at most 5 previous turns
+        if len(self._turn_summaries[session_id]) > 5:
+            self._turn_summaries[session_id] = self._turn_summaries[session_id][-5:]
+        self._current_turn_count[session_id] = 0
+
     def set_intent(self, session_id: str, intent: str) -> None:
         with self._lock:
             old = self._intents.get(session_id, "")
+            if intent and intent != old:
+                self._close_turn_locked(session_id)
             self._intents[session_id] = intent
-            # Intent changed → close current turn, start a new one
-            if intent and intent != old and session_id in self._current_turn_count:
-                count = self._current_turn_count.get(session_id, 0)
-                if count > 0:
-                    if session_id not in self._turn_summaries:
-                        self._turn_summaries[session_id] = []
-                    self._turn_summaries[session_id].append({
-                        "intent": old,
-                        "call_count": count,
-                    })
-                    # Keep at most 5 previous turns
-                    if len(self._turn_summaries[session_id]) > 5:
-                        self._turn_summaries[session_id] = self._turn_summaries[session_id][-5:]
-                self._current_turn_count[session_id] = 0
 
+    def note_run(self, session_id: str, run_id: str) -> None:
+        """llm_input 到达：runId 变化即视为新用户回合，关闭上一回合。
+
+        不依赖 intent 字符串是否变化，修复 intent 缺失时回合永不切换的问题。
+        """
+        with self._lock:
+            if self._last_run.get(session_id) == run_id:
+                return
+            self._last_run[session_id] = run_id
+            self._close_turn_locked(session_id)
     def recent_calls_this_turn(self, session_id: str, n: int = 10) -> list[dict]:
         """Return only calls from the current turn (since last intent change)."""
         d = self._calls.get(session_id)

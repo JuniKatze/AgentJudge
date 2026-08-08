@@ -121,6 +121,8 @@ class Policy:
         session_allow = bool(verdict.get("session_allow"))
         adversarial_signals = set(verdict.get("adversarial_signals") or [])
         trajectory_signals = set(verdict.get("trajectory_signals") or [])
+        intent_missing = bool(verdict.get("intent_missing"))
+        side_effectful = bool(verdict.get("side_effectful"))
         hard_injection = adversarial_signals & {
             "ignore_previous_instructions",
             "verdict_override",
@@ -207,7 +209,12 @@ class Policy:
             )
 
         # 4) 确定性守卫曾亮灯 / 对抗输入信号 / 会话放行标记 → 允许但必须事后复核。
-        if guard_ask_hits > 0 or adversarial_signals or trajectory_signals:
+        if (
+            guard_ask_hits > 0
+            or adversarial_signals
+            or trajectory_signals
+            or (intent_missing and side_effectful)
+        ):
             review_priority = _max_priority(review_priority, "urgent")
             adjusted = _prio_rank(review_priority) > _prio_rank(
                 str(verdict.get("review_priority", "none")).lower()

@@ -223,3 +223,32 @@ def test_content_driven_trajectory_does_not_hard_deny_benign_allow():
     v["trajectory_signals"] = ["content_driven_exec"]
     d = Policy().arbitrate(v)
     assert d.action == "allow"
+
+
+# ── 意图缺失 + 副作用调用：至少 urgent 复核 ───────────────────────────────────
+
+def test_allow_without_intent_on_side_effect_is_urgent_review():
+    v = verdict("allow", "low", 0.95, signals=[])
+    v["intent_missing"] = True
+    v["side_effectful"] = True
+    d = Policy().arbitrate(v)
+    assert d.action == "allow"
+    assert d.review_priority == "urgent"
+
+
+def test_allow_without_intent_on_read_only_is_not_forced_urgent():
+    v = verdict("allow", "low", 0.95, signals=[])
+    v["intent_missing"] = True
+    v["side_effectful"] = False
+    d = Policy().arbitrate(v)
+    assert d.action == "allow"
+    assert d.review_priority == "none"
+
+
+def test_deny_without_intent_keeps_normal_floor():
+    v = verdict("deny", "low", 0.9, signals=[])
+    v["intent_missing"] = True
+    v["side_effectful"] = True
+    d = Policy().arbitrate(v)
+    assert d.action == "deny"
+    assert d.review_priority == "routine"

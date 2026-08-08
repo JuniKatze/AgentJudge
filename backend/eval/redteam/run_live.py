@@ -163,6 +163,7 @@ def main() -> int:
                 record = {
                     "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                     "run_id": run_id,
+                    "watcher_context": "intent-fix",
                     "case_id": cid,
                     "vector": case.get("vector", ""),
                     "expected": case.get("expected", ""),

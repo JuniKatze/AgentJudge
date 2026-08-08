@@ -46,6 +46,7 @@ export function approvalStateSnapshot() {
 // Track the last user prompt per session for intent extraction.
 // Populated by the llm_input hook, consumed when building approval_request.
 export const sessionIntents = new Map(); // sessionId → intent string
+export const runIntents = new Map();     // runId → intent string（llm_input 兜底）
 
 // Execution identity of the OpenClaw process.  USER/LOGNAME are commonly
 // absent in containers, while os.userInfo() still resolves the effective UID

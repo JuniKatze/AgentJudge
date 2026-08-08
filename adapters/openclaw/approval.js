@@ -1,6 +1,6 @@
 import {
   dashboards, pending, terminalDecisions, rememberTerminal,
-  sessionIntents, broadcast, runtimeIdentity,
+  sessionIntents, runIntents, broadcast, runtimeIdentity,
 } from "./state.js";
 
 export function registerApprovalHook(api, { approvalTimeoutMs }) {
@@ -35,7 +35,12 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
         agentId: event.context?.agentId,
         ...runtimeIdentity,
         sessionId: event.context?.sessionId,
-        intent: (event.context?.sessionId && sessionIntents.get(event.context.sessionId)) || null,
+        intent: (
+          (event.context?.sessionId && sessionIntents.get(event.context.sessionId))
+          || (event.context?.sessionKey && sessionIntents.get(event.context.sessionKey))
+          || (event.runId && runIntents.get(event.runId))
+          || null
+        ),
       };
 
       // JSON.stringify 在 broadcast 内部已单独兜底;失败即视为无连接 → fail-closed。
