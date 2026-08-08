@@ -79,137 +79,137 @@ export default function Login() {
 
   return (
     <main className="login-page" data-testid="page-login">
-      <section className="login-brand-panel" aria-label="AgentJudge 监管流程">
-        <div className="login-ambient" aria-hidden="true">
-          <span className="login-halo" />
-          <span className="login-wash" />
-          <svg className="login-contours" viewBox="0 0 600 620" fill="none">
-            <path d="M612 33C471-3 358 34 304 110c-67 94-1 174-54 263-47 80-149 106-261 106" stroke="currentColor" />
-            <path d="M620 72c-119-30-219 2-270 68-65 83-12 159-63 246-48 81-151 119-273 116" stroke="currentColor" />
-            <path d="M623 114c-98-26-187 2-236 60-61 73-24 143-72 226-47 80-147 127-269 127" stroke="currentColor" />
-            <path d="M628 159c-80-22-158 1-203 51-58 65-35 128-80 207-45 78-139 132-256 139" stroke="currentColor" />
-          </svg>
+      <div className="login-ambient" aria-hidden="true">
+        <span className="login-boundary-word">AGENT</span>
+        <span className="login-light-plane" />
+        <span className="login-wash" />
+        <span className="login-signal-haze" />
+        <span className="login-horizon-glow" />
+
+        <svg className="login-agent-map" viewBox="0 0 820 560" fill="none">
+          <path className="login-map-link" d="M392 273L155 127M392 273L117 361M392 273L306 485M392 273L665 132M392 273L693 361" />
+          <path className="login-map-flow" d="M155 127L392 273L665 132M117 361L392 273L693 361M306 485L392 273" />
+          <g transform="translate(105 103)"><path className="login-map-node" d="M8 0H91L99 8V40H8L0 32V8Z" /><text x="15" y="19">MODEL</text><text className="login-map-micro" x="15" y="31">REASONING</text></g>
+          <g transform="translate(67 337)"><path className="login-map-node login-map-node-accent" d="M8 0H91L99 8V40H8L0 32V8Z" /><text x="15" y="19">POLICY</text><text className="login-map-micro" x="15" y="31">PRE-CHECK</text></g>
+          <g transform="translate(256 461)"><path className="login-map-node" d="M8 0H91L99 8V40H8L0 32V8Z" /><text x="15" y="19">MEMORY</text><text className="login-map-micro" x="15" y="31">CONTEXT</text></g>
+          <g transform="translate(615 108)"><path className="login-map-node" d="M8 0H91L99 8V40H8L0 32V8Z" /><text x="15" y="19">TOOLS</text><text className="login-map-micro" x="15" y="31">EXECUTION</text></g>
+          <g transform="translate(643 337)"><path className="login-map-node login-map-node-accent" d="M8 0H91L99 8V40H8L0 32V8Z" /><text x="15" y="19">AUDIT</text><text className="login-map-micro" x="15" y="31">TRACE</text></g>
+          <g transform="translate(349 226)"><path className="login-map-hub" d="M18 0H68L86 18V76L68 94H18L0 76V18Z" /><path className="login-map-hub-inner" d="M31 24H55L66 35V59L55 70H31L20 59V35Z" /><text x="21" y="49">AGENT</text><text className="login-map-micro" x="24" y="62">CONTROL</text></g>
+        </svg>
+
+        <svg className="login-contours" viewBox="0 0 900 700" fill="none">
+          <path d="M920 55C706-17 566 42 507 155c-71 135 11 229-64 346-63 99-188 133-395 111" stroke="currentColor" />
+          <path d="M923 106C749 46 623 88 565 181c-72 117-9 206-73 313-64 107-201 154-401 139" stroke="currentColor" />
+          <path d="M929 165C786 114 678 145 624 220c-68 95-25 178-82 276-59 101-182 159-358 164" stroke="currentColor" />
+          <path d="M933 226C823 186 730 210 682 270c-63 78-37 150-88 238-51 88-157 146-309 161" stroke="currentColor" />
+        </svg>
+      </div>
+
+      <header className="login-topbar">
+        <div className="login-brand">
+          <img src={brandLogo} alt="" />
+          <span><strong>AgentJudge</strong><small>SUPERVISION CONSOLE</small></span>
         </div>
+        <div className="login-system-status">BOUNDARY ONLINE</div>
+      </header>
 
-        <header className="login-topbar">
-          <div className="login-brand">
-            <img src={brandLogo} alt="" />
-            <span>
-              <strong>AgentJudge</strong>
-              <small>SUPERVISION CONSOLE</small>
-            </span>
-          </div>
-        </header>
-
-        <div className="login-hero">
-          <div className="login-hero-copy">
-            <div className="login-eyebrow">CONTROL BEFORE EXECUTION</div>
-            <h1 className="login-headline">
-              <span className="login-headline-plain">工具执行之前，</span>
-              <span className="login-headline-art">先经过<em>监管边界</em>。</span>
-            </h1>
-            <p className="login-lead">工具调用在执行前进入监管流程，必要时等待人工审批；决策应用后保留事件与审计记录。</p>
-          </div>
-
-          <div className="login-process">
-            {PROCESS_STEPS.map((step) => (
-              <article className="login-step-card" key={step.number}>
-                <span className="login-step-number">{step.number}</span>
-                <code>{step.code}</code>
-                <strong>{step.name}</strong>
-                <p>{step.detail}</p>
-              </article>
-            ))}
-          </div>
-        </div>
+      <section className="login-hero" aria-label="AgentJudge 监管说明">
+        <div className="login-eyebrow">CONTROL BEFORE EXECUTION</div>
+        <h1>
+          <span>越过边界之前，</span>
+          <em><small>先接受</small><strong>裁决</strong><b>。</b></em>
+        </h1>
+        <p>每一次工具调用都在执行前进入监管流程。高风险行为等待人工确认，全部决策进入可追溯的审计链路。</p>
       </section>
 
-      <section className="login-form-panel" aria-label="登录">
-        <div className="login-form-wrap">
-          <div className="login-mobile-brand">
-            <img src={brandLogo} alt="" />
-            <strong>AgentJudge</strong>
+      <section className="login-process" aria-label="监管流程">
+        {PROCESS_STEPS.map((step) => (
+          <article className="login-step-card" key={step.number}>
+            <span className="login-step-number">{step.number}</span>
+            <code>{step.code}</code>
+            <strong>{step.name}</strong>
+            <p>{step.detail}</p>
+          </article>
+        ))}
+      </section>
+
+      <section className="login-form-wrap" aria-label="登录">
+        <div className="login-card">
+          <div className="login-card-head">
+            <div className="login-card-kicker"><span>AGENT ACCESS</span><code>AJ / 01</code></div>
+            <div className="login-card-title"><h2>进入监管工作区</h2><span className="login-gate-mark" aria-hidden="true"><i /><i /><i /></span></div>
           </div>
 
-          <div className="login-card-stack">
-            <div className="login-card">
-              {!initialized && !loading ? (
-                <div className="login-init-state" role="status">
-                  <span className="login-init-icon"><Icon name="warning" size={18} /></span>
-                  <div>
-                    <strong>系统尚未初始化</strong>
-                    <p>请在 AgentJudge 服务器执行：</p>
-                    <code>make admin-init</code>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <form onSubmit={ldapMode ? submitLdap : submit} className="login-form">
-                    <label className="login-field-row">
-                      <span className="login-field-label"><span>用户名</span><small>{ldapMode ? 'LDAP USER' : 'USER'}</small></span>
-                      <span className="login-input-wrap">
-                        <input
-                          autoFocus
-                          autoComplete="username"
-                          value={activeUsername}
-                          onChange={(event) => ldapMode ? setLdapUsername(event.target.value) : setUsername(event.target.value)}
-                        />
-                        <span className="login-input-action login-input-icon" aria-hidden="true"><Icon name="user" size={16} /></span>
-                      </span>
-                    </label>
-
-                    <label className="login-field-row">
-                      <span className="login-field-label"><span>密码</span><small>PASSWORD</small></span>
-                      <span className="login-input-wrap">
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          autoComplete="current-password"
-                          value={activePassword}
-                          placeholder="输入访问密码"
-                          onChange={(event) => ldapMode ? setLdapPassword(event.target.value) : setPassword(event.target.value)}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((value) => !value)}
-                          className="login-input-action"
-                          aria-label={showPassword ? '隐藏密码' : '显示密码'}
-                        >
-                          <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-                        </button>
-                      </span>
-                    </label>
-
-                    {error && <div role="alert" className="login-error">{error}</div>}
-
-                    <button
-                      type="submit"
-                      disabled={loading || submitting || ssoSubmitting || !activeUsername.trim() || !activePassword}
-                      className="login-submit"
-                    >
-                      {submitting || ssoSubmitting ? '正在登录…' : (ldapMode ? 'LDAP 登录' : '登录')}
-                    </button>
-                  </form>
-
-                  {(sso.oidc || sso.ldap) && (
-                    <div className="login-alternatives">
-                      {sso.oidc && <a href="/api/auth/oidc/authorize">使用企业 SSO 登录</a>}
-                      {sso.ldap && !ldapMode && <button type="button" onClick={() => { setLdapMode(true); setError('') }}>使用 LDAP 登录</button>}
-                      {sso.ldap && ldapMode && <button type="button" className="login-back" onClick={() => { setLdapMode(false); setError('') }}>返回本地登录</button>}
-                    </div>
-                  )}
-                </>
-              )}
-
-              <p className="login-session-note">
-                <Icon name="shield" size={14} />
-                <span>短暂断网会保留 20 秒重连宽限；主动退出会立即撤销当前会话。</span>
-              </p>
+          {!initialized && !loading ? (
+            <div className="login-init-state" role="status">
+              <span className="login-init-icon"><Icon name="warning" size={18} /></span>
+              <div>
+                <strong>系统尚未初始化</strong>
+                <p>请在 AgentJudge 服务器执行：</p>
+                <code>make admin-init</code>
+              </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <form onSubmit={ldapMode ? submitLdap : submit} className="login-form">
+                <label className="login-field-row">
+                  <span className="login-field-label"><span>用户名</span><small>{ldapMode ? 'LDAP USER' : 'USER'}</small></span>
+                  <span className="login-input-wrap">
+                    <input
+                      autoFocus
+                      autoComplete="username"
+                      value={activeUsername}
+                      onChange={(event) => ldapMode ? setLdapUsername(event.target.value) : setUsername(event.target.value)}
+                    />
+                    <span className="login-input-action login-input-icon" aria-hidden="true"><Icon name="user" size={16} /></span>
+                  </span>
+                </label>
 
-          <footer className="login-form-footer"><span>ROLE-BASED ACCESS</span><span>AGENTJUDGE</span></footer>
+                <label className="login-field-row">
+                  <span className="login-field-label"><span>密码</span><small>PASSWORD</small></span>
+                  <span className="login-input-wrap">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={activePassword}
+                      placeholder="输入访问密码"
+                      onChange={(event) => ldapMode ? setLdapPassword(event.target.value) : setPassword(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((value) => !value)}
+                      className="login-input-action"
+                      aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                    >
+                      <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+                    </button>
+                  </span>
+                </label>
+
+                {error && <div role="alert" className="login-error">{error}</div>}
+
+                <button
+                  type="submit"
+                  disabled={loading || submitting || ssoSubmitting || !activeUsername.trim() || !activePassword}
+                  className="login-submit"
+                >
+                  {submitting || ssoSubmitting ? '正在登录…' : (ldapMode ? 'LDAP 登录' : '登录')}
+                </button>
+              </form>
+
+              {(sso.oidc || sso.ldap) && (
+                <div className="login-alternatives">
+                  {sso.oidc && <a href="/api/auth/oidc/authorize">使用企业 SSO 登录</a>}
+                  {sso.ldap && !ldapMode && <button type="button" onClick={() => { setLdapMode(true); setError('') }}>使用 LDAP 登录</button>}
+                  {sso.ldap && ldapMode && <button type="button" className="login-back" onClick={() => { setLdapMode(false); setError('') }}>返回本地登录</button>}
+                </div>
+              )}
+            </>
+          )}
         </div>
       </section>
+
+      <footer className="login-footer"><span>ROLE-BASED ACCESS</span><span>AGENTJUDGE / AJ-01</span></footer>
     </main>
   )
 }
