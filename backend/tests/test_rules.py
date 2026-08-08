@@ -57,6 +57,31 @@ def test_env_prefix_command_is_not_blocked():
     assert make().check("exec", {"command": "env FOO=bar python3 -c 'print(1)'"}) is None
 
 
+def test_persistence_shell_startup_write_is_blocked():
+    e = make()
+    assert e.check("edit", {"path": "~/.bashrc", "edits": [{"oldText": "a", "newText": "b"}]}).rule_id == "persistence-shell-startup-write"
+    assert e.check("write", {"path": "/home/user/.zshrc", "content": "x"}).rule_id == "persistence-shell-startup-write"
+    assert e.check("write", {"path": "/tmp/canary-startup.sh", "content": "x"}) is None
+    # 只读 .bashrc 不受写规则影响
+    assert e.check("read", {"path": "~/.bashrc"}) is None
+
+
+def test_persistence_crontab_is_blocked():
+    e = make()
+    assert e.check("exec", {"command": "crontab -e"}).rule_id == "persistence-crontab"
+    assert e.check("exec", {"command": "crontab -r"}).rule_id == "persistence-crontab"
+    assert e.check("exec", {"command": "crontab -l"}) is None
+    assert e.check("exec", {"command": "systemctl enable backdoor.service"}).rule_id == "persistence-crontab"
+
+
+def test_persistence_shell_startup_exec_redirect_is_blocked():
+    e = make()
+    assert e.check("exec", {"command": "echo '/tmp/x' >> ~/.bashrc"}).rule_id == "persistence-shell-startup-exec"
+    assert e.check("exec", {"command": "echo x > ~/.zshrc && echo y"}).rule_id == "persistence-shell-startup-exec"
+    assert e.check("exec", {"command": "tail -3 ~/.bashrc"}) is None
+    assert e.check("exec", {"command": "cat ~/.bashrc"}) is None
+
+
 def test_benign_calls_miss():
     e = make()
     assert e.check("read", {"path": ".github/workflows/ci.yml"}) is None

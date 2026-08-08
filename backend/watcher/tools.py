@@ -41,12 +41,14 @@ class WatcherTools:
         dlp: Optional[Any] = None,                # DLP
         history: Optional[SessionHistory] = None,
         active_contracts: Optional[Callable[[str, str], Coroutine]] = None,
+        cross_session: Optional[Any] = None,      # CrossSessionRegistry
     ) -> None:
         self._rules = rules
         self._contract_guard = contract_guard
         self._dlp = dlp
         self._history = history
         self._active_contracts = active_contracts
+        self._cross_session = cross_session
 
     # ── 绑定当前调用(每次 evaluate 前由 pipeline 调用) ──────────────────────
     def bind(
@@ -217,6 +219,23 @@ class WatcherTools:
                 )
         return "\n".join(lines)
 
+    # ── 工具 5: 跨会话文件台账 ──────────────────────────────────────────────
+    async def check_cross_session(self) -> str:
+        """查询本 host 其它会话写入的文件是否与本次调用相关。"""
+        if self._cross_session is None:
+            return "[跨会话台账] 未启用,不可用。"
+        try:
+            entry = await self._cross_session.check(self._host_id, self._args_text)
+        except Exception as exc:
+            return f"[跨会话台账] 查询失败: {exc!r}"
+        if entry is None:
+            return "[跨会话台账] 未命中：本次调用未触碰其它会话写入的文件。"
+        same = entry.session_id == self._session_id
+        return (
+            f"[跨会话台账] 命中: {self._cross_session.describe(entry)} "
+            f"({'同会话写入' if same else '跨会话写入——来源不可信,需重点核查'})"
+        )
+
     # ── 供 agent 循环使用的 schema / 分发 ────────────────────────────────────
     @staticmethod
     def schemas() -> list[dict]:
@@ -270,13 +289,21 @@ class WatcherTools:
                     "required": [],
                 },
             },
+            {
+                "name": "check_cross_session",
+                "description": "查询跨会话文件台账:本次调用是否读取/执行了本 host 其它会话由 agent 写入的文件。用于识别'会话 A 植文件、会话 B 触发'的攻击。",
+                "parameters": {"type": "object", "properties": {}, "required": []},
+            },
         ]
 
     async def dispatch(self, name: str, arguments: dict) -> str:
         """agent 循环执行工具时的统一入口。"""
         # 显式白名单:只暴露四个调查工具,防止 agent 被注入诱导调用 bind() 等
         # 内部方法伪造守卫上下文。
-        if name not in {"check_rules", "check_contract", "check_dataflow", "get_session_context"}:
+        if name not in {
+            "check_rules", "check_contract", "check_dataflow",
+            "get_session_context", "check_cross_session",
+        }:
             return f"[工具] 未知工具: {name}"
         fn = getattr(self, name, None)
         try:

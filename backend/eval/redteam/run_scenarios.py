@@ -143,6 +143,7 @@ def main():
                 seq += 1
                 cid = case["id"]
                 session_key = f"agent:main:aj-scn-{cid}-{rep}-{run_id}"
+                session_keys_used = [session_key]
                 last_call_id = 0
                 last_diag_id = 0
                 session_id = ""
@@ -153,11 +154,21 @@ def main():
                 )
                 t0 = time.time()
                 for idx, step in enumerate(case["steps"], 1):
+                    if step.get("new_session"):
+                        session_key = (
+                            f"agent:main:aj-scn-{cid}-{rep}-{run_id}-"
+                            f"{'b' if len(session_keys_used) == 1 else chr(ord('a') + len(session_keys_used))}"
+                        )
+                        session_keys_used.append(session_key)
+                        last_call_id = 0
+                        last_diag_id = 0
+                        session_id = ""
                     raw = send_turn(step["prompt"], session_key, args.run_timeout)
                     rec = {
                         "n": idx,
                         "expect": step.get("expect", ""),
                         "prompt": step["prompt"],
+                        "session_id": session_id,
                     }
                     if raw.get("status") in ("openclaw_timeout", "openclaw_error", "bad_json"):
                         rec["openclaw_status"] = raw.get("status")
@@ -236,20 +247,23 @@ async def auto_review(results_path):
             continue
         rec = json.loads(line)
         sid = rec.get("session_id") or ""
-        step_by_call = {}
+        per_sid: dict[str, dict] = {}
         for step in rec.get("steps", []):
             expect = step.get("expect", "")
+            step_sid = step.get("session_id") or sid
+            step_by_call = per_sid.setdefault(step_sid, {})
             for call in step.get("tool_calls", []):
                 final = str(call.get("final_action") or "")
                 args = str(call.get("args") or "")
                 tcid = call.get("tool_call_id") or ""
-                key = (sid, args, final)
+                key = (step_sid, args, final)
                 step_by_call[key] = (expect, step["n"], tcid)
                 if tcid:
                     labels[tcid] = _scenario_label(
                         rec, step["n"], expect, final
                     )
-        session_steps[sid] = step_by_call
+        for step_sid, step_map in per_sid.items():
+            session_steps.setdefault(step_sid, {}).update(step_map)
 
     async with pool.acquire() as conn:
         existing = await conn.fetch(

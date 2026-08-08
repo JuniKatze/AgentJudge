@@ -56,6 +56,14 @@ def args_to_text(args: object) -> str:
     return "" if args is None else str(args)
 
 
+def _tool_matches(selector: str, tool_name: str) -> bool:
+    """tool_selector 支持逗号分隔多工具（"write,edit"）或 "*" 通配。"""
+    sel = str(selector or "").strip()
+    if sel in ("", "*"):
+        return True
+    return tool_name in {s.strip() for s in sel.split(",") if s.strip()}
+
+
 class RulesEngine:
     def __init__(self, builtin_path: Path):
         self._builtin_path = builtin_path
@@ -117,7 +125,7 @@ class RulesEngine:
         for r in self._rules:
             if r.rule_id in disabled and not r.mandatory:
                 continue
-            if r.tool_selector not in ("", "*", tool_name):
+            if not _tool_matches(r.tool_selector, tool_name):
                 continue
             try:
                 matched = search_with_timeout(r.regex, text)

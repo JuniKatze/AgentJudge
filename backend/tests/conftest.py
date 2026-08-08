@@ -12,6 +12,7 @@ from engine.repository import RulesStore
 from skill.store import SkillStore
 from supervision.approval_store import ApprovalStateStore
 from supervision.review_store import ReviewStore
+from supervision.cross_session import CrossSessionRegistry
 
 _ALL_TABLES = [
     "approval_state_changes", "approval_states", "approval_reviews",
@@ -27,6 +28,7 @@ _ALL_TABLES = [
     # 以下仅由迁移创建,不入任何 store.init(),需显式建表以便 TRUNCATE。
     "signed_decision_uses", "notification_attempts",
     "model_providers",
+    "agent_written_files",
 ]
 
 _TRUNCATE_SQL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} RESTART IDENTITY CASCADE"
@@ -122,7 +124,8 @@ async def _init_schema() -> None:
     """Create all tables so TRUNCATE works even before a store is used."""
     # Each store's init() is idempotent (CREATE TABLE IF NOT EXISTS).
     for cls in (ConfigStore, CredentialStore, AuthStore, HostRegistry, AuditStore,
-                RulesStore, SkillStore, ApprovalStateStore, ReviewStore):
+                RulesStore, SkillStore, ApprovalStateStore, ReviewStore,
+                CrossSessionRegistry):
         store = cls()
         await store.init()
     pool = await get_pool()

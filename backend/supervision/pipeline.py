@@ -35,6 +35,12 @@ from engine.safe_regex import (
     RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
 )
 from .session import SessionResolver
+from .cross_session import (
+    CrossSessionRegistry,
+    WRITE_TOOLS as _CS_WRITE_TOOLS,
+    READ_EXEC_TOOLS as _CS_READ_EXEC_TOOLS,
+    extract_write_path,
+)
 from engine.hidden_ascii import HiddenAsciiScanner
 from watcher.watcher import Watcher
 from skill.contract import SkillContract, extract_contract
@@ -125,7 +131,8 @@ class ApprovalPipeline:
                  skill_store=None, contract_guard=None, history=None,
                  honeytokens: HoneytokenRegistry | None = None,
                  session_resolver: SessionResolver | None = None,
-                 approval_store=None, review_store: ReviewStore | None = None):
+                 approval_store=None, review_store: ReviewStore | None = None,
+                 cross_session: CrossSessionRegistry | None = None):
         self._hub = hub
         self._watcher = watcher
         self._cluster = cluster
@@ -157,6 +164,7 @@ class ApprovalPipeline:
         # 按真实 sessionId 缓存最近用户意图（llm_input 的 intent/prompt），
         # 供 approval_request intent 缺失时回填。
         self._session_intents: dict[str, str] = {}
+        self._cross_session = cross_session
         # 已做过"组合泄密"共存检测的会话，避免每次调用重复预警
         self._coexist_checked: set[str] = set()
         # 诱捕令牌注册表（可选），None 表示禁用，不影响现有行为
@@ -1205,6 +1213,18 @@ class ApprovalPipeline:
                     " trajectory signal %s for %s (session %s)",
                     ",".join(trajectory), tool_call_id[:8], session_id[:8],
                 )
+        if (
+            self._cross_session is not None
+            and str(tool_name or "").lower() in _CS_READ_EXEC_TOOLS
+        ):
+            entry = await self._cross_session.check(host_id, args_text)
+            if entry is not None and entry.session_id != session_id:
+                precontext.cross_session_entries.append(entry.to_payload())
+                precontext.trajectory_signals.append("cross_session_written_file")
+                _log.info(
+                    " cross-session written-file hit %s for %s (source %s)",
+                    entry.path, tool_call_id[:8], entry.session_id[:8],
+                )
 
         # 3) Run LLM evaluation (throttled by the watcher's semaphore)
         wcfg = eff.get("watcher", {})
@@ -1235,6 +1255,7 @@ class ApprovalPipeline:
                     dlp=self._dlp,
                     history=self._history,
                     active_contracts=self._active_contracts,
+                    cross_session=self._cross_session,
                 ).bind(
                     session_id, host_id, tool_name, args, intent, eff, tool_call_id,
                 )
@@ -1392,6 +1413,15 @@ class ApprovalPipeline:
                     session_id, tool_name, args_text, tool_call_id,
                     cfg=eff.get("dlp", {}),
                 )
+                if (
+                    self._cross_session is not None
+                    and str(tool_name or "").lower() in _CS_WRITE_TOOLS
+                ):
+                    write_path = extract_write_path(tool_name, args)
+                    if write_path:
+                        await self._cross_session.note_write(
+                            host_id, write_path, session_id, tool_name
+                        )
             return
 
     # ── 单事件策略试运行 ────────────────────────────────────────────────────────
@@ -1593,6 +1623,7 @@ class ApprovalPipeline:
                     dlp=self._dlp,
                     history=self._history,
                     active_contracts=self._active_contracts,
+                    cross_session=self._cross_session,
                 ).bind(
                     session_id, host_id, tool_name, params, intent, eff, tool_call_id,
                 )

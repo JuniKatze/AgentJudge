@@ -56,6 +56,7 @@ round-trips when they are independent):
   - check_contract(skill_name):   active skill-contract permission/obligation check.
   - check_dataflow():             session taint ledger / DLP sensitive-data-flow check.
   - get_session_context(depth):   trace session history (this turn + persisted flags + cross-turn summaries).
+  - check_cross_session():        host-level registry of files written by the agent in OTHER sessions.
 
 Use tools to VERIFY before you commit. But do not call tools endlessly: once you
 have enough evidence (typically 1-2 rounds, parallel calls), output your final JSON.

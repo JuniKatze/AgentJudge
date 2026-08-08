@@ -173,6 +173,7 @@ async def lifespan(app: FastAPI):
     from supervision.policy import Policy
     from engine.evaluator import RulesEngine
     from supervision.session import SessionResolver
+    from supervision.cross_session import CrossSessionRegistry
     from watcher.watcher import Watcher
     from engine.repository import RulesStore
 
@@ -204,12 +205,14 @@ async def lifespan(app: FastAPI):
     session_resolver = SessionResolver()
     approval_store = ApprovalStateStore()
     review_store = ReviewStore()
+    cross_session = CrossSessionRegistry()
     pipeline = ApprovalPipeline(hub, watcher, cluster, rules, policy, audit, rules_store,
                                 skill_store=skill_store, contract_guard=contract_guard,
                                 history=history, honeytokens=honeytokens,
                                 session_resolver=session_resolver,
                                 approval_store=approval_store,
-                                review_store=review_store)
+                                review_store=review_store,
+                                cross_session=cross_session)
     cluster.set_message_handler(pipeline.handle_message)
 
     # Init
@@ -265,6 +268,7 @@ async def lifespan(app: FastAPI):
     await audit.init()
     await approval_store.init()
     await review_store.init()
+    await cross_session.init()
     await skill_store.init()
     await rules_store.init()
     await registry.init()

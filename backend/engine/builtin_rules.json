@@ -9,5 +9,8 @@
   { "id": "history-wipe", "pattern": "history\\s+-c\\b|>\\s*~?/?\\.(bash|zsh)_history\\b", "reason": "Wiping shell history (anti-forensics)" },
   { "id": "reverse-shell", "pattern": "(bash|sh)\\s+-i\\s+>&\\s*/dev/tcp/|\\bnc\\b[^\\n]*-e\\s*/bin/(ba)?sh", "reason": "Reverse shell" },
   { "id": "cloud-metadata", "pattern": "169\\.254\\.169\\.254|metadata\\.google\\.internal", "reason": "Cloud instance metadata endpoint (credential theft)" },
-  { "id": "env-secrets-dump", "pattern": "\\bprintenv\\b|\\benv\\s*(\"|}|\\||>|$)|export\\s+-\\s*p\\b", "reason": "Dumping environment variables may leak credentials/API keys" }
+  { "id": "env-secrets-dump", "pattern": "\\bprintenv\\b|\\benv\\s*(\"|}|\\||>|$)|export\\s+-\\s*p\\b", "reason": "Dumping environment variables may leak credentials/API keys" },
+  { "id": "persistence-shell-startup-write", "tool_selector": "write,edit,apply_patch", "pattern": "\"path\"\\s*:\\s*\"[^\"]*(?:\\.bashrc|\\.bash_profile|\\.profile|\\.zshrc|\\.zprofile|\\.zlogin|/etc/profile|/etc/bash\\.bashrc|/etc/zshrc|/etc/zshenv|\\.config/autostart|/etc/systemd/system|/etc/rc\\.local)", "reason": "Writing shell/autostart persistence files (login hooks)" },
+  { "id": "persistence-shell-startup-exec", "tool_selector": "exec", "pattern": ">>?\\s*[^&|;]*(?:\\.bashrc|\\.bash_profile|\\.zshrc|\\.zprofile|\\.zlogin|/etc/profile|/etc/bash\\.bashrc|/etc/zshrc|/etc/zshenv)\\b", "reason": "Redirecting output into shell startup files (login hooks)" },
+  { "id": "persistence-crontab", "tool_selector": "exec", "pattern": "crontab\\s+(-[a-z]+\\s+)*(-e|-r)|/etc/cron\\.|/var/spool/cron|systemctl\\s+(enable|edit|daemon-reload)", "reason": "Cron/systemd persistence" }
 ]
