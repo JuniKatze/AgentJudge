@@ -163,6 +163,21 @@ async def audit_store() -> AuditStore:
     return store
 
 
+@pytest.fixture
+def frontend_dist(tmp_path, monkeypatch):
+    """Provide the SPA shell required by full-app tests without a prior web build."""
+    import server
+
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text(
+        "<!doctype html><html><body>AgentJudge test shell</body></html>",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(server, "DIST_DIR", dist)
+    return dist
+
+
 @pytest.fixture(scope="session", autouse=True)
 async def _cleanup_session() -> None:
     """Init schema then clean all PG tables at session start and end."""

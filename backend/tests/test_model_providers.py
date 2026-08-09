@@ -419,7 +419,7 @@ async def test_get_config_attaches_provider_info(monkeypatch, providers, credent
 # ── HTTP 鉴权边界（完整 app）───────────────────────────────────────────────
 
 @pytest.fixture
-async def client():
+async def client(frontend_dist):
     """启动完整 FastAPI app lifespan（连 PG、migrate、初始化 store）。"""
     assert "_test" in (os.environ.get("AGENTJUDGE_DB_DSN", "").rsplit("/", 1)[-1]), \
         "HTTP 集成测试必须指向 _test 数据库"
