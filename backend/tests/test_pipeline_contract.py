@@ -54,9 +54,9 @@ class _Rules:
 
 
 class _Policy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(action="allow", reason="ok", source="watcher")
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(action="allow", reason="ok", source="watcher")
 
 
 class _SkillStore:

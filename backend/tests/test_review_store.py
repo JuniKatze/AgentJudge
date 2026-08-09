@@ -11,7 +11,7 @@ async def test_enqueue_list_resolve_roundtrip():
         priority="urgent", decision="allow", reason="守卫亮灯后放行",
         severity="medium", confidence=0.55,
         agent_trace=[{"iteration": 1, "role": "tool_call", "content": "check_dataflow"}],
-        precontext={"rules_ask_hits": [{"rule_id": "r1"}]},
+        precontext={"rules_inspect_hits": [{"rule_id": "r1"}]},
     )
     assert first is not None and first["created"] is True
     pending = await store.list_pending()
@@ -21,7 +21,7 @@ async def test_enqueue_list_resolve_roundtrip():
     assert item["priority"] == "urgent"
     assert item["decision"] == "allow"
     assert item["agent_trace"][0]["role"] == "tool_call"
-    assert item["precontext"]["rules_ask_hits"][0]["rule_id"] == "r1"
+    assert item["precontext"]["rules_inspect_hits"][0]["rule_id"] == "r1"
     assert item["due_at"] > item["created_at"]
 
     # 幂等:重复入队只刷新,不产生第二行。

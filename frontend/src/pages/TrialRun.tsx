@@ -9,7 +9,7 @@ import { toast } from '../lib/toast-store'
 const VERDICT_META: Record<string, { label: string; className: string }> = {
   clear: { label: '放行', className: 'bg-success-light text-signal-green' },
   deny: { label: '阻断', className: 'bg-danger-light text-signal-red' },
-  ask: { label: '复核', className: 'bg-warning-light text-signal-amber' },
+  inspect: { label: 'Watcher 深检', className: 'bg-warning-light text-signal-amber' },
   shadow: { label: '影子命中', className: 'bg-accent-soft text-accent' },
   skipped: { label: '跳过', className: 'bg-surface-2 text-text-muted' },
   unknown: { label: '未知', className: 'bg-surface-2 text-text-muted' },
@@ -232,7 +232,6 @@ export default function TrialRun() {
               <div className="rounded-lg border border-border bg-card p-4">
                 <div className="mb-2 text-xs font-semibold text-text">有效配置</div>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs leading-5 text-text-secondary md:grid-cols-3">
-                  <p>配置版本：{result.effective_config.config_version}</p>
                   <p>主机组：{result.effective_config.group_name || '（默认/全局）'}</p>
                   <p>DLP：{result.effective_config.dlp_enabled ? '开启' : '关闭'}</p>
                   <p>Watcher：{result.effective_config.watcher.enabled ? '启用' : '停用'}{result.effective_config.watcher.model ? ` · ${result.effective_config.watcher.model}` : ''}</p>

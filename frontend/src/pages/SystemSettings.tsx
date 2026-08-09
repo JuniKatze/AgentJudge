@@ -5,8 +5,8 @@ import { useAuth } from '../lib/auth-context'
 const TABS = [
   {
     to: '/settings/system/watcher',
-    label: 'Watcher 与策略',
-    desc: '服务配置 · 失效保护 · 诊断',
+    label: '防护设置',
+    desc: 'Watcher · 风险边界 · 数据流',
   },
   {
     to: '/settings/system/notify',
@@ -28,7 +28,7 @@ export default function SystemSettings() {
   return (
     <div className="p-5 md:p-7" data-testid="page-system-settings">
       <PageHeader title="系统">
-        配置全局 Watcher、通知集成与管理员账户；各分区独立保存。
+        配置全局防护、通知集成与管理员账户；各分区独立保存。
       </PageHeader>
 
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">

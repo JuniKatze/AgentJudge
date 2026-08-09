@@ -1,5 +1,5 @@
 """Watcher Agent 工具调用推理循环:多轮 tool-calling(支持 ``asyncio.gather``
-并行),输出固定 JSON,非法值由 policy/Decision 规整收紧;任一环节超时/失败
+并行),输出固定 JSON,非法值由 policy 规整收紧;任一环节超时/失败
 → fail-close ``deny`` + ``review_priority=critical``,并记录 ``trace`` 供审计回放。
 本模块只负责推理循环与工具执行编排,LLM 客户端/模型/降级链归 ``Watcher``
 所有(通过 ``watcher._call_agent_llm`` 适配 OpenAI/Anthropic 方言)。
@@ -11,21 +11,19 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
+from log import get_logger
 from .prompts import extract_first_json
-from time_budget import (
-    WATCHER_AGENT_TIMEOUT_S,
-    WATCHER_LLM_CALL_TIMEOUT_S,
-)
+from time_budget import WATCHER_FINALIZATION_RESERVE_S, WATCHER_OFFLINE_BUDGET_S
 
 if TYPE_CHECKING:
     from .watcher import Watcher
 
+_log = get_logger(__name__)
+
 # 宽松硬上限:正常路径 1-3 轮即可,这里兜底防死循环。
 MAX_ITERATIONS = 8
-# 整个 agent 推理(含工具执行)的全局硬超时(秒);超时 → fail-close deny。
-AGENT_TIMEOUT = WATCHER_AGENT_TIMEOUT_S
-# 单次 LLM 调用(含 tool_calls)超时(秒)。
-LLM_CALL_TIMEOUT = WATCHER_LLM_CALL_TIMEOUT_S
+# Offline/direct evaluations use the same bounded budget as an online call.
+LLM_CALL_TIMEOUT = WATCHER_OFFLINE_BUDGET_S
 
 
 def _fail_safe_proposal(
@@ -91,7 +89,7 @@ class WatcherAgent:
         self._attempts = []
         self._trace = []
         t0 = time.perf_counter()
-        deadline = time.monotonic() + min(AGENT_TIMEOUT, max(1.0, float(call_timeout)))
+        deadline = time.monotonic() + max(0.1, float(call_timeout))
         messages: list[dict] = [{"role": "user", "content": user_prompt}]
         last_err = ""
         final_text = ""
@@ -103,7 +101,11 @@ class WatcherAgent:
                 break
             # 收尾保护：剩余预算不足且已经做过至少一轮工具调查时，强制模型
             # 不带工具直接输出终判 JSON，避免在长思考/长工具链里把预算烧光。
-            force_final = remaining < 45.0 and iteration >= 2 and bool(self._attempts)
+            force_final = (
+                remaining < WATCHER_FINALIZATION_RESERVE_S
+                and iteration >= 2
+                and bool(self._attempts)
+            )
             tools_for_call = None if force_final else tools
             if force_final:
                 self._trace.append({
@@ -247,14 +249,8 @@ class WatcherAgent:
         proposal["watcher_attempts"] = self._attempts
         proposal["watcher_latency_ms"] = latency_ms
         proposal["watcher_agent_trace"] = self._trace
-        # review_priority 缺省由 fold_drift(post_filter)统一处理:
-        # deny → routine(至少),allow → none;避免两处默认值漂移。
         return proposal
 
 
 def _log_safe(msg: str, detail: str) -> None:
-    try:
-        from log import get_logger
-        get_logger(__name__).info(f" {msg} detail={detail[:200]!r}")
-    except Exception:
-        pass
+    _log.info(" %s detail=%r", msg, detail[:200])

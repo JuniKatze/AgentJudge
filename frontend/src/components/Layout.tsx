@@ -26,7 +26,6 @@ const NAV_GROUPS: Array<{
     firstTo: '/supervision/approvals',
     items: [
       { to: '/supervision/approvals', label: '自动裁决与复核', icon: 'overview' },
-      { to: '/supervision/calibration', label: 'Watcher 校准', icon: 'pulse' },
       { to: '/supervision/rules', label: '规则学习', icon: 'rules' },
       { to: '/supervision/trial', label: '策略试运行', icon: 'bolt' },
       { to: '/supervision/providers', label: '模型服务', icon: 'database' },
@@ -87,7 +86,7 @@ const BREAD: Record<string, BreadcrumbItem[]> = {
   '/settings/hosts': [{ label: '设置' }, { label: '主机' }],
   '/settings/groups': [{ label: '设置' }, { label: '主机组' }],
   '/settings/system': [{ label: '设置' }, { label: '系统' }],
-  '/settings/system/watcher': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: 'Watcher 与策略' }],
+  '/settings/system/watcher': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '防护设置' }],
   '/settings/system/notify': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '通知与集成' }],
   '/settings/system/account': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '管理员账户' }],
   '/settings/selfcheck': [{ label: '设置' }, { label: '系统自检' }],

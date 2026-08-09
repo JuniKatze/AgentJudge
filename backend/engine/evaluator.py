@@ -78,13 +78,13 @@ class RulesEngine:
     def _load_file(path: Path | None, source: str) -> list[_Rule]:
         out: list[_Rule] = []
         if path is None or not path.exists():
-            return out
+            raise FileNotFoundError(f"{source} rules file not found: {path}")
         try:
             records = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return out
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"cannot load {source} rules from {path}: {exc}") from exc
         if not isinstance(records, list):
-            return out
+            raise ValueError(f"{source} rules must be a JSON array: {path}")
         for i, r in enumerate(records):
             if not isinstance(r, dict):
                 continue

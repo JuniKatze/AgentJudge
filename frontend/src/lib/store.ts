@@ -6,7 +6,6 @@ export interface LlmAnalysis {
   reasoning?: string
   severity?: string
   confidence?: number
-  askLevel?: string
   reviewPriority?: string
   signals?: string[]
   policyAdjusted?: boolean
@@ -41,7 +40,7 @@ export interface ToolEvent {
   sessionSource?: string
   intent?: string | null
   timestamp: string
-  status: 'pending' | 'analyzed' | 'resolved'
+  status: 'pending' | 'resolved'
   /** 事件级版本号(approval_states.version):旧消息不得覆盖新状态 */
   version?: number
   analysis?: LlmAnalysis
@@ -56,17 +55,12 @@ export interface ToolEvent {
   ruleHit?: string
   configVersion?: string
   ruleVersions?: string[]
-  operatorWindowExtended?: boolean
-  operatorTimeoutSeconds?: number
-  operatorDeadlineAt?: string
   durationMs?: number
   deliveryAcknowledged?: boolean
   deliveryApplied?: boolean
   deliveryReason?: string
   escalated?: boolean
   reviewedBy?: string
-  approvers?: string[]
-  approverIds?: Array<string | number>
   receivedAt?: number
   violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
   createdAt: number
@@ -187,25 +181,18 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
       return { ...state, items: [item, ...state.items].slice(0, MAX), toolCount: state.toolCount + 1 }
     }
 
-    case 'approval_analysis': {
-      const a = msg.llm_analysis
-      return {
-        ...state,
-        items: state.items.map((it) => {
-          if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
-          if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
-          return { ...it, version: msg.version ?? it.version, status: 'analyzed', rule: msg.rule || it.rule, operatorWindowExtended: msg.operatorWindowExtended, operatorTimeoutSeconds: msg.operatorTimeoutSeconds, operatorDeadlineAt: msg.operatorDeadlineAt, approvers: msg.approvers, approverIds: msg.approverIds, analysis: { decision: a.decision, severity: a.severity, confidence: a.confidence, reason: a.reason, reasoning: a.reasoning, askLevel: a.askLevel, reviewPriority: a.reviewPriority, signals: a.signals, policyAdjusted: a.policyAdjusted, watcherDecision: a.watcherDecision } }
-        }),
-      }
-    }
-
     case 'approval_resolved':
       return {
         ...state,
         items: state.items.map((it) => {
           if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId) return it
           if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
-          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, reviewPriority: msg.reviewPriority ?? it.reviewPriority, guardHits: msg.guardHits ?? it.guardHits, rule: msg.rule || it.rule, analysis: msg.watcherDecision ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision, reviewPriority: msg.reviewPriority ?? it.analysis?.reviewPriority } : it.analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
+          const analysis = msg.analysis
+            ? { ...it.analysis, ...msg.analysis }
+            : msg.watcherDecision
+              ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision, reviewPriority: msg.reviewPriority ?? it.analysis?.reviewPriority }
+              : it.analysis
+          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, reviewPriority: msg.reviewPriority ?? it.reviewPriority, guardHits: msg.guardHits ?? it.guardHits, rule: msg.rule || it.rule, analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
         }),
       }
 

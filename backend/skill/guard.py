@@ -65,7 +65,7 @@ class GuardHit:
     reason: str    # 一句中文说明
     skill: str     # 相关 skill（联合级别时为 ""）
     evidence: str  # 触发证据片段
-    action: str    # "deny" | "ask"
+    action: str    # "deny" | "inspect"
 
 
 class ContractGuard:
@@ -108,7 +108,7 @@ class ContractGuard:
                 reason=f"没有任何已加载 skill 声明可使用工具 {tool_name}",
                 skill="",
                 evidence=tool_name,
-                action="ask",
+                action="inspect",
             )
 
         # ② args_text 含 shell exec 但联合不允许 exec
@@ -133,7 +133,7 @@ class ContractGuard:
                         reason=f"访问主机 {host} 未在任何活跃 skill 的 can.net 中声明",
                         skill="",
                         evidence=host,
-                        action="ask",
+                        action="inspect",
                     )
 
         return None
@@ -152,7 +152,7 @@ class ContractGuard:
         trigger/before 可能是工具名（exec）或中文语义短语（覆盖 / 备份）:trigger 命中 =
         工具名精确相等 OR 短语出现在「当前调用文本」;before 满足 = 工具名在本轮轨迹
         OR 短语出现在「轨迹文本」。「上传新文件」不会误命中「覆盖」义务,而真正的
-        「覆盖却没先备份」会被拦。trace 兼容 list[str] 或 list[dict] 两种形式。
+        「覆盖却没先备份」会被拦。trace 接受工具名或带参数的调用记录。
         """
         trace_tools: set[str] = set()
         trace_parts: list[str] = []
@@ -185,7 +185,7 @@ class ContractGuard:
                 if not _groundable(before):
                     continue
 
-                action = "deny" if act == "block_if_missing" else "ask"
+                action = "deny" if act == "block_if_missing" else "inspect"
                 return GuardHit(
                     kind="obligation_violation",
                     rule=f"{before}_before_{trigger}",

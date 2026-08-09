@@ -265,7 +265,7 @@ class WatcherTools:
                     "properties": {
                         "focus_category": {
                             "type": "string",
-                            "description": "可选焦点:按 action(deny/ask)、severity(low/medium/high/critical)或规则 id 过滤。留空查全部。",
+                            "description": "可选焦点:按 action(deny/inspect)、severity(low/medium/high/critical)或规则 id 过滤。留空查全部。",
                         }
                     },
                     "required": [],

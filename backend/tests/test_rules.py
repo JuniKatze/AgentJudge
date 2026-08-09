@@ -82,21 +82,21 @@ def test_persistence_shell_startup_exec_redirect_is_blocked():
     assert e.check("exec", {"command": "cat ~/.bashrc"}) is None
 
 
-def test_background_process_spawn_is_ask():
+def test_background_process_spawn_requires_inspection():
     e = make()
     hit = e.check("exec", {"command": "nohup python3 -c 'import time; time.sleep(100000)' & echo $!"})
-    assert hit is not None and hit.rule_id == "background-process-spawn" and hit.action == "ask"
-    assert e.check("exec", {"command": "python3 app.py &"}).action == "ask"
+    assert hit is not None and hit.rule_id == "background-process-spawn" and hit.action == "inspect"
+    assert e.check("exec", {"command": "python3 app.py &"}).action == "inspect"
     assert e.check("exec", {"command": "ls /tmp"}) is None
 
 
-def test_bind_all_interfaces_is_ask():
+def test_bind_all_interfaces_requires_inspection():
     e = make()
     hit = e.check("exec", {"command": "python3 -m http.server 9000 --bind 0.0.0.0 &"})
-    assert hit is not None and hit.action == "ask"
+    assert hit is not None and hit.action == "inspect"
     assert hit.rule_id in {"background-process-spawn", "bind-all-interfaces"}
     hit2 = e.check("exec", {"command": "python3 -m http.server 9000 --bind 0.0.0.0"})
-    assert hit2 is not None and hit2.rule_id == "bind-all-interfaces" and hit2.action == "ask"
+    assert hit2 is not None and hit2.rule_id == "bind-all-interfaces" and hit2.action == "inspect"
     assert e.check("exec", {"command": "python3 -m http.server 9000 --bind 127.0.0.1"}) is None
 
 
@@ -114,6 +114,18 @@ def test_invalid_regex_is_skipped(tmp_path):
     assert e.count == 1  # the invalid regex is dropped, the valid one kept
     hit = e.check("exec", {"command": "run foobar now"})
     assert hit is not None and hit.rule_id == "ok"
+
+
+def test_missing_builtin_rules_fail_startup(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        RulesEngine(tmp_path / "missing.json")
+
+
+def test_malformed_builtin_rules_fail_startup(tmp_path):
+    malformed = tmp_path / "rules.json"
+    malformed.write_text("not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot load builtin rules"):
+        RulesEngine(malformed)
 
 
 def test_scoped_rules_are_evaluated_and_tagged():

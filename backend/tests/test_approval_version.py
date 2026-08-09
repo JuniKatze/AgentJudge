@@ -47,15 +47,15 @@ class _Watcher:
 
 
 class _AllowPolicy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(action="allow", reason="ok", source="watcher")
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(action="allow", reason="ok", source="watcher")
 
 
 class _AskPolicy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(action="ask", reason="review", source="watcher")
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(action="ask", reason="review", source="watcher")
 
 
 def _request_msg(tool_call_id):
@@ -69,7 +69,7 @@ def _lifecycle_events(hub, tool_call_id):
     return [
         e for e in hub.events
         if e.get("toolCallId") == tool_call_id
-        and e.get("type") in ("approval_request", "approval_analysis", "approval_resolved")
+        and e.get("type") in ("approval_request", "approval_resolved")
     ]
 
 
@@ -127,7 +127,7 @@ async def test_events_projection_exposes_version():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
-    row = await store.transition("host-p", "call-p", "pending_operator")
+    row = await store.transition("host-p", "call-p", "evaluating")
 
     class _Audit:
         async def recent_tool_events(self, since, limit=2000):
@@ -166,7 +166,7 @@ async def test_approval_history_exposes_structured_reviews():
     class _ApprovalStore:
         async def history(self, host_id, tool_call_id):
             assert (host_id, tool_call_id) == ("host-a", "call-a")
-            return [{"state": "pending_operator", "reason": "waiting"}]
+            return [{"state": "evaluating", "reason": "running"}]
 
     class _Audit:
         async def approval_reviews(self, host_id, tool_call_id):
@@ -191,6 +191,6 @@ async def test_approval_history_exposes_structured_reviews():
                 delattr(server._state, name)
 
     payload = json.loads(response.body)
-    assert payload["history"][0]["state"] == "pending_operator"
+    assert payload["history"][0]["state"] == "evaluating"
     assert payload["reviews"][0]["reviewer"] == "user-1"
     assert payload["reviews"][0]["stage"] == "first"

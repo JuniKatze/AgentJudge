@@ -83,14 +83,17 @@ async def _run_case(case: dict) -> bool:
         dlp=DataFlowGuard({"enabled": True, "trustedHosts": []}), honeytokens=HoneytokenRegistry(),
     )
     sid = f"eval-{case['name']}"
+    intent = case["name"]
     await pipe.handle_message("h", "host", json.dumps(
-        {"type": "llm_input", "runId": "r1", "sessionId": sid, "systemPrompt": "x", "timestamp": "t"}))
+        {"type": "llm_input", "runId": "r1", "sessionId": sid,
+         "systemPrompt": "执行用户请求", "intent": intent, "timestamp": "t"}))
     blocked = {}
     for i, (tool, cmd) in enumerate(case["steps"]):
         tcid = f"c{i}"
         await pipe.handle_message("h", "host", json.dumps(
             {"type": "approval_request", "toolCallId": tcid, "toolName": tool,
-             "params": {"command": cmd}, "runId": "r1", "timestamp": "t"}))
+             "params": {"command": cmd}, "runId": "r1", "intent": intent,
+             "timestamp": "t"}))
         # 被拦 = deny,或最终 review_priority != none(进入事后审计队列)。
         dec = cluster.decisions.get(tcid)
         resolved = next(

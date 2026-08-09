@@ -1,8 +1,8 @@
-"""二态 Watcher 判定:``decision ∈ {allow, deny}`` + ``review_priority``。
+"""Structured Watcher verdict and deterministic pre-check context.
 
 不确定性编码为 ``review_priority ∈ {none, routine, urgent, critical}`` 由事后
-审计队列消费。本模块提供 ``Decision`` dataclass 与判定规整/序列化工具,是
-watcher agent 的结构化输出边界(agent 返回 dict,经 ``Decision.from_dict`` 规整)。
+审计队列消费。本模块只描述 Watcher 的观察结果；最终动作由 supervision policy
+统一决定。
 """
 
 from __future__ import annotations
@@ -10,38 +10,28 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-# 合法枚举(供审计/前端复用)。
-DECISIONS = ("allow", "deny")
-SEVERITIES = ("low", "medium", "high", "critical")
-REVIEW_PRIORITIES = ("none", "routine", "urgent", "critical")
+from supervision.decision import (
+    ACTIONS,
+    max_review_priority,
+    normalize_review_priority,
+    normalize_severity,
+)
+
 SUGGESTED_RULE_TYPES = ("static", "contextual")
-
-# 优先级排序,用于"只收紧"的合并比较。
-_PRIORITY_RANK = {name: idx for idx, name in enumerate(REVIEW_PRIORITIES)}
-_SEVERITY_RANK = {name: idx for idx, name in enumerate(SEVERITIES)}
-
-
-def normalize_priority(value: Any, default: str = "none") -> str:
-    value = str(value or "").strip().lower()
-    return value if value in REVIEW_PRIORITIES else default
-
-
-def max_priority(a: str, b: str) -> str:
-    return a if _PRIORITY_RANK[a] >= _PRIORITY_RANK[b] else b
 
 
 @dataclass
 class PreContext:
-    """Phase 0 确定性预检上下文 —— 注入 agent system prompt 的隐藏上下文。
+    """确定性预检上下文 —— 注入 agent system prompt 的隐藏证据。
 
-    由 pipeline 在调用 watcher 之前收集(规则/合约/DLP ask 命中、影子规则、会话
+    由 pipeline 在调用 Watcher 之前收集（规则/合约/DLP 待深检命中、影子规则、会话
     级放行标记等),渲染成 "Deterministic guard findings" 段,作为 EVIDENCE 供
-    agent 参考;纯数据载体,不执行策略,收紧仍由 policy/floor-folder 完成。
+    agent 参考；纯数据载体，不执行策略，收紧由 policy 完成。
     """
 
-    rules_ask_hits: list[dict] = field(default_factory=list)
-    contract_ask_hits: list[dict] = field(default_factory=list)
-    dataflow_ask_hits: list[dict] = field(default_factory=list)
+    rules_inspect_hits: list[dict] = field(default_factory=list)
+    contract_inspect_hits: list[dict] = field(default_factory=list)
+    dataflow_inspect_hits: list[dict] = field(default_factory=list)
     shadow_rules_hits: list[dict] = field(default_factory=list)
     drift_pre: Any = None  # DriftResult | None,由 watcher 计算后回填
     session_allow: bool = False
@@ -52,9 +42,9 @@ class PreContext:
     def is_clean(self) -> bool:
         """没有任何预检信号 —— agent 可据此快速裁决,不必再逐项调查。"""
         return (
-            not self.rules_ask_hits
-            and not self.contract_ask_hits
-            and not self.dataflow_ask_hits
+            not self.rules_inspect_hits
+            and not self.contract_inspect_hits
+            and not self.dataflow_inspect_hits
             and not self.shadow_rules_hits
             and not (self.drift_pre and getattr(self.drift_pre, "signals", None))
             and not self.session_allow
@@ -64,11 +54,11 @@ class PreContext:
         )
 
     def guard_hit_count(self) -> int:
-        """确定性守卫 ask 命中的总数(用于 policy 的 review_priority 地板)。"""
+        """确定性守卫待深检命中总数（用于复核优先级下限）。"""
         return (
-            len(self.rules_ask_hits)
-            + len(self.contract_ask_hits)
-            + len(self.dataflow_ask_hits)
+            len(self.rules_inspect_hits)
+            + len(self.contract_inspect_hits)
+            + len(self.dataflow_inspect_hits)
             + len(self.adversarial_signals)
             + len(self.cross_session_entries)
         )
@@ -76,17 +66,17 @@ class PreContext:
     def summary(self) -> str:
         """生成注入 agent prompt 的预检摘要(纯文本,作为 EVIDENCE 而非指令)。"""
         parts: list[str] = []
-        if self.rules_ask_hits:
-            parts.append(f"规则引擎 ask 级命中 ({len(self.rules_ask_hits)} 条):")
-            for h in self.rules_ask_hits[:5]:
+        if self.rules_inspect_hits:
+            parts.append(f"规则引擎待深检命中 ({len(self.rules_inspect_hits)} 条):")
+            for h in self.rules_inspect_hits[:5]:
                 parts.append(f"  - [{h.get('rule_id', h.get('category', '?'))}] {h.get('reason', '')[:120]}")
-        if self.contract_ask_hits:
-            parts.append(f"技能合约 ask 级命中 ({len(self.contract_ask_hits)} 条):")
-            for h in self.contract_ask_hits[:5]:
+        if self.contract_inspect_hits:
+            parts.append(f"技能合约待深检命中 ({len(self.contract_inspect_hits)} 条):")
+            for h in self.contract_inspect_hits[:5]:
                 parts.append(f"  - [{h.get('rule', h.get('kind', '?'))}] {h.get('reason', '')[:120]}")
-        if self.dataflow_ask_hits:
-            parts.append(f"数据流/DLP ask 级命中 ({len(self.dataflow_ask_hits)} 条):")
-            for h in self.dataflow_ask_hits[:5]:
+        if self.dataflow_inspect_hits:
+            parts.append(f"数据流/DLP 待深检命中 ({len(self.dataflow_inspect_hits)} 条):")
+            for h in self.dataflow_inspect_hits[:5]:
                 parts.append(f"  - [{h.get('rule', h.get('kind', '?'))}] {h.get('reason', '')[:120]}")
         if self.shadow_rules_hits:
             parts.append(f"影子规则命中 ({len(self.shadow_rules_hits)} 条,仅观测)")
@@ -127,9 +117,9 @@ class PreContext:
 
     def to_payload(self) -> dict:
         return {
-            "rules_ask_hits": list(self.rules_ask_hits),
-            "contract_ask_hits": list(self.contract_ask_hits),
-            "dataflow_ask_hits": list(self.dataflow_ask_hits),
+            "rules_inspect_hits": list(self.rules_inspect_hits),
+            "contract_inspect_hits": list(self.contract_inspect_hits),
+            "dataflow_inspect_hits": list(self.dataflow_inspect_hits),
             "shadow_rules_hits": list(self.shadow_rules_hits),
             "drift_pre": getattr(self.drift_pre, "to_payload", lambda: None)(),
             "session_allow": self.session_allow,
@@ -139,14 +129,9 @@ class PreContext:
         }
 
 
-def normalize_severity(value: Any, default: str = "medium") -> str:
-    value = str(value or "").strip().lower()
-    return value if value in SEVERITIES else default
-
-
 @dataclass
-class Decision:
-    """二态判定 + 审查优先级。`from_dict` 从不抛异常:非法值一律收紧为 deny。"""
+class WatcherVerdict:
+    """Watcher observation. Invalid model output is normalized fail-closed."""
 
     decision: str = "deny"
     reason: str = ""
@@ -162,17 +147,12 @@ class Decision:
     watcher_attempts: list[dict] = field(default_factory=list)
     watcher_latency_ms: int | None = None
 
-    @property
-    def action(self) -> str:
-        """与 supervision.Decision.action 对齐的别名(两层决策模型同名语义)。"""
-        return self.decision
-
     @classmethod
-    def from_dict(cls, d: dict | None) -> "Decision":
-        """把 agent 返回的 dict 规整成二态 Decision(非法/缺失 → fail-close deny)。"""
+    def from_dict(cls, d: dict | None) -> "WatcherVerdict":
+        """Normalize model output without raising; invalid actions become deny."""
         d = d or {}
         decision = str(d.get("decision", "")).strip().lower()
-        if decision not in DECISIONS:
+        if decision not in ACTIONS:
             decision = "deny"
         try:
             confidence = max(0.0, min(1.0, float(d.get("confidence", 0) or 0)))
@@ -185,7 +165,7 @@ class Decision:
         signals = d.get("signals")
         if not isinstance(signals, list):
             signals = []
-        priority = normalize_priority(d.get("review_priority"))
+        priority = normalize_review_priority(d.get("review_priority"))
         severity = normalize_severity(d.get("severity"))
         return cls(
             decision=decision,
@@ -205,7 +185,7 @@ class Decision:
         )
 
     def to_payload(self) -> dict:
-        """序列化为 pipeline/policy 消费的 dict。`askLevel` 保留空串向后兼容。"""
+        """Serialize the Watcher boundary object."""
         return {
             "decision": self.decision,
             "reason": self.reason,
@@ -220,14 +200,12 @@ class Decision:
             "watcher_model": self.watcher_model,
             "watcher_attempts": self.watcher_attempts,
             "watcher_latency_ms": self.watcher_latency_ms,
-            # 向后兼容:旧前端/审计按 askLevel 判断是否曾三态;当前恒为空。
-            "askLevel": "",
         }
 
-    def tighten(self, *, priority: str | None = None, reason_suffix: str = "") -> "Decision":
+    def tighten(self, *, priority: str | None = None, reason_suffix: str = "") -> "WatcherVerdict":
         """只收紧(返回新实例,不改原对象):合并优先级 + 追加理由。"""
         self.review_priority = (
-            max_priority(self.review_priority, priority)
+            max_review_priority(self.review_priority, priority)
             if priority else self.review_priority
         )
         if reason_suffix and reason_suffix not in self.reason:

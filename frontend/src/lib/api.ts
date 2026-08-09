@@ -33,7 +33,6 @@ import type {
   ReviewItem,
   ModelProvider,
   WatcherLimits,
-  WatcherCalibration,
 } from './types'
 import type { EventItem } from './store'
 import { DEFAULT_REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } from './time-budget'
@@ -368,10 +367,6 @@ export function getTimeseries(hostId?: string): Promise<TimeBucket[]> {
 
 export function getAuditVerify(): Promise<IntegrityResult> {
   return request('/api/audit/verify')
-}
-
-export function getWatcherCalibration(): Promise<WatcherCalibration> {
-  return request('/api/audit/watcher-calibration')
 }
 
 // ── Rules ──

@@ -3,31 +3,45 @@
 from datetime import datetime, timedelta, timezone
 
 from time_budget import (
-    POINTER_ANALYSIS_MIN_MS,
-    POINTER_ANALYSIS_MAX_MS,
-    WATCHER_CONFIG_DEFAULT_S,
-    WATCHER_CONFIG_MAX_S,
-    WATCHER_CONFIG_MIN_S,
+    DECISION_DELIVERY_RESERVE_S,
+    DECISION_TIMEOUT_MS,
+    DecisionDeadline,
     WATCHER_LIMITS,
-    WATCHER_PHASE_MAX_S,
     clamp_int,
     remaining_until,
 )
 
 
 def test_watcher_limits_are_consistent():
-    limits = WATCHER_LIMITS["timeout"]
-    assert limits["min"] == WATCHER_CONFIG_MIN_S
-    assert limits["max"] == WATCHER_CONFIG_MAX_S
-    assert limits["min"] <= limits["default"] <= limits["max"]
-    assert limits["max"] == 600
+    assert set(WATCHER_LIMITS) == {"concurrency"}
 
 
-def test_pointer_analysis_bounds_and_watcher_phase_are_ordered():
-    assert POINTER_ANALYSIS_MIN_MS <= POINTER_ANALYSIS_MAX_MS
-    # 20s pointer budget must stay above the 15s watcher phase so the
-    # transport reserve still fits.
-    assert POINTER_ANALYSIS_MAX_MS / 1000 > WATCHER_PHASE_MAX_S
+def test_decision_deadline_caps_legacy_long_timeout_and_reserves_delivery_once():
+    deadline = DecisionDeadline.from_request(
+        620_000, None, monotonic_now=100.0, wall_now=1_000.0,
+    )
+    assert deadline.effective_timeout_ms == DECISION_TIMEOUT_MS
+    assert deadline.remaining(monotonic_now=100.0) == 60.0
+    assert deadline.work_budget(monotonic_now=100.0) == 60.0 - DECISION_DELIVERY_RESERVE_S
+
+
+def test_decision_deadline_honours_pointer_absolute_deadline_and_transport_delay():
+    absolute = datetime.fromtimestamp(1_012.5, timezone.utc).isoformat()
+    deadline = DecisionDeadline.from_request(
+        60_000, absolute, monotonic_now=200.0, wall_now=1_000.0,
+    )
+    assert deadline.effective_timeout_ms == 12_500
+    assert deadline.remaining(monotonic_now=200.0) == 12.5
+    assert deadline.work_budget(monotonic_now=200.0) == 10.5
+
+
+def test_expired_pointer_deadline_never_reopens_a_window():
+    absolute = datetime.fromtimestamp(999.0, timezone.utc).isoformat()
+    deadline = DecisionDeadline.from_request(
+        60_000, absolute, monotonic_now=200.0, wall_now=1_000.0,
+    )
+    assert deadline.remaining(monotonic_now=200.0) == 0.0
+    assert deadline.work_budget(monotonic_now=200.0) == 0.0
 
 
 def test_clamp_int_parses_and_clamps():

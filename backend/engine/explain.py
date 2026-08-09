@@ -31,7 +31,7 @@ _TARGET_HINTS: tuple[tuple[str, str], ...] = (
 )
 
 _ADVICE_LABEL = {"promote": "建议晋升", "observe": "继续观察", "reject": "建议拒绝"}
-_ACTION_LABEL = {"deny": "阻断", "ask": "转人工"}
+_ACTION_LABEL = {"deny": "阻断", "inspect": "交 Watcher 深度检查"}
 
 
 def _match_targets(pattern: str) -> list[str]:

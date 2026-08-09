@@ -17,7 +17,7 @@ from supervision.cross_session import CrossSessionRegistry
 _ALL_TABLES = [
     "approval_state_changes", "approval_states", "approval_reviews",
     "decision_deliveries", "tool_calls", "sessions", "model_runs", "dataflow_edges",
-    "alerts", "audit_tips", "eval_runs", "review_items", "pending_asks",
+    "alerts", "audit_tips", "eval_runs", "review_items",
     "rules_active", "rule_candidates",
     "rule_exceptions", "rule_versions",
     "agents", "agent_groups", "setting_changes",

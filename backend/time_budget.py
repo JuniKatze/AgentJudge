@@ -15,30 +15,25 @@ Rules of thumb:
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 # ── Watcher configuration (admin-facing) ───────────────────────────────────
-# 方案 A：watcher 有宽裕的硬兜底（默认 5 分钟），可在前端配置；真正限制
-# 资源的并发/队列/工作量控制，而不是把秒数卡得很紧。
-WATCHER_CONFIG_MIN_S = 5
-WATCHER_CONFIG_MAX_S = 600
-WATCHER_CONFIG_DEFAULT_S = 300
+# Watcher uses a configurable upper bound; concurrency limits resource usage.
 WATCHER_CONCURRENCY_MIN = 1
 WATCHER_CONCURRENCY_MAX = 20
 WATCHER_CONCURRENCY_DEFAULT = 5
 
 # Watcher runtime budget (effective caps, not directly configurable).
-WATCHER_RUNTIME_DEFAULT_S = WATCHER_CONFIG_DEFAULT_S
-WATCHER_AGENT_TIMEOUT_S = WATCHER_CONFIG_MAX_S
-WATCHER_LLM_CALL_TIMEOUT_S = WATCHER_CONFIG_MAX_S
 WATCHER_PROBE_TIMEOUT_S = 10.0
-WATCHER_PHASE_MAX_S = 600.0
+WATCHER_OFFLINE_BUDGET_S = 58.0
+WATCHER_FINALIZATION_RESERVE_S = 30.0
 
 # ── Approval pipeline ──────────────────────────────────────────────────────
-POINTER_ANALYSIS_MIN_MS = 1_000
-POINTER_ANALYSIS_MAX_MS = 620_000
-TRANSPORT_RESERVE_S = 1.0
+DECISION_TIMEOUT_MS = 60_000
+DECISION_TIMEOUT_MIN_MS = 1_000
+DECISION_DELIVERY_RESERVE_S = 2.0
 
 # Decision delivery ACK.
 ACK_TIMEOUT_S = 0.75
@@ -88,17 +83,63 @@ REVIEW_SLA_SECONDS = {
 
 
 WATCHER_LIMITS = {
-    "timeout": {
-        "min": WATCHER_CONFIG_MIN_S,
-        "max": WATCHER_CONFIG_MAX_S,
-        "default": WATCHER_CONFIG_DEFAULT_S,
-    },
     "concurrency": {
         "min": WATCHER_CONCURRENCY_MIN,
         "max": WATCHER_CONCURRENCY_MAX,
         "default": WATCHER_CONCURRENCY_DEFAULT,
     },
 }
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionDeadline:
+    """The single monotonic deadline for one intercepted tool call.
+
+    Pointer's absolute timestamp accounts for transport delay. The duration is
+    also applied as a conservative cap, so clock skew or an older Pointer can
+    never extend Backend's one-minute safety bound.
+    """
+
+    terminal_mono: float
+    effective_timeout_ms: int
+    deadline_at: str | None
+
+    @classmethod
+    def from_request(
+        cls,
+        timeout_ms: Any,
+        deadline_at: Any,
+        *,
+        monotonic_now: float | None = None,
+        wall_now: float | None = None,
+    ) -> "DecisionDeadline":
+        mono = time.monotonic() if monotonic_now is None else float(monotonic_now)
+        wall = time.time() if wall_now is None else float(wall_now)
+        requested = clamp_int(
+            timeout_ms,
+            DECISION_TIMEOUT_MIN_MS,
+            DECISION_TIMEOUT_MS,
+            DECISION_TIMEOUT_MS,
+        )
+        remaining_s = ms_to_s(requested)
+        absolute = _parse_utc_timestamp(deadline_at)
+        if absolute is not None:
+            remaining_s = min(remaining_s, max(0.0, absolute - wall))
+        return cls(
+            terminal_mono=mono + remaining_s,
+            effective_timeout_ms=max(0, s_to_ms(remaining_s)),
+            deadline_at=str(deadline_at) if absolute is not None else None,
+        )
+
+    def remaining(self, *, monotonic_now: float | None = None) -> float:
+        now = time.monotonic() if monotonic_now is None else float(monotonic_now)
+        return max(0.0, self.terminal_mono - now)
+
+    def work_budget(self, *, monotonic_now: float | None = None) -> float:
+        return max(
+            0.0,
+            self.remaining(monotonic_now=monotonic_now) - DECISION_DELIVERY_RESERVE_S,
+        )
 
 
 def clamp_int(value: Any, low: int, high: int, default: int) -> int:
@@ -126,13 +167,22 @@ def remaining_until(iso: str | None, reserve_s: float = 0.0) -> float:
     """
     if not iso:
         return 0.0
-    try:
-        deadline = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
+    timestamp = _parse_utc_timestamp(iso)
+    if timestamp is None:
         return 0.0
+    return max(0.0, timestamp - time.time() - reserve_s)
+
+
+def _parse_utc_timestamp(value: Any) -> float | None:
+    if not value:
+        return None
+    try:
+        deadline = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
     if deadline.tzinfo is None:
         deadline = deadline.replace(tzinfo=timezone.utc)
-    return max(0.0, deadline.timestamp() - time.time() - reserve_s)
+    return deadline.timestamp()
 
 
 def utc_now_iso() -> str:

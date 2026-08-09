@@ -12,7 +12,7 @@ export const state = {
 };
 
 export const dashboards = new Map(); // connId → ws.WebSocket
-export const pending = new Map();    // toolCallId → { resolve, timer, expire, extensionId, deadlineAt }
+export const pending = new Map();    // toolCallId → { resolve, timer, expire, timeoutMs, deadlineAt }
 export const terminalDecisions = new Map(); // toolCallId → applied terminal decision
 export const wss = new WebSocketServer({ noServer: true });
 
@@ -31,7 +31,6 @@ export function approvalStateSnapshot() {
       toolCallId,
       deadlineAt: entry.deadlineAt || null,
       timeoutMs: entry.timeoutMs || null,
-      extensionId: entry.extensionId || null,
     })),
     terminal: [...terminalDecisions.entries()].map(([toolCallId, value]) => ({
       toolCallId,

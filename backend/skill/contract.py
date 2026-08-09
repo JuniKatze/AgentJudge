@@ -2,7 +2,7 @@
 串起 capability(③ 行)/declaration(④ 言)/dicv(⑤ 测谎)/risk(⑥ 定级)产出最终
 ``SkillContract``。合并方向(地板原则):``can.*`` 只认代码实测,文档声称不进 can;
 ``trifecta`` = 代码实测 OR 文档声明,只加严;保留稳定 summary 形状,新增 detail
-字段(证据链,向后兼容)。只依赖 stdlib + 同层子模块,不 import 运行时层。
+字段（证据链）。只依赖 stdlib 与同层子模块，不依赖运行时层。
 """
 
 import re
@@ -54,11 +54,11 @@ class SkillContract:
     package_hash: str
     can: dict          # {"tools": list, "fs_read": list, "fs_write": list, "net": list, "exec": bool}
     must: list[dict]   # [{"trigger": str, "before": str, "action": "block_if_missing"}]
-    cannot: list[dict] # [{"rule": str, "action": "block"|"ask"}]
+    cannot: list[dict] # [{"rule": str, "action": "block"|"inspect"}]
     trifecta: dict     # {"reads_private": bool, "handles_untrusted": bool, "external_comms": bool}
     decl_vs_impl: str  # "consistent" | "divergent"
     intent_grade: str  # "ok" | "suspicious" | "over"
-    # ── detail（证据链 / 治理产物；新增，向后兼容：from_dict 用 .get 兜底）──────────
+    # ── detail（证据链 / 治理产物）───────────────────────────────────────
     capabilities: list = field(default_factory=list)    # 序列化的 Capability（行·证据）
     taint: list = field(default_factory=list)           # 序列化的 TaintFlow（证据级外泄）
     recommendations: list = field(default_factory=list) # 整改建议

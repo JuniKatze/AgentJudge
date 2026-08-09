@@ -34,7 +34,7 @@ def test_late_viewer_can_replay_history():
     async def go():
         # Events happened before the viewer connected.
         await hub.broadcast({"type": "approval_request", "toolCallId": "tc-1"})
-        await hub.broadcast({"type": "approval_analysis", "toolCallId": "tc-1"})
+        await hub.broadcast({"type": "approval_resolved", "toolCallId": "tc-1"})
         # Viewer connects now and gets the snapshot replayed to it.
         hub.add(late)
         snap = hub.snapshot()
@@ -68,4 +68,3 @@ def test_buffer_is_bounded():
     snap = hub.snapshot()
     assert len(snap) == 3
     assert [e["toolCallId"] for e in snap] == ["tc-7", "tc-8", "tc-9"]   # newest kept
-

@@ -6,7 +6,7 @@ from typing import Any
 
 RULE_STATUSES = {"candidate", "shadow", "active", "rejected", "retired"}
 RULE_SCOPES = {"global", "group"}
-RULE_ACTIONS = {"deny", "ask"}
+RULE_ACTIONS = {"deny", "inspect"}
 
 
 @dataclass(frozen=True)

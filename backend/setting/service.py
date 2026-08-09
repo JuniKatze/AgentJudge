@@ -16,10 +16,8 @@ import uuid
 import asyncpg
 
 from store.pg import get_pool
+from supervision.policy import PolicyConfig
 from time_budget import (
-    WATCHER_CONFIG_DEFAULT_S,
-    WATCHER_CONFIG_MAX_S,
-    WATCHER_CONFIG_MIN_S,
     WATCHER_CONCURRENCY_DEFAULT,
     WATCHER_CONCURRENCY_MAX,
     WATCHER_CONCURRENCY_MIN,
@@ -30,9 +28,8 @@ from time_budget import (
 
 _SECTIONS = ("watcher", "policy", "dlp")
 DEFAULT_GROUP_ID = "default"
-_GROUP_WATCHER_KEYS = {"enabled", "model", "timeout"}
-# Back-compat alias; new code should use time_budget directly.
-_WATCHER_TIMEOUT_MAX_SECONDS = WATCHER_CONFIG_MAX_S
+_GROUP_WATCHER_KEYS = {"enabled", "model"}
+_GROUP_POLICY_KEYS = {"maxAutoAllowSeverity", "minAllowConfidence"}
 
 
 def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
@@ -46,12 +43,13 @@ def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
             # A group may tune approval behaviour, but it cannot replace the
             # system Watcher endpoint, wire format, concurrency or credential.
             grp = {key: value for key, value in grp.items() if key in _GROUP_WATCHER_KEYS}
+        elif seg == "policy":
+            grp = {key: value for key, value in grp.items() if key in _GROUP_POLICY_KEYS}
         base.update(grp)
         if seg == "watcher":
-            base["timeout"] = max(
-                WATCHER_CONFIG_MIN_S,
-                min(WATCHER_CONFIG_MAX_S, int(base.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
-            )
+            base.pop("timeout", None)
+        elif seg == "policy":
+            base = PolicyConfig.from_mapping(base).to_mapping()
         out[seg] = base
     return out
 
@@ -64,6 +62,12 @@ def sanitize_group_config(config: dict) -> dict:
         cleaned["watcher"] = {
             key: value for key, value in watcher_cfg.items()
             if key in _GROUP_WATCHER_KEYS
+        }
+    policy_cfg = cleaned.get("policy")
+    if isinstance(policy_cfg, dict):
+        cleaned["policy"] = {
+            key: value for key, value in policy_cfg.items()
+            if key in _GROUP_POLICY_KEYS
         }
     # 人工审批已淘汰：approvers/approverIds 不再参与任何裁决逻辑，直接丢弃。
     cleaned.pop("approvers", None)
@@ -126,19 +130,8 @@ DEFAULT_CONFIG: dict = {
         "model": "deepseek-v4-pro",
         "provider_id": "builtin-deepseek",
         "concurrency": WATCHER_CONCURRENCY_DEFAULT,
-        "timeout": WATCHER_CONFIG_DEFAULT_S,
     },
-    "policy": {
-        # 与 supervision/policy.py 的 DEFAULT_POLICY 使用同一套键,
-        # 管理端调整的复核优先级/置信度门槛才能真正生效。
-        "maxAutoAllowSeverity": "medium",
-        "minAllowConfidence": 0.6,
-        "lowConfidenceFloor": 0.4,
-        "lowConfidenceAllowPriority": "urgent",
-        "lowConfidenceDenyPriority": "urgent",
-        "fallbackPriority": "critical",
-        "minDenyHighSeverityPriority": "urgent",
-    },
+    "policy": PolicyConfig().to_mapping(),
     "dlp": {
         "enabled": True,
         "trustedHosts": [
@@ -182,9 +175,6 @@ DEFAULT_CONFIG: dict = {
         "export": True,
     },
 }
-
-_SEVERITIES = {"low", "medium", "high", "critical"}
-_PRIORITIES = {"none", "routine", "urgent", "critical"}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS config_global (
@@ -358,10 +348,7 @@ class ConfigStore:
 
     def watcher(self) -> dict:
         watcher_cfg = dict(self._config.get("watcher", DEFAULT_CONFIG["watcher"]))
-        watcher_cfg["timeout"] = max(
-            WATCHER_CONFIG_MIN_S,
-            min(WATCHER_CONFIG_MAX_S, int(watcher_cfg.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
-        )
+        watcher_cfg.pop("timeout", None)
         watcher_cfg["apiKey"] = self._watcher_api_key
         return watcher_cfg
 
@@ -370,7 +357,9 @@ class ConfigStore:
         self._watcher_api_key = value.strip()
 
     def policy(self) -> dict:
-        return self._config.get("policy", DEFAULT_CONFIG["policy"])
+        return PolicyConfig.from_mapping(
+            self._config.get("policy", DEFAULT_CONFIG["policy"])
+        ).to_mapping()
 
     def dlp(self) -> dict:
         return self._config.get("dlp", DEFAULT_CONFIG["dlp"])
@@ -393,6 +382,7 @@ class ConfigStore:
 
     def _apply_watcher(self, w: dict) -> None:
         cur = self._config.setdefault("watcher", dict(DEFAULT_CONFIG["watcher"]))
+        cur.pop("timeout", None)
         primary = str(w.get("model", cur.get("model", ""))).strip()
         fallback_models: list[str] = []
         for raw in (w.get("fallback_models") or []):
@@ -413,11 +403,6 @@ class ConfigStore:
                 w.get("concurrency", cur.get("concurrency", WATCHER_CONCURRENCY_DEFAULT)),
                 WATCHER_CONCURRENCY_MIN, WATCHER_CONCURRENCY_MAX,
                 WATCHER_CONCURRENCY_DEFAULT,
-            ),
-            "timeout": clamp_int(
-                w.get("timeout", cur.get("timeout", WATCHER_CONFIG_DEFAULT_S)),
-                WATCHER_CONFIG_MIN_S, WATCHER_CONFIG_MAX_S,
-                WATCHER_CONFIG_DEFAULT_S,
             ),
             "fallback_models": fallback_models[:5],
         })
@@ -580,25 +565,11 @@ class ConfigStore:
                 await self._persist(conn, actor, reason)
 
     def set_policy(self, p: dict) -> None:
-        """Set the policy section directly (synchronous — updates in-memory cache only).
-        Call ``save()`` afterwards to persist to PG.
-
-        只消费 supervision/policy.py 的 DEFAULT_POLICY 同套键,
-        不存在"前端提交键被静默丢弃"的断链。
-        """
-        cur = self._config.setdefault("policy", dict(DEFAULT_CONFIG["policy"]))
-        if "maxAutoAllowSeverity" in p and str(p["maxAutoAllowSeverity"]).lower() in _SEVERITIES:
-            cur["maxAutoAllowSeverity"] = str(p["maxAutoAllowSeverity"]).lower()
-        for key in ("lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
-                    "fallbackPriority", "minDenyHighSeverityPriority"):
-            if key in p and str(p[key]).lower() in _PRIORITIES:
-                cur[key] = str(p[key]).lower()
-        for key in ("minAllowConfidence", "lowConfidenceFloor"):
-            if key in p:
-                try:
-                    cur[key] = max(0.0, min(1.0, float(p[key])))
-                except (TypeError, ValueError):
-                    pass
+        """Merge and validate policy settings with the runtime schema."""
+        current = PolicyConfig.from_mapping(self._config.get("policy"))
+        self._config["policy"] = PolicyConfig.from_mapping(
+            p, base=current,
+        ).to_mapping()
 
     def resolve_api_key(self, value: str) -> str:
         """Resolve ``{{ENV_VAR}}`` references in an API key string against
@@ -612,10 +583,8 @@ class ConfigStore:
         """Return a deep copy of the config with the watcher apiKey masked."""
         cfg = copy.deepcopy(self._config)
         w = cfg.get("watcher", {})
-        w["timeout"] = max(
-            WATCHER_CONFIG_MIN_S,
-            min(WATCHER_CONFIG_MAX_S, int(w.get("timeout", WATCHER_CONFIG_DEFAULT_S))),
-        )
+        w.pop("timeout", None)
+        cfg["policy"] = self.policy()
         key = self._watcher_api_key
         w["apiKey"] = f"********{key[-4:]}" if key else ""
         notify_cfg = cfg.setdefault("notify", dict(DEFAULT_CONFIG["notify"]))

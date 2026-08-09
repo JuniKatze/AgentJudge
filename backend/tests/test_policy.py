@@ -1,8 +1,8 @@
 """Policy 二态仲裁:只收紧不放宽,不确定性编码为 review_priority。"""
 
 from supervision.policy import DEFAULT_POLICY, Policy
-from supervision.decision import Decision as SupervisionDecision
-from watcher.decision import Decision as WatcherDecision
+from supervision.decision import FinalDecision
+from watcher.decision import WatcherVerdict
 
 
 def verdict(decision, severity="low", confidence=0.9, reason="r", signals=None):
@@ -49,9 +49,9 @@ def test_allow_with_very_low_confidence_denies():
     assert d.review_priority == "urgent"
 
 
-def test_allow_with_mid_low_confidence_stays_allow_but_urgent():
+def test_allow_below_minimum_confidence_is_denied():
     d = Policy().arbitrate(verdict("allow", "low", 0.5))
-    assert d.action == "allow" and d.adjusted
+    assert d.action == "deny" and d.adjusted
     assert d.review_priority == "urgent"
 
 
@@ -82,8 +82,8 @@ def test_deny_cannot_become_allow_even_with_loose_config():
 
 # ── 守卫亮灯 / 会话放行标记 → review_priority 地板 ────────────────────────────
 
-def test_guard_ask_hits_force_urgent_on_allow():
-    d = Policy().arbitrate({**verdict("allow", "low", 0.95), "guard_ask_hits": 1})
+def test_guard_inspect_hits_force_urgent_on_allow():
+    d = Policy().arbitrate({**verdict("allow", "low", 0.95), "guard_inspect_hits": 1})
     assert d.action == "allow"
     assert d.review_priority == "urgent"
 
@@ -133,16 +133,11 @@ def test_configure_clamps_and_validates():
     c = p.config
     assert c["maxAutoAllowSeverity"] == "medium"
     assert c["minAllowConfidence"] == 1.0
-    assert c["fallbackPriority"] == "critical"
-    assert c["lowConfidenceFloor"] == 0.0
+    assert set(c) == {"maxAutoAllowSeverity", "minAllowConfidence"}
 
 
 def test_default_policy_shape():
-    assert set(DEFAULT_POLICY) == {
-        "maxAutoAllowSeverity", "minAllowConfidence", "lowConfidenceFloor",
-        "lowConfidenceAllowPriority", "lowConfidenceDenyPriority",
-        "fallbackPriority", "minDenyHighSeverityPriority",
-    }
+    assert set(DEFAULT_POLICY) == {"maxAutoAllowSeverity", "minAllowConfidence"}
 
 
 def test_legacy_ask_is_rejected_as_fallback():
@@ -158,44 +153,28 @@ def test_unknown_review_priority_defaults_to_routine():
     assert d.review_priority == "routine"
 
 
-def test_low_confidence_priorities_cannot_be_none():
-    """低置信/高严重度复核优先级至少 routine,禁止配置取消复核。"""
-    p = Policy({
-        "lowConfidenceAllowPriority": "none",
-        "lowConfidenceDenyPriority": "none",
-        "minDenyHighSeverityPriority": "none",
-    })
-    assert p.config["lowConfidenceAllowPriority"] == "routine"
-    assert p.config["lowConfidenceDenyPriority"] == "routine"
-    assert p.config["minDenyHighSeverityPriority"] == "routine"
-
-
-def test_fallback_priority_cannot_be_none():
-    """Watcher 失败回退 deny 的复核优先级不能配置成 none(无人可见的静默拒绝)。"""
-    p = Policy({"fallbackPriority": "none"})
-    assert p.config["fallbackPriority"] == "routine"
-    # 回退 deny 必须至少进 routine 复核队列。
-    d = Policy({"fallbackPriority": "none"}).arbitrate(
+def test_legacy_review_priority_knobs_are_ignored_and_fallback_is_critical():
+    p = Policy({"fallbackPriority": "none", "lowConfidenceAllowPriority": "none"})
+    assert set(p.config) == {"maxAutoAllowSeverity", "minAllowConfidence"}
+    d = p.arbitrate(
         verdict("allow", "medium", 0.9, signals={"watcher_timeout"})
     )
     assert d.action == "deny"
-    assert d.review_priority in {"routine", "urgent", "critical"}
+    assert d.review_priority == "critical"
 
 
-# ── 两层 Decision 模型命名对齐 ───────────────────────────────────────────────
+# ── 边界模型命名 ────────────────────────────────────────────────────────────
 
-def test_supervision_decision_exposes_decision_alias():
-    d = SupervisionDecision(action="deny", reason="r", source="policy")
+def test_final_decision_has_unambiguous_action_field():
+    d = FinalDecision(action="deny", reason="r", source="policy")
     assert d.action == "deny"
-    assert d.decision == "deny"
 
 
-def test_watcher_decision_exposes_action_alias():
-    w = WatcherDecision.from_dict({
+def test_watcher_verdict_has_unambiguous_decision_field():
+    w = WatcherVerdict.from_dict({
         "decision": "allow", "confidence": 0.9, "review_priority": "none",
     })
     assert w.decision == "allow"
-    assert w.action == "allow"
 
 
 # ── 内容驱动执行轨迹(content_driven_exec):至少 urgent 复核 ────────────────────

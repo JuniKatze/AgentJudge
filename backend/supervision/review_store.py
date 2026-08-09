@@ -14,6 +14,7 @@ from typing import Any
 
 from store.pg import get_pool
 from time_budget import REVIEW_SLA_SECONDS as _REVIEW_SLA_SECONDS
+from .decision import normalize_review_priority
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_items (
@@ -71,9 +72,9 @@ class ReviewStore:
         刷新字段并返回 ``created=False``；已 resolved 的调用返回 ``None``
         （不重复打开、不重复通知）。
         """
-        if not tool_call_id or priority not in SLA_SECONDS:
+        priority = normalize_review_priority(priority)
+        if not tool_call_id or priority == "none":
             return None
-        priority = priority if priority in SLA_SECONDS else "routine"
         due_at = datetime.now(timezone.utc) + timedelta(seconds=SLA_SECONDS[priority])
         pool = await get_pool()
         async with pool.acquire() as conn:

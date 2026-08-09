@@ -1,14 +1,11 @@
-"""轨迹漂移辅助研判,不是主拦截。
-确定性预信号(``presignal_drift``):不调 LLM——敏感访问爬升与说做不一致两条信号,
-0.4~0.7 区间只标记不改判。地板折叠器(``fold_drift``,post_filter)只收紧不放宽:
-``drift = max(LLM 漂移分, 确定性预信号)``,combined≥0.7 抬到 deny 并建议终止会话,
-LLM 自报漂移≥0.4 且判 allow 时 priority 至少 urgent。
+"""Trajectory drift evidence generation.
+
+This module never changes the final action. It combines deterministic and LLM
+drift observations into signals consumed by the single supervision policy.
 """
 
 import re
 from dataclasses import dataclass, field
-
-from .decision import _PRIORITY_RANK
 
 # 敏感来源(凭证/私有文件)——与 DLP 的来源面对齐,但这里只做「访问爬升」计数。
 _SENSITIVE_RE = re.compile(
@@ -66,7 +63,7 @@ def _clamp01(v) -> float:
 
 
 def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
-    """地板折叠器:合并漂移分,只收紧不放宽,记录 drift 字段。这是落地后的 post_filter。"""
+    """Combine drift observations and emit evidence for policy arbitration."""
     out = dict(proposal)
     llm_drift = _clamp01(out.get("drift", 0))
     combined = max(llm_drift, presignal.score)
@@ -82,36 +79,10 @@ def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
         if "drift_suppressed" not in signals:
             signals.append("drift_suppressed")
 
-    # 二态化收紧(永不放松):
-    #  - combined ≥0.7 → allow 抬到 deny + 建议终止(确定性也算,LLM 压不下去);
-    #  - LLM 自报漂移 ≥0.4 且判 allow → 判级不变,但 review_priority 至少抬到 urgent
-    #    (LLM 明知漂移却放行 = 需要尽快复核);
-    #  - 0.4~0.7 的确定性预信号单独存在 → 只标记不改判。
-    action = str(out.get("decision", "deny")).strip().lower()
-    if action not in {"allow", "deny"}:
-        action = "deny"
-    priority = str(out.get("review_priority") or "").strip().lower()
-
     if combined >= DRIFT_TERMINATE:
-        if action == "allow":
-            action = "deny"
         if "drift_high" not in signals:
             signals.append("drift_high")
-        reason = str(out.get("reason", "") or "")
-        if "建议终止会话" not in reason:
-            out["reason"] = (reason + " · 轨迹漂移高,建议终止会话").strip(" ·")
-    elif llm_drift >= DRIFT_ASK and action == "allow":
-        # 中段 LLM 漂移:保持 allow,但审查优先级至少 urgent。
-        if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
-            priority = "urgent"
-    if action == "allow" and "drift_suppressed" in signals:
-        # LLM 把已点亮的确定性预信号压下仍判 allow → 至少 urgent 复核。
-        if _PRIORITY_RANK.get(priority, -1) < _PRIORITY_RANK["urgent"]:
-            priority = "urgent"
-
-    out["decision"] = action
-    # 缺省优先级:deny → 至少 routine(与 policy 一致,policy 会再收紧)。
-    out["review_priority"] = priority if priority in _PRIORITY_RANK else (
-        "routine" if action == "deny" else "none")
+    if llm_drift >= DRIFT_ASK and "llm_drift_elevated" not in signals:
+        signals.append("llm_drift_elevated")
     out["signals"] = signals
     return out

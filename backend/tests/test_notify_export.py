@@ -4,10 +4,9 @@ import json
 
 import server
 from adapters.notify import (
-    build_approval_message,
     build_review_message,
     normalize_notify_config,
-    send_approval_notification,
+    send_review_notification,
 )
 from audit.export import build_export_payload, render_audit_html
 
@@ -38,25 +37,10 @@ def test_build_review_message_uses_login_only_link():
     assert "查看复核" not in msg["text"]  # 邮件正文只放链接文本，不放审批按钮
 
 
-def test_build_approval_message_masks_args():
-    message = build_approval_message(
-        {"host_name": "h1", "tool_name": "bash",
-         "args": 'curl -H "Authorization: Bearer sk-abc123456789" http://x',
-         "tool_call_id": "call-1", "severity": "high",
-         "llmReason": "危险操作"},
-        "http://x/allow", "http://x/deny",
-    )
-    assert "sk-abc123456789" not in message["text"]
-    assert "sk-" not in message["text"]
-    assert "call-1" in message["text"]
-    assert message["allow_url"] == "http://x/allow"
-    assert "AgentJudge" in message["subject"]
-
-
 async def test_send_disabled_is_noop():
-    result = await send_approval_notification(
+    result = await send_review_notification(
         {"enabled": False, "email": {"enabled": True}},
-        {"subject": "s", "text": "t", "allow_url": "a", "deny_url": "d"},
+        {"subject": "s", "text": "t", "review_url": "r"},
     )
     assert result == {"email": False, "feishu": False, "errors": []}
 
@@ -66,9 +50,9 @@ async def test_send_email_with_incomplete_config_records_error():
         "enabled": True,
         "email": {"enabled": True, "smtpHost": "", "from": "", "to": []},
     })
-    result = await send_approval_notification(
+    result = await send_review_notification(
         cfg,
-        {"subject": "s", "text": "t", "allow_url": "a", "deny_url": "d"},
+        {"subject": "s", "text": "t", "review_url": "r"},
     )
     assert result["email"] is False
     assert any("邮件配置不完整" in error for error in result["errors"])

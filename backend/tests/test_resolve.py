@@ -41,7 +41,7 @@ def test_none_group_inherits_global():
 # ── Two-tier merge tests ──
 
 GROUP = {
-    "watcher": {"model": "deepseek-v4-flash", "timeout": 45},
+    "watcher": {"model": "deepseek-v4-flash"},
     "policy": {"maxAutoAllowSeverity": "medium"},
 }
 
@@ -53,13 +53,12 @@ def test_group_overrides_global():
     # Global fields still inherited
     assert eff["watcher"]["enabled"] is True
     assert eff["policy"]["minAllowConfidence"] == 0.6
-    # Group timeout is accepted; the automatic-analysis phase caps it at runtime.
-    assert eff["watcher"]["timeout"] == 45
+    assert "timeout" not in eff["watcher"]
 
 
-def test_group_timeout_is_clamped_to_config_max():
+def test_legacy_group_timeout_is_discarded():
     eff = resolve_effective(GLOBAL, {"watcher": {"timeout": 601}})
-    assert eff["watcher"]["timeout"] == 600
+    assert "timeout" not in eff["watcher"]
 
 
 def test_group_cannot_override_system_watcher_service_or_credential():

@@ -23,7 +23,7 @@ from .prompts import (
     build_agent_user_prompt,
     post_filter,
 )
-from time_budget import WATCHER_RUNTIME_DEFAULT_S
+from time_budget import WATCHER_OFFLINE_BUDGET_S
 
 # ── LLM clients ─────────────────────────────────────────────────────────────────
 try:
@@ -38,7 +38,7 @@ except ImportError:
 
 
 def _fail_safe(reason: str, signals: list[str], *, failure: str = "") -> dict:
-    """统一 fail-safe 判定:二态 deny + critical,永不 ask。"""
+    """统一 fail-safe 判定:二态 deny + critical，不产生第三种动作。"""
     return {
         "reasoning": "Watcher 未能完成研判,按 fail-closed 原则拒绝并交人工审计。",
         "decision": FAIL_SAFE_DECISION,
@@ -67,7 +67,7 @@ def _client_with_timeout(client, timeout: float | None):
 class Watcher:
     def __init__(
         self, history: SessionHistory, concurrency: int = 5,
-        timeout: float = WATCHER_RUNTIME_DEFAULT_S,
+        timeout: float = WATCHER_OFFLINE_BUDGET_S,
     ):
         self._history = history
         self._client = None        # opaque LLM client (OpenAI or Anthropic)
@@ -88,13 +88,6 @@ class Watcher:
     # ── Concurrency ──
     def set_concurrency(self, n: int) -> None:
         self._sem = asyncio.Semaphore(n)
-
-    # ── Per-call timeout ──
-    def set_timeout(self, seconds: float) -> None:
-        try:
-            self._timeout = max(1.0, float(seconds))
-        except (TypeError, ValueError):
-            pass
 
     # ── Client lifecycle ──
     def _build_client(self, base_url: str, api_format: str, api_key: str):
@@ -384,12 +377,48 @@ class Watcher:
         precontext: PreContext | None = None,
         tools=None,
     ) -> dict:
-        """运行 Watcher Agent 对一次工具调用做二态判定(永不抛异常)。"""
-        async with self._sem:
-            return await self._evaluate(
-                session_id, tool_name, args, intent,
-                model, enabled, timeout, precontext, tools,
+        """运行 Watcher Agent 对一次工具调用做二态判定(永不抛异常)。
+
+        排队和推理共享调用方给定的同一预算；并发槽不得隐式延长
+        Pointer 截止时间。
+        """
+        try:
+            budget = self._timeout if timeout is None else min(self._timeout, float(timeout))
+        except (TypeError, ValueError):
+            budget = self._timeout
+        budget = max(0.1, budget)
+        started = time.monotonic()
+        acquired = False
+        try:
+            await asyncio.wait_for(self._sem.acquire(), timeout=budget)
+            acquired = True
+            remaining = budget - (time.monotonic() - started)
+            if remaining <= 0.1:
+                raise asyncio.TimeoutError
+            return await asyncio.wait_for(
+                self._evaluate(
+                    session_id, tool_name, args, intent,
+                    model, enabled, remaining, precontext, tools,
+                    requested_budget=budget,
+                ),
+                timeout=remaining,
             )
+        except asyncio.TimeoutError:
+            result = _fail_safe(
+                "Watcher 在裁决截止前未完成 —— 安全回退阻断",
+                ["watcher_timeout", "watcher_agent_failed"],
+                failure="timeout",
+            )
+            result.update({
+                "watcher_latency_ms": int((time.monotonic() - started) * 1000),
+                "watcher_model": model or self._model,
+                "watcher_attempts": [],
+                "watcher_agent_trace": [],
+            })
+            return result
+        finally:
+            if acquired:
+                self._sem.release()
 
     def _collect_prompt_context(
         self,
@@ -517,6 +546,8 @@ class Watcher:
         timeout: float | None,
         precontext: PreContext | None,
         tools,
+        *,
+        requested_budget: float | None = None,
     ) -> dict:
         t0 = time.perf_counter()
         call_timeout = self._timeout
@@ -525,7 +556,10 @@ class Watcher:
                 call_timeout = max(0.1, min(call_timeout, float(timeout)))
             except (TypeError, ValueError):
                 pass
-        budget_ms = int(call_timeout * 1000)
+        # Diagnostics describe the caller's total queue + evaluation budget.
+        # ``call_timeout`` is only the work time left after acquiring a slot.
+        diagnostic_budget = call_timeout if requested_budget is None else requested_budget
+        budget_ms = round(diagnostic_budget * 1000)
 
         sent_summary = {
             "intent": mask_secrets(intent, 160) if intent else None,
@@ -607,8 +641,8 @@ class Watcher:
                 failure=last_error_type or "unknown",
             )
         else:
-            # 漂移地板折叠器:确定性预信号折进 LLM 判定,只收紧。
-            # 预信号在 _collect_prompt_context 中已计算并注入 prompt,此处复用。
+            # 预信号在 _collect_prompt_context 中已计算并注入 prompt；此处只补充
+            # 漂移证据，最终动作由 supervision policy 统一决定。
             final = post_filter(final, {
                 "tool_name": tool_name, "args": ctx["args_str"],
                 "drift_presignal": ctx["presignal"],
@@ -695,10 +729,17 @@ class Watcher:
     def _persist_diagnostic(self, entry: dict) -> None:
         if self._diagnostic_sink is None:
             return
-        try:
-            asyncio.ensure_future(self._diagnostic_sink(entry))
-        except Exception:
-            pass
+        task = asyncio.create_task(self._diagnostic_sink(entry))
+
+        def report_failure(completed: asyncio.Task) -> None:
+            try:
+                completed.result()
+            except asyncio.CancelledError:
+                return
+            except Exception as exc:
+                _log().warning("watcher diagnostic sink failed: %r", exc)
+
+        task.add_done_callback(report_failure)
 
 
 def _log():

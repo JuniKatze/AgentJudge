@@ -3,7 +3,9 @@ import {
   sessionIntents, runIntents, broadcast, runtimeIdentity,
 } from "./state.js";
 
-export function registerApprovalHook(api, { approvalTimeoutMs }) {
+const DECISION_TIMEOUT_MS = 60_000;
+
+export function registerApprovalHook(api, { decisionTimeoutMs = DECISION_TIMEOUT_MS } = {}) {
   api.on("before_tool_call", async (event) => {
     // 整段兜底:任何异常(序列化、参数访问、Promise 竞态)都不能逃逸成放行。
     try {
@@ -23,8 +25,8 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
       const payload = {
         type: "approval_request",
         timestamp: new Date().toISOString(),
-        approvalTimeoutMs,
-        deadlineAt: new Date(Date.now() + approvalTimeoutMs).toISOString(),
+        approvalTimeoutMs: decisionTimeoutMs,
+        deadlineAt: new Date(Date.now() + decisionTimeoutMs).toISOString(),
         toolName: event.toolName,
         toolKind: event.toolKind,
         toolInputKind: event.toolInputKind,
@@ -55,18 +57,19 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
         const entry = {
           resolve,
           timer: null,
-          extensionId: null,
           deadlineAt: payload.deadlineAt,
+          timeoutMs: decisionTimeoutMs,
           expire: null,
         };
         entry.expire = () => {
           // A terminal decision may have cleared or replaced this entry.
           if (pending.get(toolCallId) !== entry) return;
           pending.delete(toolCallId);
-          // fail-closed:无人在超时窗口内裁决 → 拒绝(与"无 dashboard 连接"分支一致)。
+          // fail-closed: supervision did not finish before the execution
+          // boundary's terminal deadline.
           // 安全工具不能因超时而自动放行,否则夜间/淹没操作员即可绕过监督。
           api.logger.warn(`[pointer] approval timeout for ${toolCallId?.slice(0, 8)}, fail-closed DENY`);
-          const reason = "审批超时(无人裁决)— fail-closed 自动拒绝";
+          const reason = "监督裁决超时 — fail-closed 自动拒绝";
           rememberTerminal(toolCallId, {
             decisionId: `pointer-timeout:${toolCallId}`,
             decision: "deny",
@@ -83,7 +86,7 @@ export function registerApprovalHook(api, { approvalTimeoutMs }) {
           });
           resolve({ allowed: false, auto: true, reason });
         };
-        entry.timer = setTimeout(entry.expire, approvalTimeoutMs);
+        entry.timer = setTimeout(entry.expire, decisionTimeoutMs);
         pending.set(toolCallId, entry);
       });
 

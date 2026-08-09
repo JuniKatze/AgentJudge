@@ -48,34 +48,6 @@ def normalize_notify_config(cfg: dict | None) -> dict:
     }
 
 
-def build_approval_message(item: dict, allow_url: str, deny_url: str) -> dict:
-    host = item.get("host_name") or item.get("host_id") or "未知主机"
-    tool = item.get("tool_name") or "?"
-    args = mask_secrets(item.get("args") or item.get("args_text") or "", 300)
-    call_id = item.get("tool_call_id") or ""
-    severity = item.get("severity") or "medium"
-    reason = mask_secrets(item.get("llmReason") or item.get("reason") or "", 200)
-
-    lines = [
-        f"主机：{host}",
-        f"工具：{tool}",
-        f"参数：{args or '（空）'}",
-        f"严重度：{severity}",
-        f"事件：{call_id}",
-    ]
-    if reason:
-        lines.append(f"理由：{reason}")
-    text = "\n".join(lines)
-    subject = f"[AgentJudge] 待审批事件 · {host} · {tool}"
-
-    return {
-        "subject": subject,
-        "text": text,
-        "allow_url": allow_url,
-        "deny_url": deny_url,
-    }
-
-
 async def _send_email(cfg: dict, message: dict) -> None:
     email = cfg.get("email") or {}
     host = str(email.get("smtpHost") or "").strip()
@@ -125,13 +97,6 @@ async def _send_feishu(cfg: dict, message: dict) -> None:
             "tag": "button", "text": {"tag": "plain_text", "content": "查看复核"},
             "type": "primary", "url": message["review_url"],
         })
-    elif message.get("allow_url") and message.get("deny_url"):
-        actions.extend([
-            {"tag": "button", "text": {"tag": "plain_text", "content": "允许"},
-             "type": "primary", "url": message["allow_url"]},
-            {"tag": "button", "text": {"tag": "plain_text", "content": "拒绝"},
-             "type": "danger", "url": message["deny_url"]},
-        ])
     elements = [
         {"tag": "div", "text": {"tag": "lark_md", "content": message["text"]}},
     ]
@@ -152,27 +117,6 @@ async def _send_feishu(cfg: dict, message: dict) -> None:
     async with httpx.AsyncClient(timeout=NOTIFY_FEISHU_TIMEOUT_S) as client:
         response = await client.post(webhook, json=card)
         response.raise_for_status()
-
-
-async def send_approval_notification(cfg: dict, message: dict) -> dict:
-    """按配置发送通知；返回 {email, feishu, errors}，绝不抛异常。"""
-    result: dict[str, Any] = {"email": False, "feishu": False, "errors": []}
-    if not cfg.get("enabled"):
-        return result
-    tasks = []
-    email_cfg = cfg.get("email") or {}
-    feishu_cfg = cfg.get("feishu") or {}
-    if email_cfg.get("enabled"):
-        tasks.append(("email", _send_email(cfg, message)))
-    if feishu_cfg.get("enabled"):
-        tasks.append(("feishu", _send_feishu(cfg, message)))
-    for name, coro in tasks:
-        try:
-            await coro
-            result[name] = True
-        except Exception as exc:
-            result["errors"].append(f"{name}: {str(exc)[:200]}")
-    return result
 
 
 _PRIORITY_LABELS = {

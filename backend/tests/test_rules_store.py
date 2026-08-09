@@ -95,14 +95,14 @@ async def test_manual_rule_is_created_as_governed_candidate(store):
         reason="检测命令行中的外发请求",
         group_id="production",
         created_by="security-admin",
-        action="ask",
+        action="inspect",
         severity="medium",
     )
     assert row["status"] == "candidate"
     assert row["origin"] == "manual"
     assert row["created_by"] == "security-admin"
     assert row["origin_group_id"] == "production"
-    assert row["action"] == "ask"
+    assert row["action"] == "inspect"
     assert row["severity"] == "medium"
 
 

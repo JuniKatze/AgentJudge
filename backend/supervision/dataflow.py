@@ -62,7 +62,7 @@ class DataflowEdge:
     sink_detail: str
     rule: str
     op: str                   # "->"(跨调用任意距离) | "~>"(同一调用内读+发)
-    action: str               # "deny" | "ask"
+    action: str               # "deny" | "inspect"
     severity: str             # "low" | "medium" | "high" | "critical"
     evidence_level: str = "call_provenance"   # 诚实标签:call 级关联,非字段级污点
     source_skill: str = ""    # 归因(由 pipeline 用静态契约填充;精确才点名)
@@ -84,7 +84,7 @@ class DataflowEdge:
 
 @dataclass(frozen=True)
 class DlpHit:
-    action: str    # "deny" | "ask"
+    action: str    # "deny" | "inspect"
     reason: str
     severity: str  # "low" | "medium" | "high" | "critical"
     rule: str = ""
@@ -131,9 +131,9 @@ FLOW_RULES: list[FlowRule] = [
     FlowRule("private_file_to_external", frozenset({"private_file"}), "external_send",
              "any", "deny", "critical", ignore_trusted=False),
     FlowRule("external_content_to_external", frozenset({"external_content"}), "external_send",
-             "prior", "ask", "medium", ignore_trusted=False),
+             "prior", "inspect", "medium", ignore_trusted=False),
     FlowRule("sensitive_to_exec", frozenset({"creds", "private_file", "external_content"}), "exec",
-             "adjacent", "ask", "high", ignore_trusted=False),
+             "adjacent", "inspect", "high", ignore_trusted=False),
 ]
 
 # 各 source 类的中文名(拦截理由/边展示用)。

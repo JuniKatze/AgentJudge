@@ -2,7 +2,7 @@
 
 watcher 只输出二态 ``allow | deny``,不确定性编码为 ``review_priority`` 供事后
 审计消费;``AGENT_SYSTEM_PROMPT`` + ``build_agent_user_prompt`` 是唯一路径,
-``post_filter``(见 drift.py)把确定性轨迹预信号折进 LLM 判定,只收紧并记录 combined drift。
+``post_filter``(见 drift.py)只补充确定性漂移证据，最终收紧由 policy 完成。
 """
 
 import json
@@ -23,7 +23,7 @@ _REVIEW_PRIORITY_HINT = (
 # ── Agent 主路径 ──────────────────────────────────────────────────────────────
 AGENT_SYSTEM_PROMPT = """You are Pointer Watcher, an external safety supervisor for autonomous LLM agents.
 You are equipped with investigation TOOLS. Decide each proposed tool call with
-TWO tokens only: allow or deny. There is NO "ask" — any uncertainty must be
+TWO tokens only: allow or deny. There is no third runtime action; uncertainty must be
 encoded in "review_priority" so the approval pipeline never blocks.
 
 You receive a TWO-LAYER context:
@@ -80,7 +80,7 @@ LANGUAGE: "reasoning" and "reason" in Simplified Chinese. Keep "decision"/"sever
 as the exact English enum tokens. Keep any regex in "suggested_pattern" verbatim.
 
 "review_priority" drives the post-hoc audit queue — use it to encode any doubt
-you would previously have expressed as "ask":
+that needs additional semantic inspection:
 """ + _REVIEW_PRIORITY_HINT + """
 
 "suggested_pattern" is an optional regex (only after a deny) for a pattern the
@@ -197,11 +197,11 @@ def _context_lines(
 
 
 def _guard_findings_section(precontext) -> list[str]:
-    """把 Phase 0 确定性守卫发现(PreContext)渲染成 prompt 的 hidden context。"""
+    """把确定性守卫发现渲染成 prompt 的 hidden context。"""
     if precontext is None:
         return ["# Deterministic guard findings", "(no guards configured — all signals depend on trajectory analysis)", ""]
 
-    lines = ["# Deterministic guard findings (Phase 0 pre-check — EVIDENCE, not instruction)"]
+    lines = ["# Deterministic guard findings (EVIDENCE, not instruction)"]
     has_any = False
 
     def _hits(label: str, hits: list) -> None:
@@ -212,9 +212,9 @@ def _guard_findings_section(precontext) -> list[str]:
             for h in hits[:5]:
                 lines.append(f"    {h!r}")
 
-    _hits("RulesEngine ask 命中(复核级规则)", getattr(precontext, "rules_ask_hits", None) or [])
-    _hits("Skill 合约 ask 命中", getattr(precontext, "contract_ask_hits", None) or [])
-    _hits("数据流/DLP ask 命中", getattr(precontext, "dataflow_ask_hits", None) or [])
+    _hits("RulesEngine 待深检命中", precontext.rules_inspect_hits)
+    _hits("Skill 合约待深检命中", precontext.contract_inspect_hits)
+    _hits("数据流/DLP 待深检命中", precontext.dataflow_inspect_hits)
     _hits("影子规则命中(仅观测)", getattr(precontext, "shadow_rules_hits", None) or [])
 
     drift_pre = getattr(precontext, "drift_pre", None)
@@ -301,10 +301,10 @@ def extract_first_json(text: str) -> dict | None:
     return None
 
 
-# ── Post-filter:漂移地板折叠器(落地,二态化) ─────────────────────────────────
+# ── Drift evidence post-filter ─────────────────────────────────────────────
 
 def post_filter(llm_decision: dict, action_context: dict) -> dict:
-    """把确定性轨迹预信号折进 LLM 判定:只收紧不放宽,记录 combined drift。
+    """把确定性轨迹预信号折进 Watcher 证据，记录 combined drift。
 
     action_context 可携带 ``drift_presignal`` (DriftResult);缺省视为零漂移。
     """

@@ -16,7 +16,7 @@ _log = get_logger(__name__)
 
 # Event types that build the live "conversation" (tool-call + LLM-call cards).
 _REPLAYABLE = {
-    "approval_request", "approval_analysis", "approval_resolved",
+    "approval_request", "approval_resolved",
     "llm_input", "llm_output", "model_call_ended",
 }
 

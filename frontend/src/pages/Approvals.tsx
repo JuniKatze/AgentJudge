@@ -80,7 +80,7 @@ const DEMO_REVIEWS: ReviewItem[] = [
       { iteration: 1, role: 'tool_result', content: 'check_dataflow', detail: '未命中敏感数据流' },
       { iteration: 2, role: 'verdict', content: 'allow', detail: { confidence: 0.55, review_priority: 'urgent' } },
     ],
-    precontext: { rules_ask_hits: [], session_allow: false },
+    precontext: { rules_inspect_hits: [], session_allow: false },
   },
 ]
 
@@ -119,12 +119,8 @@ function source(item: EventItem) {
   if (item.decidedBy === 'rules' || item.decidedBy === 'scanner' || item.analysis?.watcherDecision === 'rule' || item.analysis?.signals?.includes('deterministic_rule')) return '确定性规则'
   if (item.decidedBy === 'pointer_timeout') return '超时策略'
   if (item.decidedBy === 'backend_timeout') return '自动研判超时保护'
-  if (item.decidedBy === 'approval_window') return '人工窗口（兼容）'
-  if (item.decidedBy === 'operator_logout') return '管理员退出保护'
   if (item.decidedBy === 'audit') return '审计故障保护'
   if (item.analysis?.signals?.includes('watcher_disabled') || item.decidedBy === 'policy') return '默认策略'
-  if (item.decidedBy && !['watcher'].includes(item.decidedBy)) return '人工（兼容）'
-  if (item.status !== 'resolved' && item.analysis?.decision === 'ask') return '复核（不应出现）'
   if (item.decidedBy === 'watcher' || item.analysis?.watcherDecision) return 'Watcher'
   return '监管策略'
 }
@@ -136,7 +132,6 @@ function status(item: EventItem) {
     return '处理中'
   }
   if (item.status === 'pending') return '研判中'
-  if (item.status === 'analyzed') return '研判完成'
   return item.decision === 'allow' ? '已放行' : '已阻断'
 }
 
@@ -511,12 +506,11 @@ function watcherVerdict(item: ToolEvent) {
   if (['rule', 'contract', 'dataflow'].includes(item.analysis?.watcherDecision || '')) return '未执行（前置策略已裁决）'
   if (item.analysis?.decision === 'deny') return '建议阻断'
   if (item.analysis?.decision === 'allow') return '建议放行'
-  if (item.analysis?.decision === 'ask') return '不应出现'
   return '无 Watcher 结论'
 }
 
 function deciderName(item: ToolEvent) {
-  const names: Record<string, string> = { rules: '确定性规则', contract: 'Skill 契约', dataflow: '数据流策略', watcher: 'Watcher Agent', policy: '默认策略', pointer_timeout: 'Pointer 超时保护', backend_timeout: '自动研判超时保护', approval_window: '人工窗口（兼容）', operator_logout: '管理员退出保护', audit: '审计故障保护', scanner: '安全扫描器', operator: '人工操作员（兼容）', 'local-dashboard': '人工操作员（兼容）', 'dashboard-token': '人工操作员（兼容）' }
+  const names: Record<string, string> = { rules: '确定性规则', contract: 'Skill 契约', dataflow: '数据流策略', watcher: 'Watcher Agent', policy: '默认策略', pointer_timeout: 'Pointer 超时保护', backend_timeout: '自动研判超时保护', audit: '审计故障保护', scanner: '安全扫描器' }
   return names[item.decidedBy || ''] || item.decidedBy || '—'
 }
 

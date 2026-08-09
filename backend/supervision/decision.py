@@ -1,12 +1,50 @@
-"""Canonical decision model shared by supervision stages."""
+"""Shared decision vocabulary and the final supervision result."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
 
+ACTIONS = ("allow", "deny")
+SEVERITIES = ("low", "medium", "high", "critical")
+REVIEW_PRIORITIES = ("none", "routine", "urgent", "critical")
 
-@dataclass
-class Decision:
-    """The authoritative result for one tool call."""
+_SEVERITY_RANK = {value: index for index, value in enumerate(SEVERITIES)}
+_PRIORITY_RANK = {value: index for index, value in enumerate(REVIEW_PRIORITIES)}
+
+
+def normalize_action(value: Any, default: str = "deny") -> str:
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in ACTIONS else default
+
+
+def normalize_severity(value: Any, default: str = "medium") -> str:
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in SEVERITIES else default
+
+
+def normalize_review_priority(value: Any, default: str = "none") -> str:
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized in REVIEW_PRIORITIES else default
+
+
+def severity_rank(value: Any) -> int:
+    return _SEVERITY_RANK[normalize_severity(value)]
+
+
+def review_priority_rank(value: Any) -> int:
+    return _PRIORITY_RANK[normalize_review_priority(value)]
+
+
+def max_review_priority(first: Any, second: Any) -> str:
+    left = normalize_review_priority(first)
+    right = normalize_review_priority(second)
+    return left if _PRIORITY_RANK[left] >= _PRIORITY_RANK[right] else right
+
+
+@dataclass(frozen=True)
+class FinalDecision:
+    """Authoritative allow/deny result produced by the supervision policy."""
 
     action: str
     reason: str
@@ -16,26 +54,3 @@ class Decision:
     review_priority: str = "none"
     evidence: list[dict[str, Any]] = field(default_factory=list)
     adjusted: bool = False
-    ask_level: str = ""
-    rule_version: str = ""
-    config_version: str = ""
-
-    @property
-    def decision(self) -> str:
-        """与 watcher.Decision.decision 对齐的别名(两层决策模型同名语义)。"""
-        return self.action
-
-    def to_payload(self) -> dict[str, Any]:
-        return {
-            "action": self.action,
-            "reason": self.reason,
-            "source": self.source,
-            "severity": self.severity,
-            "confidence": self.confidence,
-            "evidence": self.evidence,
-            "adjusted": self.adjusted,
-            "reviewPriority": self.review_priority,
-            "askLevel": self.ask_level,
-            "ruleVersion": self.rule_version,
-            "configVersion": self.config_version,
-        }

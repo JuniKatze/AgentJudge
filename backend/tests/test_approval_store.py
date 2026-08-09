@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from supervision.approval_store import ApprovalStateStore, serializable_context
 from supervision.pipeline import ApprovalPipeline
@@ -45,34 +45,22 @@ class _ConflictCluster:
 async def test_approval_state_is_durable_and_keeps_transition_history():
     store = ApprovalStateStore()
     await store.init()
-    deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
-
     await store.transition(
         "host-a", "call-a", "received",
         context={"session_id": "s1", "_t0": 42.0, "_dlp_config": {"enabled": True}},
         request_event={"type": "approval_request", "toolCallId": "call-a"},
     )
     await store.transition("host-a", "call-a", "evaluating")
-    await store.transition(
-        "host-a", "call-a", "pending_operator",
-        analysis_event={"type": "approval_analysis", "toolCallId": "call-a"},
-        deadline_at=deadline,
-    )
-
     open_rows = await store.open_for_host("host-a")
     assert len(open_rows) == 1
-    assert open_rows[0]["state"] == "pending_operator"
+    assert open_rows[0]["state"] == "evaluating"
     assert open_rows[0]["context"]["session_id"] == "s1"
     assert open_rows[0]["context"]["dlp_config"] == {"enabled": True}
     assert "_t0" not in open_rows[0]["context"]
 
     await store.transition(
-        "host-a", "call-a", "decision_sent", outcome="deny",
+        "host-a", "call-a", "decided", outcome="deny",
         decision_id="decision-a", actor="admin",
-    )
-    await store.transition(
-        "host-a", "call-a", "pointer_ack", outcome="deny",
-        decision_id="decision-a", delivery_status="applied",
     )
     closed = await store.transition(
         "host-a", "call-a", "closed", outcome="deny",
@@ -82,8 +70,7 @@ async def test_approval_state_is_durable_and_keeps_transition_history():
     assert await store.open_for_host("host-a") == []
     history = await store.history("host-a", "call-a")
     assert [row["to_state"] for row in history] == [
-        "received", "evaluating", "pending_operator",
-        "decision_sent", "pointer_ack", "closed",
+        "received", "evaluating", "decided", "closed",
     ]
 
 
@@ -92,7 +79,7 @@ async def test_terminal_approval_cannot_be_reopened_by_late_message():
     await store.init()
     await store.transition("host-a", "call-b", "received")
     await store.transition("host-a", "call-b", "closed", outcome="deny")
-    row = await store.transition("host-a", "call-b", "pending_operator")
+    row = await store.transition("host-a", "call-b", "evaluating")
     assert row["state"] == "closed"
 
 
@@ -156,7 +143,7 @@ async def test_deliver_decision_reports_conflict_ack():
 
 
 async def test_reconcile_does_not_overwrite_backend_authoritative_decision():
-    """Backend 已有权威裁决(decision_sent)时,Pointer 单方 terminal 快照
+    """Backend 已有权威裁决(decided)时,Pointer 单方 terminal 快照
     不得覆盖 Backend 的 outcome;不一致必须记 conflict。"""
     store = ApprovalStateStore()
     await store.init()
@@ -171,7 +158,7 @@ async def test_reconcile_does_not_overwrite_backend_authoritative_decision():
     )
     # Backend 已发出权威 deny。
     await store.transition(
-        "host-m8", "call-m8", "decision_sent", outcome="deny",
+        "host-m8", "call-m8", "decided", outcome="deny",
         decision_id="backend-deny", reason="确定性规则命中",
     )
 

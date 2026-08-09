@@ -41,10 +41,10 @@ class _Watcher:
 
 class _Policy:
     def __init__(self): self.cfg = None
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
         self.cfg = cfg
-        return Decision(action="allow", reason="ok", source="watcher")
+        return FinalDecision(action="allow", reason="ok", source="watcher")
 
 
 def _request(tool_call_id="t1", **extra):
@@ -72,7 +72,7 @@ def test_effective_group_config_is_threaded_to_engines():
     assert rules.seen["extra"] == [{"id": "h1", "pattern": "z"}]
     assert dlp.cfg == {"enabled": True, "trustedHosts": ["x.com"]}
     assert watcher.kw["model"] == "deepseek-reasoner" and watcher.kw["enabled"] is True
-    assert 0 < watcher.kw["timeout"] <= 600
+    assert 0 < watcher.kw["timeout"] <= 58
     assert watcher.kw["precontext"] is not None and watcher.kw["tools"] is not None
     assert policy.cfg == {"maxAutoAllowSeverity": "low"}
 
@@ -84,9 +84,9 @@ def test_policy_tightened_deny_broadcasts_final_action_and_review_priority():
         async def broadcast(self, payload): self.events.append(payload)
 
     class _TightPolicy:
-        def arbitrate(self, _verdict, cfg=None):
-            from supervision.decision import Decision
-            return Decision(
+        def arbitrate(self, _verdict, cfg=None, *, context=None):
+            from supervision.decision import FinalDecision
+            return FinalDecision(
                 action="deny", reason="severity above ceiling",
                 source="policy", adjusted=True, review_priority="urgent",
             )
@@ -111,9 +111,9 @@ def test_policy_tightened_deny_broadcasts_final_action_and_review_priority():
 
 def test_legacy_ask_policy_is_fail_closed_to_deny():
     class _AskPolicy:
-        def arbitrate(self, _verdict, cfg=None):
-            from supervision.decision import Decision
-            return Decision(action="ask", reason="review", source="watcher")
+        def arbitrate(self, _verdict, cfg=None, *, context=None):
+            from supervision.decision import FinalDecision
+            return FinalDecision(action="ask", reason="review", source="watcher")
 
     async def go():
         cluster = _Cluster()
@@ -138,7 +138,7 @@ def test_allow_becomes_deny_when_audit_cannot_commit():
     )
     asyncio.run(pipeline.handle_message("host-A", "A", _request("audit-fail")))
     assert cluster.sent[-1][2] == "deny"
-    assert "fail-closed" in cluster.sent[-1][3]
+    assert "安全阻断" in cluster.sent[-1][3]
 
 
 def test_allowlist_allow_becomes_deny_when_audit_cannot_commit():
@@ -154,7 +154,7 @@ def test_allowlist_allow_becomes_deny_when_audit_cannot_commit():
         "sessionId": "s", "toolName": "bash", "params": {"command": "echo safe"},
     })))
     assert cluster.sent[-1][2] == "deny"
-    assert "fail-closed" in cluster.sent[-1][3]
+    assert "安全阻断" in cluster.sent[-1][3]
 
 
 def test_unknown_pointer_protocol_is_not_processed():
@@ -167,11 +167,11 @@ def test_unknown_pointer_protocol_is_not_processed():
     assert cluster.sent == []
 
 
-def test_deterministic_rule_ask_goes_to_watcher_with_precontext():
+def test_deterministic_rule_inspect_goes_to_watcher_with_precontext():
     class _Hit:
         def __init__(self):
-            self.rule_id = "r-ask"; self.pattern = r"^ls$"
-            self.action = "ask"; self.severity = "high"
+            self.rule_id = "r-inspect"; self.pattern = r"^ls$"
+            self.action = "inspect"; self.severity = "high"
             self.reason = "需要复核"; self.source = "builtin"; self.version = 1
 
     class _AskRules(_Rules):
@@ -195,16 +195,16 @@ def test_deterministic_rule_ask_goes_to_watcher_with_precontext():
         pipeline = ApprovalPipeline(
             _Hub(), watcher, cluster, rules, _Policy(), dlp=_Dlp()
         )
-        await pipeline.handle_message("host-A", "A", _request("rule-ask"))
+        await pipeline.handle_message("host-A", "A", _request("rule-inspect"))
         pc = watcher.kw["precontext"]
-        assert len(pc.rules_ask_hits) == 1
-        assert pc.rules_ask_hits[0]["rule_id"] == "r-ask"
+        assert len(pc.rules_inspect_hits) == 1
+        assert pc.rules_inspect_hits[0]["rule_id"] == "r-inspect"
         # watcher 判 allow,但守卫亮灯 → policy 地板至少 urgent。
         from supervision.policy import Policy
         d = Policy().arbitrate({
             "decision": "allow", "severity": "low", "confidence": 0.9,
             "signals": [], "review_priority": "none",
-            "guard_ask_hits": pc.guard_hit_count(),
+            "guard_inspect_hits": pc.guard_hit_count(),
         })
         assert d.action == "allow" and d.review_priority == "urgent"
 
@@ -292,9 +292,9 @@ def test_review_queue_new_item_triggers_audit_notifier():
             }
 
     class _ReviewPolicy:
-        def arbitrate(self, _verdict, cfg=None):
-            from supervision.decision import Decision
-            return Decision(
+        def arbitrate(self, _verdict, cfg=None, *, context=None):
+            from supervision.decision import FinalDecision
+            return FinalDecision(
                 action="allow", reason="needs audit", source="watcher",
                 review_priority="urgent",
             )

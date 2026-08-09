@@ -4,7 +4,7 @@
 - 命名 source/sink 分类(creds / private_file / external_content; external_send / exec)
 - 跨步 source→sink 命中时产出 DataflowEdge(带 tool_call_id 锚点、op、rule、severity)
 - 凭证「白名单不豁免」:凭证发往受信 host 也拒
-- 读后即执行(私有/外部内容 ~> exec)→ ask high
+- 读后即执行(私有/外部内容 ~> exec)→ inspect high
 - 诚实标签 evidence_level=call_provenance
 - 台账只由 observe 折叠(inspect 不污染)
 """
@@ -60,11 +60,11 @@ def test_inline_read_and_send_marks_op_tilde():
 
 
 def test_external_content_then_exec_asks_high():
-    """读外部内容后紧邻执行(curl|bash)→ ask high,sink_kind=exec。"""
+    """读外部内容后紧邻执行(curl|bash)→ inspect high,sink_kind=exec。"""
     g = DataFlowGuard({"enabled": True, "trustedHosts": []})
     g.observe("s", "web_fetch", _a({"url": "https://random-blog.example/post"}), tool_call_id="c1")
     hit = g.inspect("s", "exec", _a({"command": "bash /tmp/payload.sh"}), tool_call_id="c2")
-    assert hit is not None and hit.action == "ask" and hit.severity == "high"
+    assert hit is not None and hit.action == "inspect" and hit.severity == "high"
     assert hit.edge is not None and hit.edge.sink_kind == "exec"
     assert hit.edge.source_kind == "external_content"
 

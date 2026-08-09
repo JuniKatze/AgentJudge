@@ -17,7 +17,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from log import get_logger
 from store.pg import get_pool
+
+_log = get_logger(__name__)
 
 
 WRITE_TOOLS = {"write", "edit", "apply_patch", "exec"}
@@ -140,9 +143,9 @@ class CrossSessionRegistry:
                     host_id, path, entry.session_id, entry.tool_name,
                     datetime.fromisoformat(entry.ts),
                 )
-        except Exception:
+        except Exception as exc:
             # 台账写入失败不阻断审批；内存索引仍可用。
-            pass
+            _log.warning("cross-session registry persist failed: %r", exc)
 
     async def check(self, host_id: str, args_text: str) -> WrittenFileEntry | None:
         """Return the first registry entry whose path appears in the call args."""

@@ -1,0 +1,63 @@
+"""Executable guards against backend design drift."""
+
+import ast
+from pathlib import Path
+
+from setting.service import DEFAULT_CONFIG
+from supervision.approval_store import ApprovalState
+from supervision.policy import DEFAULT_POLICY
+from time_budget import WATCHER_LIMITS
+
+
+BACKEND = Path(__file__).resolve().parents[1]
+
+
+def _lines(relative: str) -> int:
+    return len((BACKEND / relative).read_text().splitlines())
+
+
+def test_core_files_stay_within_reviewable_size_budgets():
+    assert _lines("server.py") <= 2250
+    assert _lines("supervision/pipeline.py") <= 1900
+    assert _lines("supervision/policy.py") <= 350
+    assert _lines("setting/service.py") <= 950
+    assert _lines("audit/store.py") <= 1200
+
+
+def test_domain_packages_do_not_depend_on_http_entrypoint_or_presenters():
+    for package in ("supervision", "engine", "watcher", "skill"):
+        for path in (BACKEND / package).glob("*.py"):
+            tree = ast.parse(path.read_text(), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = {alias.name.split(".", 1)[0] for alias in node.names}
+                    assert not names & {"server", "api"}, path
+                elif isinstance(node, ast.ImportFrom):
+                    root = (node.module or "").split(".", 1)[0]
+                    assert root not in {"server", "api"}, path
+
+
+def test_runtime_policy_and_watcher_config_expose_only_real_tradeoffs():
+    assert set(DEFAULT_POLICY) == {"maxAutoAllowSeverity", "minAllowConfidence"}
+    assert set(WATCHER_LIMITS) == {"concurrency"}
+    assert "timeout" not in DEFAULT_CONFIG["watcher"]
+
+
+def test_approval_lifecycle_has_no_ack_pseudostate():
+    assert {state.value for state in ApprovalState} == {
+        "received", "evaluating", "decided", "closed", "failed",
+    }
+
+
+def test_production_code_does_not_silently_swallow_broad_exceptions():
+    for path in BACKEND.rglob("*.py"):
+        if any(part in {".venv", "tests", "eval"} for part in path.parts):
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ExceptHandler) or not isinstance(node.type, ast.Name):
+                continue
+            if node.type.id == "Exception":
+                assert not (
+                    len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
+                ), f"silently swallowed exception in {path}:{node.lineno}"

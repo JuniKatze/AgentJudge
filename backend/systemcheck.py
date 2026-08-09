@@ -1,6 +1,6 @@
 """系统自检。
 
-集中检查 PostgreSQL、时间偏移、Watcher、Pointer、协议版本、审批积压、
+集中检查 PostgreSQL、时间偏移、Watcher、Pointer、协议版本、复核积压、
 未确认裁决和审计完整性。纯诊断，不修改任何状态。
 """
 
@@ -10,8 +10,8 @@ import asyncio
 import time
 from datetime import datetime, timezone
 
-_PENDING_BACKLOG_WARN = 20          # 待人工审批条数阈值
-_PENDING_AGE_WARN_SECONDS = 900     # 单条等待时间阈值
+_REVIEW_BACKLOG_WARN = 20
+_REVIEW_AGE_WARN_SECONDS = 900
 _CLOCK_SKEW_WARN_SECONDS = 5.0
 
 
@@ -61,10 +61,10 @@ async def _check_watcher(state):
     wcfg = state.config_store.watcher()
     if not wcfg.get("enabled"):
         return _result("watcher", "Watcher", "warn",
-                       "已停用 —— 所有调用转人工", enabled=False)
+                       "已停用 —— 调用将安全阻断并进入严重复核", enabled=False)
     if not wcfg.get("apiKey"):
         return _result("watcher", "Watcher", "warn",
-                       "未配置 API Key —— 降级为人工复核",
+                       "未配置 API Key —— 调用将安全阻断并进入严重复核",
                        enabled=True, configured=False)
     model = wcfg.get("model") or ""
     return _result("watcher", "Watcher", "ok",
@@ -101,38 +101,37 @@ async def _check_protocol(state):
     return _result("protocol_version", "协议版本", status, detail)
 
 
-async def _check_approval_backlog(state):
-    if getattr(state, "approval_store", None) is None:
-        return _result("approval_backlog", "审批积压", "ok", "审批状态机未启用")
-    rows = await state.approval_store.list(state="pending_operator", limit=2000)
+async def _check_review_backlog(state):
+    if getattr(state, "review_store", None) is None:
+        return _result("review_backlog", "复核积压", "ok", "事后复核未启用")
+    rows = await state.review_store.list_pending(limit=2000)
     now = datetime.now(timezone.utc)
     oldest_seconds = 0.0
     for row in rows:
-        ts = row.get("updated_at")
+        ts = row.get("created_at")
         try:
             age = (now - datetime.fromisoformat(str(ts).replace("Z", "+00:00"))).total_seconds()
             oldest_seconds = max(oldest_seconds, age)
         except (TypeError, ValueError):
             continue
-    detail = f"待人工审批 {len(rows)} 条"
+    detail = f"待事后复核 {len(rows)} 条"
     status = "ok"
-    if len(rows) > _PENDING_BACKLOG_WARN:
+    if len(rows) > _REVIEW_BACKLOG_WARN:
         status = "warn"
-        detail += f"（超过 {_PENDING_BACKLOG_WARN} 条）"
-    if oldest_seconds > _PENDING_AGE_WARN_SECONDS:
+        detail += f"（超过 {_REVIEW_BACKLOG_WARN} 条）"
+    if oldest_seconds > _REVIEW_AGE_WARN_SECONDS:
         status = "warn"
         detail += f" · 最旧等待 {int(oldest_seconds)}s"
-    return _result("approval_backlog", "审批积压", status, detail,
+    return _result("review_backlog", "复核积压", status, detail,
                    pending=len(rows))
 
 
 async def _check_unconfirmed_decisions(state):
     if getattr(state, "approval_store", None) is None:
         return _result("unconfirmed_decisions", "未确认裁决", "ok", "审批状态机未启用")
-    sent = await state.approval_store.list(state="decision_sent", limit=2000)
-    ack = await state.approval_store.list(state="pointer_ack", limit=2000)
+    decided = await state.approval_store.list(state="decided", limit=2000)
     unconfirmed = [
-        row for row in sent + ack
+        row for row in decided
         if str(row.get("delivery_status") or "") in ("", "unconfirmed")
     ]
     status = "warn" if unconfirmed else "ok"
@@ -164,7 +163,7 @@ async def run_self_check(state) -> dict:
         _check_watcher(state),
         _check_pointer(state),
         _check_protocol(state),
-        _check_approval_backlog(state),
+        _check_review_backlog(state),
         _check_unconfirmed_decisions(state),
         _check_audit_integrity(state),
     )

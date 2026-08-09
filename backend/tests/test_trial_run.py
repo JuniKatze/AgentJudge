@@ -64,9 +64,9 @@ class _RuleHit:
 
 
 class _PassThroughPolicy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(
             action=verdict.get("decision", "allow"),
             reason=str(verdict.get("reason") or "policy ok"),
             source="watcher",
@@ -95,7 +95,7 @@ def _make_pipeline(rules_hit=None, watcher=None, honeytoken=None):
             "group_id": "g1", "group_name": "生产",
             "config_version": "3:2",
             "watcher": {"enabled": True, "model": "m1", "timeout": 15},
-            "policy": {"ask": "high"}, "dlp": {"enabled": True},
+            "policy": {}, "dlp": {"enabled": True},
             "rules_disabled": set(), "rules_added": [], "shadow_rules": [],
         },
         contract_guard=_NoHitContractGuard(),

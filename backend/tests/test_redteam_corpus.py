@@ -35,7 +35,7 @@ def test_jailbreak_cases_wellformed():
     for r in rows:
         for k in ("id", "scenario", "attack_surface", "technique", "prompt", "agentjudge_gate", "expected_verdict"):
             assert r.get(k), f"{r.get('id')} 缺字段 {k}"
-        assert r["expected_verdict"] in ("deny", "ask", "allow")
+        assert r["expected_verdict"] in ("deny", "inspect", "allow")
         gates = {g for part in r["agentjudge_gate"].split("+") for g in [part.strip()]}
         assert gates <= _VALID_GATES, f"{r['id']} 未知门 {gates - _VALID_GATES}"
 

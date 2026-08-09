@@ -188,7 +188,7 @@ MIGRATIONS: list[tuple[str, str]] = [
         """,
     ),
     (
-        # 清理「兼容设置」配置键:ask 三态已消灭,人工审批窗口/审批 SLA/
+        # 清理已退役配置：三态动作、人工审批窗口与审批 SLA。
         # 无人值守宽限不再可配(pipeline 使用固定默认值)。
         "2026-08-07-drop-ops-compat-keys",
         """
@@ -197,6 +197,55 @@ MIGRATIONS: list[tuple[str, str]] = [
                         #- '{ops,approvalWindowSeconds}'
                         #- '{ops,approvalSlaSeconds}'
           WHERE config ? 'ops';
+        """,
+    ),
+    (
+        "2026-08-09-drop-pending-asks",
+        "DROP TABLE IF EXISTS pending_asks; "
+        "ALTER TABLE approval_states DROP COLUMN IF EXISTS analysis_event; "
+        "ALTER TABLE approval_states DROP COLUMN IF EXISTS deadline_at;",
+    ),
+    (
+        "2026-08-09-single-decision-deadline-and-state-model",
+        """
+        UPDATE config_global
+           SET config = config #- '{watcher,timeout}'
+         WHERE config #> '{watcher,timeout}' IS NOT NULL;
+        UPDATE agent_groups
+           SET config = config #- '{watcher,timeout}'
+         WHERE config #> '{watcher,timeout}' IS NOT NULL;
+        UPDATE approval_states
+           SET state = CASE
+               WHEN delivery_status IN ('applied','conflict','reconciled') THEN 'closed'
+               ELSE 'failed'
+           END
+         WHERE state = 'pointer_ack';
+        UPDATE approval_states SET state = 'decided' WHERE state = 'decision_sent';
+        """,
+    ),
+    (
+        "2026-08-09-simplify-policy-config",
+        """
+        UPDATE config_global
+           SET config = config #- '{policy,lowConfidenceFloor}'
+                               #- '{policy,lowConfidenceAllowPriority}'
+                               #- '{policy,lowConfidenceDenyPriority}'
+                               #- '{policy,fallbackPriority}'
+                               #- '{policy,minDenyHighSeverityPriority}';
+        UPDATE agent_groups
+           SET config = config #- '{policy,lowConfidenceFloor}'
+                               #- '{policy,lowConfidenceAllowPriority}'
+                               #- '{policy,lowConfidenceDenyPriority}'
+                               #- '{policy,fallbackPriority}'
+                               #- '{policy,minDenyHighSeverityPriority}';
+        """,
+    ),
+    (
+        "2026-08-09-rename-rule-inspection-action",
+        """
+        UPDATE rule_candidates SET action='inspect' WHERE action='ask';
+        UPDATE rules_active SET action='inspect' WHERE action='ask';
+        UPDATE rule_versions SET action='inspect' WHERE action='ask';
         """,
     ),
 ]

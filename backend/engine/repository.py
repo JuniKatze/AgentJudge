@@ -197,10 +197,16 @@ class RulesStore:
         self._exceptions: list[dict[str, Any]] = []
 
     async def init(self) -> None:
+        await self.ensure_schema()
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            await self._reload(conn)
+
+    async def ensure_schema(self) -> None:
+        """Create repository tables without loading pre-migration rows."""
         pool = await get_pool()
         async with pool.acquire() as conn:
             await conn.execute(_SCHEMA)
-            await self._reload(conn)
 
     async def _reload(self, conn) -> None:
         active = await conn.fetch(
@@ -323,7 +329,7 @@ class RulesStore:
             return False
         if float(confidence or 0) < MIN_CANDIDATE_CONFIDENCE:
             return False
-        action = action if action in ("deny", "ask") else "deny"
+        action = action if action in ("deny", "inspect") else "deny"
 
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -428,7 +434,7 @@ class RulesStore:
             raise ValueError("请选择用于验证规则的主机组")
         if len(source_tool) > 100:
             raise ValueError("工具名称不能超过 100 个字符")
-        if action not in ("deny", "ask"):
+        if action not in ("deny", "inspect"):
             raise ValueError("不支持的处置动作")
         if severity not in ("low", "medium", "high", "critical"):
             raise ValueError("不支持的风险等级")

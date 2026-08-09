@@ -23,8 +23,8 @@ async def test_effective_for_overlays_group_config(config):
 async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     before = config.version
     await config.update_bundle({
-        "watcher": {"enabled": True, "model": "watcher-v2", "timeout": 12},
-        "policy": {"fallbackPriority": "urgent"},
+        "watcher": {"enabled": True, "model": "watcher-v2"},
+        "policy": {"minAllowConfidence": 0.75},
         "dlp": {"enabled": False},
         "ops": {"sessionAllow": True},
     }, actor="test-operator", reason="single-save")
@@ -37,7 +37,7 @@ async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     assert len(rows) == 1
     assert rows[0]["version"] == config.version
     assert rows[0]["actor"] == "test-operator"
-    assert json.loads(stored)["policy"]["fallbackPriority"] == "urgent"
+    assert json.loads(stored)["policy"]["minAllowConfidence"] == 0.75
 
 
 async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
@@ -61,11 +61,7 @@ async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
     policy = Policy(stored)
     assert stored["maxAutoAllowSeverity"] == "low"
     assert stored["minAllowConfidence"] == 0.85
-    assert stored["lowConfidenceFloor"] == 0.3
-    assert stored["lowConfidenceAllowPriority"] == "critical"
-    assert stored["lowConfidenceDenyPriority"] == "routine"
-    assert stored["fallbackPriority"] == "urgent"
-    assert stored["minDenyHighSeverityPriority"] == "routine"
+    assert set(stored) == {"maxAutoAllowSeverity", "minAllowConfidence"}
 
     # 运行时仲裁实际消费这些键:low 置信 allow 应被收紧为 deny(floor=0.3)。
     verdict = {"decision": "allow", "severity": "medium", "confidence": 0.25,
@@ -82,7 +78,7 @@ async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
     """M6 契约：备用模型顺序可持久化，去重、排除主模型并限制数量。"""
     await config.update_bundle({
         "watcher": {
-            "enabled": True, "model": "primary", "timeout": 10,
+            "enabled": True, "model": "primary",
             "fallback_models": ["b1", "b2", "b1", "primary", "b3", "b4", "b5", "b6"],
         },
     }, actor="test-operator", reason="fallback-models")

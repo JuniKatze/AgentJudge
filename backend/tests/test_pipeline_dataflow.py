@@ -7,6 +7,7 @@
 import json
 
 from supervision.dataflow import DataFlowGuard
+from supervision.decision import FinalDecision
 from supervision.pipeline import ApprovalPipeline
 from store.pg import get_pool
 
@@ -32,13 +33,9 @@ class FakeRules:
     def check(self, *a, **k): return None
 
 
-class _Allow:
-    action = "allow"; adjusted = False; reason = "ok"; source = "watcher"
-    review_priority = "none"
-
-
 class FakePolicy:
-    def arbitrate(self, r, cfg=None): return _Allow()
+    def arbitrate(self, r, cfg=None, *, context=None):
+        return FinalDecision("allow", "ok", "watcher", severity="low", confidence=0.9)
 
 
 def _llm(run_id, sid):

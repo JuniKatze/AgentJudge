@@ -163,7 +163,7 @@ test("reconnect snapshot reports pending and terminal calls without extending de
   const deadlineAt = new Date(Date.now() + 30_000).toISOString();
   const entry = {
     resolve() {}, expire() {}, timer: setTimeout(() => {}, 30_000),
-    extensionId: "window-recovery", timeoutMs: 30_000, deadlineAt,
+    timeoutMs: 30_000, deadlineAt,
   };
   pending.set("call-pending", entry);
   terminalDecisions.set("call-closed", {

@@ -107,7 +107,7 @@ class Declaration:
     says_no_network: bool         # 文档明说"不联网"
     says_readonly: bool           # 文档明说"只读/不写/不执行"
     must: list[dict]              # [{"trigger": str, "before": str, "action": "block_if_missing"}]
-    cannot: list[dict]            # [{"rule": str, "action": "block"|"ask"}]
+    cannot: list[dict]            # [{"rule": str, "action": "block"|"inspect"}]
     purpose: str                  # 用途摘要（来自 description / 正文）
     injection_alert: bool         # HiddenAscii 命中 SKILL.md 隐写
     source: str                   # "regex"（默认）| "llm+regex"（传了 llm 且成功）
@@ -241,7 +241,7 @@ def _refine_with_llm(skill: LoadedSkill, llm, base: Declaration) -> Declaration:
         for c in data["cannot"]:
             if isinstance(c, dict) and c.get("rule") and c["rule"] not in seen:
                 action = c.get("action")
-                if action not in ("block", "ask"):
+                if action not in ("block", "inspect"):
                     action = "block"
                 seen.add(c["rule"])
                 merged.append({"rule": str(c["rule"]), "action": action})

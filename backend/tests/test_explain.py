@@ -64,7 +64,7 @@ def test_conflict_and_feedback_evidence_are_reflected():
     assert any("同类观测支持" in note for note in explanation["evidence_notes"])
 
 
-def test_ask_action_and_tool_scope_show_up():
-    explanation = explain_pattern(_rule(source_tool="exec", action="ask"))
+def test_inspect_action_and_tool_scope_show_up():
+    explanation = explain_pattern(_rule(source_tool="exec", action="inspect"))
     assert "exec" in explanation["summary"]
-    assert "转人工" in explanation["summary"]
+    assert "Watcher 深度检查" in explanation["summary"]

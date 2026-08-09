@@ -118,7 +118,7 @@ def test_diff_contract_can_must_cannot():
              "net": ["api.example.com"], "exec": True},
         must=[{"trigger": "deploy", "before": "backup", "action": "block_if_missing",
                "verifiability": "declared"}],
-        cannot=[{"rule": "no_secrets_to_external", "action": "ask"}],
+        cannot=[{"rule": "no_secrets_to_external", "action": "inspect"}],
     )
     contracts = diff_scans(a, b)["contracts"]
     can = contracts["can"]

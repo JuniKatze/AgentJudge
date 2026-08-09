@@ -69,31 +69,6 @@ export interface EventRuleMeta {
   version?: number
 }
 
-export interface ApprovalAnalysisMsg {
-  type: 'approval_analysis'
-  toolCallId: string
-  hostId: string
-  version?: number
-  operatorWindowExtended?: boolean
-  operatorTimeoutSeconds?: number
-  operatorDeadlineAt?: string
-  approvers?: string[]
-  approverIds?: Array<string | number>
-  llm_analysis: {
-    decision: string
-    reason: string
-    severity: string
-    confidence: number
-    signals?: string[]
-    policyAdjusted?: boolean
-    watcherDecision?: string
-    askLevel?: string
-    reviewPriority?: string
-    reasoning?: string
-  }
-  rule?: EventRuleMeta
-}
-
 export interface ApprovalReviewedMsg {
   type: 'approval_reviewed'
   toolCallId: string
@@ -137,6 +112,17 @@ export interface ApprovalResolvedMsg {
   durationMs?: number
   adjusted?: boolean
   watcherDecision?: string
+  analysis?: {
+    decision: string
+    reason?: string
+    reasoning?: string
+    severity?: string
+    confidence?: number
+    signals?: string[]
+    policyAdjusted?: boolean
+    watcherDecision?: string
+    reviewPriority?: string
+  }
   rule?: EventRuleMeta
   deliveryAcknowledged?: boolean
   deliveryApplied?: boolean
@@ -201,7 +187,7 @@ export interface SkillViolationMsg {
   skill: string
   reason: string
   evidence: string
-  action: string // "deny" | "ask"
+  action: string // "deny" | "inspect"
 }
 
 export interface DataflowEvent {
@@ -285,7 +271,6 @@ export interface SkillRemovedMsg {
 export type WsMessage =
   | HostStatusMsg
   | ApprovalRequestMsg
-  | ApprovalAnalysisMsg
   | ApprovalResolvedMsg
   | RuleGuardHitMsg
   | ContractGuardHitMsg
@@ -351,14 +336,12 @@ export interface WatcherConfig {
   apiFormat: string
   model: string
   concurrency: number
-  timeout?: number
   fallback_models?: string[]
   provider_id?: string
   provider?: { id: string; name: string; configured: boolean }
 }
 
 export interface WatcherLimits {
-  timeout: { min: number; max: number; default: number }
   concurrency: { min: number; max: number; default: number }
 }
 
@@ -473,11 +456,6 @@ export type ReviewPriority = 'none' | 'routine' | 'urgent' | 'critical'
 export interface PolicyConfig {
   maxAutoAllowSeverity: Severity
   minAllowConfidence: number
-  lowConfidenceFloor: number
-  lowConfidenceAllowPriority: ReviewPriority
-  lowConfidenceDenyPriority: ReviewPriority
-  fallbackPriority: ReviewPriority
-  minDenyHighSeverityPriority: ReviewPriority
 }
 
 // ── 事后审计队列──────────────────────────────────────────────────────────────
@@ -579,33 +557,6 @@ export interface IntegrityResult {
   reason?: string
 }
 
-export interface WatcherCalibrationBucket {
-  count: number
-  allow: number
-  deny: number
-  reviewed: number
-  confirmed: number
-  rejected: number
-  falsePositive: number
-  reviewedAllows: number
-  allowConfirmed: number
-  allowRejected: number
-  allowFalsePositive: number
-}
-
-export interface WatcherCalibrationSuggestion {
-  minAllowConfidence: number | null
-  precision: number | null
-  samples: number
-  reason: string
-}
-
-export interface WatcherCalibration {
-  total: number
-  buckets: Record<string, WatcherCalibrationBucket>
-  suggestion: WatcherCalibrationSuggestion
-}
-
 export interface AuditBlock {
   id: number
   ts: string
@@ -647,7 +598,7 @@ export interface BuiltinRule {
   pattern: string
   reason: string
   tool_selector?: string
-  action?: 'deny' | 'ask'
+  action?: 'deny' | 'inspect'
   severity?: Severity
   mandatory?: boolean
   version?: number
@@ -660,7 +611,7 @@ export interface ActiveRule extends BuiltinRule {
   approved_at?: string
   name?: string
   tool_selector?: string
-  action?: 'deny' | 'ask'
+  action?: 'deny' | 'inspect'
   severity?: Severity
   scope_type?: 'global' | 'group'
   scope_id?: string
@@ -717,7 +668,7 @@ export interface RuleCandidate {
   origin_group_id?: string
   suggested_scope_type?: 'global' | 'group'
   suggested_scope_id?: string
-  action?: 'deny' | 'ask'
+  action?: 'deny' | 'inspect'
   severity?: Severity
   evidence?: Array<Record<string, unknown>>
   shadow_hits?: number
@@ -736,7 +687,7 @@ export interface ManualRuleInput {
   source_tool: string
   reason: string
   group_id: string
-  action: 'deny' | 'ask'
+  action: 'deny' | 'inspect'
   severity: Severity
 }
 
@@ -752,7 +703,7 @@ export interface RulesBundle {
 
 // ── 单事件策略试运行 ──
 
-export type TrialVerdict = 'clear' | 'deny' | 'ask' | 'shadow' | 'skipped' | 'unknown'
+export type TrialVerdict = 'clear' | 'deny' | 'inspect' | 'shadow' | 'skipped' | 'unknown'
 
 export interface TrialLayer {
   stage: string
@@ -767,7 +718,7 @@ export interface TrialEffectiveConfig {
   group_id: string
   group_name: string
   config_version: string
-  watcher: { enabled: boolean; model: string; timeout?: number }
+  watcher: { enabled: boolean; model: string }
   policy: Record<string, unknown>
   dlp_enabled: boolean
   active_rules: Array<{ id: string; pattern: string; action?: string; source?: string; version?: number }>

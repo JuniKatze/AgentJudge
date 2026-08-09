@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
 import PageHeader from '../components/PageHeader'
@@ -18,6 +18,7 @@ import {
   getTimeseries,
 } from '../lib/api'
 import type { AuditCall, AuditSessionSummary } from '../lib/types'
+import { useAuth } from '../lib/auth-context'
 
 type View = 'sessions' | 'overview'
 type OutcomeFilter = 'all' | 'blocked' | 'manual' | 'allowed'
@@ -53,13 +54,12 @@ function dateTime(value?: string) {
 
 function sourceLabel(value?: string | null) {
   if (!value) return '未知来源'
-  return SYSTEM_DECIDERS[value] || `人工(兼容) · ${value}`
+  return SYSTEM_DECIDERS[value] || `其他来源 · ${value}`
 }
 
 function actionLabel(action?: string) {
   if (action === 'deny' || action === 'refuse') return '已阻断'
   if (action === 'allow') return '已放行'
-  if (action === 'ask') return '复核(旧版)'
   return action || '未知'
 }
 
@@ -137,7 +137,7 @@ function CallRecord({ call, index }: { call: AuditCall; index: number }) {
           </div>
           <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-text-muted">
             <span>{dateTime(call.ts)}</span>
-            <span>{SEVERITY_LABEL[severity] || severity}</span>
+            <span title="本次调用的风险判定，不是系统阈值">风险 {SEVERITY_LABEL[severity] || severity}</span>
             {call.confidence != null && <span>置信度 {Math.round(call.confidence * 100)}%</span>}
           </div>
           {call.args && <pre className="mt-3 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card px-3 py-2 font-mono text-[10px] leading-5 text-text-secondary">{call.args}</pre>}
@@ -169,6 +169,7 @@ function CallRecord({ call, index }: { call: AuditCall; index: number }) {
 }
 
 function SessionInspector({ sessionId, onClose }: { sessionId: string | null; onClose: () => void }) {
+  const { user } = useAuth()
   const { data, isLoading, isError } = useQuery({
     queryKey: ['audit-session', sessionId],
     queryFn: () => getAuditSession(sessionId || ''),
@@ -215,6 +216,11 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
           <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">开始时间</dt><dd className="text-text-secondary">{dateTime(session.started_at)}</dd></div>
           <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">结束时间</dt><dd className="text-text-secondary">{dateTime(session.ended_at)}</dd></div>
         </dl>
+
+        <div className="mt-4 rounded-md border border-border bg-bg-subtle px-3 py-2 text-[10px] leading-5 text-text-muted">
+          记录中的风险等级是该次调用的判定结果，不是全局阈值。
+          {user?.role !== 'auditor' && <Link to="/settings/system/watcher" className="ml-1 font-medium text-primary hover:underline">调整自动放行上限</Link>}
+        </div>
 
         {session.system_prompt && (
           <details className="mt-4 border-t border-border pt-4">

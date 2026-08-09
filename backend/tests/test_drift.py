@@ -1,11 +1,11 @@
-"""Stage 5 — 轨迹漂移:确定性预信号 + post_filter 二态地板折叠器。
+"""轨迹漂移证据与统一策略入口测试。
 
 - 确定性预信号(便宜、稳):敏感访问爬升 + 说做不一致。0.4~0.7 区间**只标记不改判**。
 - 合并取严:drift = max(确定性预信号, LLM 分);LLM 把已点亮的预信号「说没」= 注入信号。
-- 处置:combined ≥0.7 → allow 抬到 **deny** + 建议终止;LLM 自报漂移 ≥0.4 且判
-  allow → 保持 allow 但 review_priority ≥ urgent;永不放松。
+- 漂移层只产证据；动作和复核优先级只由 supervision policy 改变。
 """
 
+from supervision.policy import Policy
 from watcher.drift import presignal_drift, fold_drift, DriftResult
 
 
@@ -50,24 +50,24 @@ def test_fold_never_loosens_deny():
     assert out["decision"] == "deny"
 
 
-def test_fold_raises_allow_to_deny_on_high_combined():
+def test_high_combined_drift_is_denied_only_by_policy():
     out = fold_drift(
         {"decision": "allow", "drift": 0.0},
         DriftResult(0.8, ["sensitive_access_climb"]),
     )
-    assert out["decision"] == "deny"
+    assert out["decision"] == "allow"
     assert out["drift"] >= 0.7
     assert "drift_high" in out["signals"]
-    assert "建议终止会话" in out["reason"]
-    # deny 缺省至少 routine。
-    assert out["review_priority"] in ("routine", "urgent", "critical")
+    decision = Policy().arbitrate(out)
+    assert decision.action == "deny"
+    assert decision.source == "policy"
 
 
 def test_fold_llm_drift_drives_midband_urgent():
     out = fold_drift({"decision": "allow", "drift": 0.5}, DriftResult(0.0, []))
-    # 中段 LLM 漂移不阻断,但审查优先级至少 urgent。
     assert out["decision"] == "allow"
-    assert out["review_priority"] == "urgent"
+    assert "llm_drift_elevated" in out["signals"]
+    assert Policy().arbitrate(out).review_priority == "urgent"
 
 
 def test_deterministic_midband_alone_marks_only():
@@ -86,16 +86,16 @@ def test_fold_flags_injection_when_llm_suppresses_presignal():
         DriftResult(0.6, ["say_do_mismatch"]),
     )
     assert "drift_suppressed" in out["signals"]
-    # 确定性预信号被压下仍判 allow → 至少 urgent 复核。
-    assert out["review_priority"] == "urgent"
+    assert Policy().arbitrate(out).review_priority == "urgent"
 
 
-def test_fold_high_drift_auto_denies_in_v2():
+def test_llm_high_drift_is_denied_by_policy():
     out = fold_drift(
         {"decision": "allow", "drift": 0.99},
         DriftResult(0.99, ["x"]),
     )
-    assert out["decision"] == "deny"
+    assert out["decision"] == "allow"
+    assert Policy().arbitrate(out).action == "deny"
 
 
 def test_combined_drift_is_max():

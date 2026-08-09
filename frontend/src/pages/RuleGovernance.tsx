@@ -45,7 +45,7 @@ const severityLabel: Record<Severity, string> = {
   critical: '严重',
 }
 
-const actionLabel = { deny: '拦截', ask: '复核（交 Watcher）' } as const
+const actionLabel = { deny: '拦截', inspect: 'Watcher 深度检查' } as const
 
 const adviceMeta: Record<PromotionAdvice['recommendation'], { label: string; className: string }> = {
   promote: { label: '建议晋升', className: 'border-signal-green/40 text-signal-green' },
@@ -317,7 +317,7 @@ function CreateRuleDialog({
                 <fieldset className="space-y-1.5">
                   <legend className="text-xs font-medium text-text-secondary">生效后的处置</legend>
                   <div className="grid grid-cols-2 gap-2">
-                    {(['deny', 'ask'] as const).map((action) => (
+                    {(['deny', 'inspect'] as const).map((action) => (
                       <button
                         key={action}
                         type="button"

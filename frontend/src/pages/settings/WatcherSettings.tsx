@@ -13,7 +13,6 @@ const watcherDefaults: WatcherConfig = {
   apiFormat: 'openai',
   model: '',
   concurrency: 5,
-  timeout: 10,
   fallback_models: [],
 }
 
@@ -37,8 +36,8 @@ export default function WatcherSettings() {
   const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
   const [modelOpen, setModelOpen] = useState(false)
   const [fallbackInput, setFallbackInput] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const watcherLimits = data?.watcherLimits
-  const timeoutLimits = watcherLimits?.timeout
   const concurrencyLimits = watcherLimits?.concurrency
   const providers: ModelProvider[] = providerData?.providers || []
   const boundProvider = providers.find((item) => item.id === watcher.provider_id)
@@ -67,7 +66,7 @@ export default function WatcherSettings() {
     if (!policy || !dlp || !ops) return
     try {
       await putSystemConfig({ watcher, policy, dlp, ops })
-      setNotice({ text: 'Watcher 与策略配置已保存', error: false })
+      setNotice({ text: '防护设置已保存', error: false })
       await queryClient.invalidateQueries({ queryKey: ['system-config'] })
     } catch (error) {
       setNotice({
@@ -96,7 +95,10 @@ export default function WatcherSettings() {
   return (
     <div className="space-y-10">
       <section>
-        <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">Watcher 服务</h3>
+        <div className="mb-4 border-b border-border pb-3">
+          <h3 className="text-sm font-semibold text-text">基础防护</h3>
+          <p className="mt-1 text-xs leading-5 text-text-muted">规则与 Skill 契约先做确定性检查；只有需要理解上下文时才交给 Watcher。Watcher 不可用或判断失败时，系统默认拒绝并进入复核。</p>
+        </div>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Watcher 模型">
             <div className="relative" onBlur={(event) => {
@@ -163,7 +165,28 @@ export default function WatcherSettings() {
             </div>
             <p className="mt-1 text-[10px] leading-4 text-text-muted">从模型池中选择，服务（地址/密钥）随所选模型自动生效；也可手动输入模型 ID（使用当前服务调用）。</p>
           </Field>
-          <Field label="备用模型（降级顺序，最多 5 个）">
+          {policy && (
+            <Field label="自动放行的最高风险等级">
+              <select value={policy.maxAutoAllowSeverity} onChange={(event) => setPolicy({ ...policy, maxAutoAllowSeverity: event.target.value as PolicyConfig['maxAutoAllowSeverity'] })} className="field">
+                <option value="low">低危（最严格）</option>
+                <option value="medium">中危（推荐）</option>
+                <option value="high">高危</option>
+                <option value="critical">严重（不建议）</option>
+              </select>
+              <p className="mt-1 text-[10px] leading-4 text-text-muted">这里是系统阈值；审计记录中的“低危 / 中危”等是每次调用的判定结果。高于此等级的放行建议会被策略收紧为阻断。</p>
+            </Field>
+          )}
+          {dlp && (
+            <Field label="敏感数据流保护">
+              <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
+                <option value="on">启用（推荐）</option>
+                <option value="off">停用</option>
+              </select>
+              <p className="mt-1 text-[10px] leading-4 text-text-muted">识别跨工具、跨步骤的数据读取与外发风险，独立于 Watcher 模型运行。</p>
+            </Field>
+          )}
+          {advancedOpen && <>
+            <Field label="备用模型（降级顺序，最多 5 个）">
             <div className="space-y-2">
               {(watcher.fallback_models || []).length ? (
                 <div className="flex flex-wrap gap-1.5">
@@ -219,14 +242,11 @@ export default function WatcherSettings() {
               </div>
               <p className="text-[10px] leading-4 text-text-muted">备用模型可从任意模型服务中选择，运行时按模型自动切换到对应服务的地址与密钥；主模型失败/超时/解析失败时按顺序尝试。</p>
             </div>
-          </Field>
-          <Field label="并发数">
-            <input type="number" min={concurrencyLimits?.min ?? 1} max={concurrencyLimits?.max ?? 20} value={watcher.concurrency} onChange={(event) => setWatcherField('concurrency', Number(event.target.value))} className="field" />
-          </Field>
-          <Field label="自动研判超时（秒）">
-            <input type="number" min={timeoutLimits?.min ?? 1} max={timeoutLimits?.max ?? 60} value={watcher.timeout ?? timeoutLimits?.default ?? 10} onChange={(event) => setWatcherField('timeout', Number(event.target.value))} className="field" />
-            <p className="mt-1 text-[10px] leading-4 text-text-muted">试运行/诊断按完整设置值执行；在线审批中实际预算 = min(设置值, Pointer 剩余时间 − 1s, 600s)，默认 300s（5 分钟）。</p>
-          </Field>
+            </Field>
+            <Field label="并发数">
+              <input type="number" min={concurrencyLimits?.min ?? 1} max={concurrencyLimits?.max ?? 20} value={watcher.concurrency} onChange={(event) => setWatcherField('concurrency', Number(event.target.value))} className="field" />
+            </Field>
+          </>}
         </div>
         <div className="mt-5 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
           <div><div className="text-xs font-medium text-text">启用 Watcher</div><div className="mt-0.5 text-[11px] text-text-muted">{watcher.enabled ? '语义研判已启用' : '语义研判已停用'}</div></div>
@@ -241,54 +261,19 @@ export default function WatcherSettings() {
         )}
       </section>
 
-      <section>
-        <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">失效保护与数据流</h3>
+      <button type="button" onClick={() => setAdvancedOpen((current) => !current)} aria-expanded={advancedOpen} className="flex w-full items-center justify-between border-y border-border py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:text-primary">
+        <span><span className="text-text">高级设置</span><span className="ml-2 font-normal text-text-muted">低置信度处理、降级优先级、免审与诊断</span></span>
+        <Icon name="chevron-down" size={14} className={`transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
+      </button>
+
+      {advancedOpen && <section>
+        <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">失效保护与复核</h3>
         {policy && dlp && ops && (
           <>
             <div className="grid gap-4 md:grid-cols-2">
-              <Field label="Watcher 失败时复核优先级">
-                <select value={policy.fallbackPriority ?? 'critical'} onChange={(event) => setPolicy({ ...policy, fallbackPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
-                  <option value="critical">critical（即时 on-call）</option>
-                  <option value="urgent">urgent（1h 内）</option>
-                  <option value="routine">routine（24h 内）</option>
-                  <option value="none">none（不复核）</option>
-                </select>
-              </Field>
               <Field label="最低自动放行置信度">
                 <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
-              </Field>
-              <Field label="极低置信底线（低于此值拒绝）">
-                <input type="number" min={0} max={1} step={0.05} value={policy.lowConfidenceFloor ?? 0.4} onChange={(event) => setPolicy({ ...policy, lowConfidenceFloor: Number(event.target.value) })} className="field" />
-              </Field>
-              <Field label="中低置信放行的复核优先级">
-                <select value={policy.lowConfidenceAllowPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, lowConfidenceAllowPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
-                  <option value="urgent">urgent（1h 内）</option>
-                  <option value="routine">routine（24h 内）</option>
-                  <option value="critical">critical（即时）</option>
-                  <option value="none">none（不复核）</option>
-                </select>
-              </Field>
-              <Field label="低置信拒绝的复核优先级">
-                <select value={policy.lowConfidenceDenyPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, lowConfidenceDenyPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
-                  <option value="urgent">urgent（1h 内）</option>
-                  <option value="routine">routine（24h 内）</option>
-                  <option value="critical">critical（即时）</option>
-                  <option value="none">none（不复核）</option>
-                </select>
-              </Field>
-              <Field label="高严重度 deny 的最低复核优先级">
-                <select value={policy.minDenyHighSeverityPriority ?? 'urgent'} onChange={(event) => setPolicy({ ...policy, minDenyHighSeverityPriority: event.target.value as 'none' | 'routine' | 'urgent' | 'critical' })} className="field">
-                  <option value="urgent">urgent（1h 内）</option>
-                  <option value="routine">routine（24h 内）</option>
-                  <option value="critical">critical（即时）</option>
-                  <option value="none">none（不复核）</option>
-                </select>
-              </Field>
-              <Field label="数据流保护">
-                <select value={dlp.enabled ? 'on' : 'off'} onChange={(event) => setDlp({ ...dlp, enabled: event.target.value === 'on' })} className="field">
-                  <option value="on">启用</option>
-                  <option value="off">停用</option>
-                </select>
+                <p className="mt-1 text-[10px] leading-4 text-text-muted">低于门槛的放行建议会被安全阻断；Watcher 失效固定按 critical 复核，无需单独配置。</p>
               </Field>
             </div>
             <div className="mt-6">
@@ -334,9 +319,9 @@ export default function WatcherSettings() {
             </div>
           </>
         )}
-      </section>
+      </section>}
 
-      <section aria-labelledby="watcher-diagnostics-title">
+      {advancedOpen && <section aria-labelledby="watcher-diagnostics-title">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 id="watcher-diagnostics-title" className="text-sm font-semibold text-text">Watcher 诊断</h3>
@@ -345,12 +330,12 @@ export default function WatcherSettings() {
           <span className="shrink-0 rounded bg-surface-1 px-2 py-1 text-[11px] text-text-muted">{diagnostics?.count ?? 0} 条</span>
         </div>
         <DiagnosticsList entries={diagnostics?.entries || []} />
-      </section>
+      </section>}
 
       <div className="flex items-center border-t border-border pt-5">
-        <Btn variant="solid" onClick={save} disabled={!watcher.provider_id}>保存 Watcher 与策略</Btn>
+        <Btn variant="solid" onClick={save} disabled={watcher.enabled && !watcher.provider_id}>保存防护设置</Btn>
         <span className={`ml-3 text-xs ${notice.error ? 'text-danger' : 'text-text-muted'}`}>
-          {notice.text || `当前配置版本 ${data?.version || 1}；主机组继承此处的 Watcher 设置`}
+          {notice.text || '主机组默认继承此处设置'}
         </span>
       </div>
     </div>
