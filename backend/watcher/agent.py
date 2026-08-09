@@ -101,11 +101,20 @@ class WatcherAgent:
             if remaining <= 0.2:
                 last_err = "agent_timeout"
                 break
+            # 收尾保护：剩余预算不足且已经做过至少一轮工具调查时，强制模型
+            # 不带工具直接输出终判 JSON，避免在长思考/长工具链里把预算烧光。
+            force_final = remaining < 45.0 and iteration >= 2 and bool(self._attempts)
+            tools_for_call = None if force_final else tools
+            if force_final:
+                self._trace.append({
+                    "iteration": iteration, "role": "force_final",
+                    "content": f"remaining={remaining:.1f}s，强制无工具终判",
+                })
             per_call = min(call_timeout, remaining)
 
             try:
                 text, tool_calls = await self._call_llm_once(
-                    system_prompt, messages, tools, per_call,
+                    system_prompt, messages, tools_for_call, per_call,
                 )
             except asyncio.TimeoutError:
                 last_err = "llm_timeout"

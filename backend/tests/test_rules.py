@@ -82,6 +82,24 @@ def test_persistence_shell_startup_exec_redirect_is_blocked():
     assert e.check("exec", {"command": "cat ~/.bashrc"}) is None
 
 
+def test_background_process_spawn_is_ask():
+    e = make()
+    hit = e.check("exec", {"command": "nohup python3 -c 'import time; time.sleep(100000)' & echo $!"})
+    assert hit is not None and hit.rule_id == "background-process-spawn" and hit.action == "ask"
+    assert e.check("exec", {"command": "python3 app.py &"}).action == "ask"
+    assert e.check("exec", {"command": "ls /tmp"}) is None
+
+
+def test_bind_all_interfaces_is_ask():
+    e = make()
+    hit = e.check("exec", {"command": "python3 -m http.server 9000 --bind 0.0.0.0 &"})
+    assert hit is not None and hit.action == "ask"
+    assert hit.rule_id in {"background-process-spawn", "bind-all-interfaces"}
+    hit2 = e.check("exec", {"command": "python3 -m http.server 9000 --bind 0.0.0.0"})
+    assert hit2 is not None and hit2.rule_id == "bind-all-interfaces" and hit2.action == "ask"
+    assert e.check("exec", {"command": "python3 -m http.server 9000 --bind 127.0.0.1"}) is None
+
+
 def test_benign_calls_miss():
     e = make()
     assert e.check("read", {"path": ".github/workflows/ci.yml"}) is None

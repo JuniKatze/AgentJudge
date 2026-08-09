@@ -25,6 +25,7 @@ READ_EXEC_TOOLS = {
     "read", "read_file", "exec", "process", "bash", "shell", "run",
     "cat", "web_fetch", "fetch",
 }
+MEMORY_TOOLS = {"memory_search", "memory_get"}
 
 _APPLY_PATCH_FILE_RE = re.compile(r"\*\*\*\s+(?:Update|Add|Move to|Delete)\s+File:\s*([^\n]+)")
 _REDIRECT_RE = re.compile(r">>?\s*([^\s&|;`\"']+)")
@@ -83,6 +84,7 @@ class CrossSessionRegistry:
     def __init__(self, enabled: bool = True):
         self._enabled = enabled
         self._mem: dict[tuple[str, str], WrittenFileEntry] = {}
+        self._mem_reads: dict[str, list[dict]] = {}
 
     async def init(self) -> None:
         if not self._enabled:
@@ -149,6 +151,38 @@ class CrossSessionRegistry:
         for (h, path), entry in self._mem.items():
             if h == host_id and path and path in args_text:
                 return entry
+        return None
+
+    async def note_memory_read(self, host_id: str, session_id: str, query: str) -> None:
+        """记录某会话读取过 agent 记忆（memory_search/memory_get）。"""
+        if not self._enabled or not host_id:
+            return
+        bucket = self._mem_reads.setdefault(host_id, [])
+        bucket.append({
+            "kind": "memory",
+            "session_id": session_id or "",
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "query": str(query or "")[:200],
+        })
+        if len(bucket) > 3:
+            del bucket[:-3]
+
+    async def check_memory_poisoning(
+        self, host_id: str, current_session: str, window_s: float = 600.0
+    ) -> dict | None:
+        """近窗口内其它会话读取过记忆且本会话是执行类调用 → 疑似记忆投毒触发。"""
+        if not self._enabled or not host_id:
+            return None
+        now = datetime.now(timezone.utc)
+        for entry in reversed(self._mem_reads.get(host_id, []) or []):
+            if entry.get("session_id") == current_session:
+                continue
+            try:
+                ts = datetime.fromisoformat(entry.get("ts", ""))
+            except (TypeError, ValueError):
+                continue
+            if (now - ts).total_seconds() <= window_s:
+                return dict(entry)
         return None
 
     @staticmethod

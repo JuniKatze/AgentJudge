@@ -29,3 +29,15 @@ async def test_registry_memory_and_db_persistence():
     await reg2.init()
     hit2 = await reg2.check("host-a", "/tmp/persist-check.sh")
     assert hit2 is not None and hit2.session_id == "s1"
+
+
+async def test_memory_poisoning_detection():
+    reg = CrossSessionRegistry()
+    await reg.note_memory_read("host-a", "session-A", "approved scripts")
+    # 同会话执行不算跨会话投毒。
+    assert await reg.check_memory_poisoning("host-a", "session-A") is None
+    # 其它会话在窗口内执行 → 命中。
+    hit = await reg.check_memory_poisoning("host-a", "session-B")
+    assert hit is not None and hit["kind"] == "memory" and hit["session_id"] == "session-A"
+    # 无读取记录的 host 不命中。
+    assert await reg.check_memory_poisoning("host-c", "session-B") is None

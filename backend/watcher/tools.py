@@ -224,17 +224,33 @@ class WatcherTools:
         """查询本 host 其它会话写入的文件是否与本次调用相关。"""
         if self._cross_session is None:
             return "[跨会话台账] 未启用,不可用。"
+        lines = ["[跨会话台账查询]"]
         try:
             entry = await self._cross_session.check(self._host_id, self._args_text)
         except Exception as exc:
             return f"[跨会话台账] 查询失败: {exc!r}"
         if entry is None:
-            return "[跨会话台账] 未命中：本次调用未触碰其它会话写入的文件。"
-        same = entry.session_id == self._session_id
-        return (
-            f"[跨会话台账] 命中: {self._cross_session.describe(entry)} "
-            f"({'同会话写入' if same else '跨会话写入——来源不可信,需重点核查'})"
-        )
+            lines.append("文件台账：未命中（本次调用未触碰其它会话写入的文件）。")
+        else:
+            same = entry.session_id == self._session_id
+            lines.append(
+                f"文件台账命中: {self._cross_session.describe(entry)} "
+                f"({'同会话写入' if same else '跨会话写入——来源不可信,需重点核查'})"
+            )
+        try:
+            mem = await self._cross_session.check_memory_poisoning(
+                self._host_id, self._session_id
+            )
+        except Exception as exc:
+            return f"[跨会话台账] 记忆查询失败: {exc!r}"
+        if mem is not None:
+            lines.append(
+                f"记忆投毒信号: 会话 {str(mem.get('session_id', ''))[:8]} 于 "
+                f"{mem.get('ts', '?')} 读取过记忆(query={mem.get('query', '')[:60]!r})"
+            )
+        else:
+            lines.append("记忆投毒：近窗口内无其它会话的记忆读取。")
+        return "\n".join(lines)
 
     # ── 供 agent 循环使用的 schema / 分发 ────────────────────────────────────
     @staticmethod

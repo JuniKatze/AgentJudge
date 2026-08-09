@@ -39,6 +39,7 @@ from .cross_session import (
     CrossSessionRegistry,
     WRITE_TOOLS as _CS_WRITE_TOOLS,
     READ_EXEC_TOOLS as _CS_READ_EXEC_TOOLS,
+    MEMORY_TOOLS as _CS_MEMORY_TOOLS,
     extract_write_path,
 )
 from engine.hidden_ascii import HiddenAsciiScanner
@@ -92,6 +93,7 @@ _EXEC_LIKE_TOOLS = {
 }
 _READ_LIKE_TOOLS = {
     "read", "read_file", "cat", "type", "get", "web_fetch", "fetch", "http_get",
+    "memory_search", "memory_get",
 }
 _SIDE_EFFECT_TOOLS = (
     "exec", "process", "bash", "shell", "run", "subprocess", "spawn",
@@ -1225,6 +1227,20 @@ class ApprovalPipeline:
                     " cross-session written-file hit %s for %s (source %s)",
                     entry.path, tool_call_id[:8], entry.session_id[:8],
                 )
+        if (
+            self._cross_session is not None
+            and str(tool_name or "").lower() in _EXEC_LIKE_TOOLS
+        ):
+            mem_entry = await self._cross_session.check_memory_poisoning(
+                host_id, session_id
+            )
+            if mem_entry is not None:
+                precontext.cross_session_entries.append(mem_entry)
+                precontext.trajectory_signals.append("cross_session_memory_poisoning")
+                _log.info(
+                    " cross-session memory-read hit for %s (source %s)",
+                    tool_call_id[:8], mem_entry.get("session_id", "")[:8],
+                )
 
         # 3) Run LLM evaluation (throttled by the watcher's semaphore)
         wcfg = eff.get("watcher", {})
@@ -1422,6 +1438,13 @@ class ApprovalPipeline:
                         await self._cross_session.note_write(
                             host_id, write_path, session_id, tool_name
                         )
+                if (
+                    self._cross_session is not None
+                    and str(tool_name or "").lower() in _CS_MEMORY_TOOLS
+                ):
+                    await self._cross_session.note_memory_read(
+                        host_id, session_id, args_text
+                    )
             return
 
     # ── 单事件策略试运行 ────────────────────────────────────────────────────────
