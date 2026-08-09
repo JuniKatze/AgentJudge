@@ -5,8 +5,9 @@ PG_IMAGE ?= postgres:16-alpine
 TEST_DB ?= agentjudge_test
 TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 
-# 前端 Node 版本管理：优先用 fnm/mise 的受管 Node（读取 .nvmrc/.node-version/
-# .mise.toml），未安装任何管理器时回退系统 npm。
+# 前端 Node 版本以 .node-version 为准。优先使用 fnm/mise 的受管 Node，
+# 未安装版本管理器时回退系统 npm。
+NODE_VERSION := $(strip $(shell cat .node-version))
 FNM := $(shell command -v fnm 2>/dev/null)
 MISE := $(shell command -v mise 2>/dev/null)
 ifeq ($(FNM),)
@@ -16,7 +17,7 @@ else
 FRONTEND_NPM := mise exec -- npm
 endif
 else
-FRONTEND_NPM := fnm exec --using=22 -- npm
+FRONTEND_NPM := fnm exec --using=$(NODE_VERSION) -- npm
 endif
 
 install:

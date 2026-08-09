@@ -1,12 +1,15 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22.12-bookworm-slim AS web-build
+ARG NODE_VERSION=22
+ARG PYTHON_VERSION=3.12
+
+FROM node:${NODE_VERSION}-bookworm-slim AS web-build
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.13-slim-bookworm AS runtime
+FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.11.18 /uv /uvx /bin/
 
 ENV PYTHONUNBUFFERED=1 \

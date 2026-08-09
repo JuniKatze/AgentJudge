@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+import tomllib
 
 from setting.service import DEFAULT_CONFIG
 from supervision.approval_store import ApprovalState
@@ -10,6 +11,7 @@ from time_budget import WATCHER_LIMITS
 
 
 BACKEND = Path(__file__).resolve().parents[1]
+REPOSITORY = BACKEND.parent
 
 
 def _lines(relative: str) -> int:
@@ -61,3 +63,28 @@ def test_production_code_does_not_silently_swallow_broad_exceptions():
                 assert not (
                     len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
                 ), f"silently swallowed exception in {path}:{node.lineno}"
+
+
+def test_runtime_versions_have_one_cross_environment_contract():
+    python_version = (REPOSITORY / ".python-version").read_text().strip()
+    node_version = (REPOSITORY / ".node-version").read_text().strip()
+    project = tomllib.loads((BACKEND / "pyproject.toml").read_text())
+    workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
+    dockerfile = (REPOSITORY / "Dockerfile").read_text()
+    makefile = (REPOSITORY / "Makefile").read_text()
+
+    assert python_version == "3.12"
+    assert project["project"]["requires-python"] == ">=3.12,<3.13"
+    assert "python-version-file: .python-version" in workflow
+    assert f"ARG PYTHON_VERSION={python_version}" in dockerfile
+
+    assert node_version == "22"
+    assert (REPOSITORY / ".nvmrc").read_text().strip() == node_version
+    assert f"nodejs {node_version}" in (REPOSITORY / ".tool-versions").read_text().splitlines()
+    assert tomllib.loads((REPOSITORY / ".mise.toml").read_text())["tools"]["node"] == node_version
+    assert "node-version-file: .node-version" in workflow
+    assert f"ARG NODE_VERSION={node_version}" in dockerfile
+    assert "--using=$(NODE_VERSION)" in makefile
+
+    assert "python-downloads" not in (BACKEND / "pyproject.toml").read_text()
+    assert "tuna.tsinghua.edu.cn" not in (BACKEND / "uv.lock").read_text()

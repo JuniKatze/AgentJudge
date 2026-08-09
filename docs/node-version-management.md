@@ -1,8 +1,11 @@
 # 前端 Node 版本管理
 
-后端用 `uv` 管理 Python 与依赖，前端也有对应的方案。项目已经写入以下文件，
-常见的版本管理器会自动读取并切换到受管 Node（22.x，满足 Vite 8 的
-`20.19+ / 22.12+` 要求）：
+后端运行时统一使用 Python 3.12，由根目录 `.python-version` 声明；CI 会先
+显式安装该解释器，再执行 `uv sync --locked`。地域镜像和“禁止下载 Python”
+属于开发机偏好，不写入 `pyproject.toml` 或锁文件，可通过个人 uv 配置设置。
+
+前端统一使用 Node 22，由 `.node-version` 作为 fnm 与 CI 的版本来源，满足
+Vite 8 的 `20.19+ / 22.12+` 要求。项目同时保留其他管理器的兼容文件：
 
 - `.nvmrc` — nvm / fnm 读取
 - `.node-version` — fnm / asdf 读取
@@ -25,8 +28,8 @@ fnm install
 fnm use
 ```
 
-之后每次进入项目目录，`make restart` / `make build` 都会用 fnm 的 Node 22，
-不再出现 Vite 的版本警告。
+之后每次进入项目目录，`make restart` / `make build` 都会读取
+`.node-version` 并使用 fnm 的受管 Node，不再依赖系统 Node。
 
 ## 备选：mise（最接近 uv 的统一工具）
 
