@@ -36,6 +36,28 @@ async def _check_postgresql():
                        f"连接失败：{str(exc)[:200]}")
 
 
+async def _check_runtime_ownership(state):
+    leadership = getattr(state, "leadership", None)
+    if leadership is None:
+        return _result(
+            "runtime_ownership", "监督运行权", "fail",
+            "运行时尚未完成初始化", active=False, role="starting",
+        )
+    status = leadership.status()
+    if status["supervisionActive"]:
+        return _result(
+            "runtime_ownership", "监督运行权", "ok",
+            "当前节点持有 Pointer 监督运行权", active=True, role="active",
+        )
+    detail = "当前节点处于待命状态，不接收监督写入"
+    if status.get("error"):
+        detail += f" · {status['error']}"
+    return _result(
+        "runtime_ownership", "监督运行权", "warn", detail,
+        active=False, role=status["role"],
+    )
+
+
 async def _check_time_skew():
     from store.pg import get_pool
     try:
@@ -82,7 +104,7 @@ async def _check_pointer(state):
         if state.cluster.host_status.get(host["id"]) == "connected"
     )
     detail = f"{connected}/{len(hosts)} 台已连接"
-    status = "ok" if connected else "warn"
+    status = "ok" if connected else "fail"
     if not connected:
         detail += " —— 无在线主机，事件无法送达"
     return _result("pointer", "Pointer", status, detail,
@@ -91,14 +113,31 @@ async def _check_pointer(state):
 
 async def _check_protocol(state):
     hosts = [host for host in state.registry.all() if host.get("enabled", True)]
-    connected = any(
-        state.cluster.host_status.get(host["id"]) == "connected" for host in hosts
-    )
-    detail = "Backend/Pointer 协议均为 v1"
-    status = "ok" if connected else "warn"
-    if not connected:
-        detail += " · 无在线主机，无法实际握手验证"
-    return _result("protocol_version", "协议版本", status, detail)
+    connected_ids = [
+        host["id"] for host in hosts
+        if state.cluster.host_status.get(host["id"]) == "connected"
+    ]
+    if not connected_ids:
+        return _result("protocol_version", "协议版本", "warn",
+                       "无在线主机，尚未观察到协议消息", verified=0)
+    observed = getattr(state.cluster, "host_protocol_versions", {})
+    missing = [host_id for host_id in connected_ids if host_id not in observed]
+    incompatible = {
+        host_id: observed[host_id] for host_id in connected_ids
+        if host_id in observed and observed[host_id] != 1
+    }
+    if incompatible:
+        versions = ", ".join(str(version) for version in sorted(set(incompatible.values())))
+        return _result("protocol_version", "协议版本", "fail",
+                       f"检测到不兼容 Pointer 协议：v{versions}",
+                       verified=len(connected_ids) - len(missing), incompatible=incompatible)
+    if missing:
+        return _result("protocol_version", "协议版本", "warn",
+                       f"{len(missing)} 台在线主机尚无可验证的协议消息",
+                       verified=len(connected_ids) - len(missing), unverified=len(missing))
+    return _result("protocol_version", "协议版本", "ok",
+                   f"{len(connected_ids)} 台在线主机已实际观察到协议 v1",
+                   verified=len(connected_ids), version=1)
 
 
 async def _check_review_backlog(state):
@@ -155,10 +194,22 @@ async def _check_audit_integrity(state):
                    f"第 {result.get('brokenAt')} 处链断裂", total=total)
 
 
+async def _check_audit_anchor(state):
+    configured = bool(getattr(state.audit, "external_anchor_configured", False))
+    if configured:
+        return _result("audit_anchor", "审计外部锚定", "ok",
+                       "已启用独立锚点，可检测整段会话或数据库删除",
+                       configured=True)
+    return _result("audit_anchor", "审计外部锚定", "warn",
+                   "未配置外部锚点；链内篡改可检测，但整库删除无法独立证明",
+                   configured=False)
+
+
 async def run_self_check(state) -> dict:
     """执行全部自检项，返回结构化结果（纯诊断，不修改状态）。"""
     checks = await asyncio.gather(
         _check_postgresql(),
+        _check_runtime_ownership(state),
         _check_time_skew(),
         _check_watcher(state),
         _check_pointer(state),
@@ -166,6 +217,7 @@ async def run_self_check(state) -> dict:
         _check_review_backlog(state),
         _check_unconfirmed_decisions(state),
         _check_audit_integrity(state),
+        _check_audit_anchor(state),
     )
     summary = {
         "ok": sum(1 for check in checks if check["status"] == "ok"),

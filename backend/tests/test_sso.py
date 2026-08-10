@@ -168,13 +168,13 @@ async def test_provision_sso_user_namespaces_local_accounts():
     server_mod._state.auth_store = _FakeStore()
     try:
         # IdP 用户 "admin"(映射 auditor)只能命中 sso:admin 命名空间,绝不触碰本地 admin(userId=1)。
-        user = await server_mod._provision_sso_user("admin", "auditor")
+        user = await server_mod._auth._provision_sso_user("admin", "auditor")
         assert user["userId"] == 10
         assert user["username"] == "sso:admin"
         assert role_changes == [(10, "auditor")], "角色变更只允许作用于 sso 命名空间"
 
         # 不存在的用户创建带前缀账户(两角色模型,默认为安全审计员)。
-        user2 = await server_mod._provision_sso_user("newbie", "auditor")
+        user2 = await server_mod._auth._provision_sso_user("newbie", "auditor")
         assert created == ["sso:newbie"]
         assert user2["username"] == "sso:newbie"
         assert user2["role"] == "auditor"

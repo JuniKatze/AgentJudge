@@ -45,6 +45,6 @@ def project_approval_event(
         "deliveryAcknowledged": delivery in _ACKNOWLEDGED_DELIVERY,
         "deliveryApplied": delivery in _APPLIED_DELIVERY,
         "deliveryReason": row.get("reason") or "",
-        "createdAt": int(timestamp.timestamp() * 1000),
+        "createdAt": int(row.get("ledger_id") or timestamp.timestamp() * 1000),
     })
     return request_event

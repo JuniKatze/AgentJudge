@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getSkillScanDiff, getSkillVersions } from '../lib/api'
 import type { SkillDiff, SkillDicvItem, SkillFinding, SkillScan } from '../lib/types'
+import QueryError from './QueryError'
 
 const RISK_META: Record<string, { label: string; className: string }> = {
   low: { label: '低危', className: 'text-signal-green' },
@@ -288,7 +289,7 @@ function DiffView({ diff }: { diff: SkillDiff }) {
 }
 
 export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
-  const { data: versions = [], isLoading } = useQuery({
+  const { data: versions = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['skill-versions', scan.name],
     queryFn: () => getSkillVersions(scan.name),
   })
@@ -299,13 +300,14 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
   const effectiveTarget = targetId || String(scan.scan_id)
   const canCompare = Boolean(effectiveBase) && effectiveBase !== effectiveTarget
 
-  const { data: diff, isLoading: diffLoading, error: diffError } = useQuery({
+  const { data: diff, isLoading: diffLoading, error: diffError, refetch: refetchDiff } = useQuery({
     queryKey: ['skill-scan-diff', effectiveBase, effectiveTarget],
     queryFn: () => getSkillScanDiff(effectiveBase, effectiveTarget),
     enabled: canCompare,
   })
 
   if (isLoading) return <div className="py-4 text-xs text-text-secondary">正在加载历史版本…</div>
+  if (isError) return <QueryError message="Skill 历史版本加载失败，当前不能据此判断是否无历史。" retry={() => void refetch()} />
   if (!versions.length) return <div className="py-4 text-xs text-text-secondary">没有查询到该 Skill 的扫描版本。</div>
 
   const versionLabel = (scanId: number) => {
@@ -346,14 +348,14 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
       )}
 
       {canCompare && diffLoading && <div className="mb-4 text-xs text-text-secondary">正在计算版本差异…</div>}
-      {canCompare && (diffError || (!diffLoading && !diff)) && <div className="mb-4 text-xs text-signal-red">版本差异加载失败。</div>}
+      {canCompare && (diffError || (!diffLoading && !diff)) && <QueryError message="版本差异加载失败。" retry={() => void refetchDiff()} />}
       {canCompare && diff && <DiffView diff={diff} />}
 
       <div className="divide-y divide-border border-y border-border">
         {versions.map((version) => (
           <div key={version.scan_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
             <Link
-              to={`/reports/skills/${version.scan_id}`}
+              to={`/governance/skills/${version.scan_id}`}
               className="font-mono text-xs text-text hover:text-accent"
             >
               #{version.scan_id} · {shortHash(version.hash)}

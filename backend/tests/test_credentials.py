@@ -43,7 +43,7 @@ async def test_set_after_revoke_reactivates_next_version():
 
 
 async def test_list_metadata_returns_multiple_credentials_without_plaintext():
-    """M14.3-1：多凭据（Provider 多凭据）可枚举元数据，不泄露明文。"""
+    """Provider 凭据可枚举元数据，但不能泄露明文。"""
     store = CredentialStore()
     await store.init()
     await store.set("provider-a-key", "secret-a-1234", actor="admin")

@@ -44,6 +44,20 @@ async def close_pool() -> None:
         _pool = None
 
 
+async def require_tables(*names: str) -> None:
+    """Fail clearly when application code starts before schema migrations."""
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        missing = [
+            name for name in names
+            if not await conn.fetchval("SELECT to_regclass($1) IS NOT NULL", f"public.{name}")
+        ]
+    if missing:
+        raise RuntimeError(
+            "database schema is not migrated; missing tables: " + ", ".join(missing)
+        )
+
+
 class RuntimeLease:
     """Database-session lease that prevents two active approval runtimes.
 
@@ -90,3 +104,13 @@ class RuntimeLease:
             )
         finally:
             await pool.release(conn)
+
+    async def healthy(self) -> bool:
+        """Return whether the lease-owning database session is still usable."""
+        conn = self._conn
+        if conn is None or conn.is_closed():
+            return False
+        try:
+            return await conn.fetchval("SELECT 1") == 1
+        except (asyncpg.PostgresError, ConnectionError, OSError):
+            return False

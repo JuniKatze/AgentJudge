@@ -89,6 +89,33 @@ def test_call_agent_llm_uses_per_model_client(monkeypatch):
     assert _FakeOpenAIClient.instances[-1].base_url == "https://x"
 
 
+def test_provider_qualified_reference_uses_actual_model_id(monkeypatch):
+    watcher = _make_watcher(monkeypatch)
+    watcher.set_model_clients({
+        "provider-a::shared": {
+            "base_url": "https://a", "api_format": "openai",
+            "api_key": "key-a", "model": "shared",
+        },
+    })
+    watcher._call_agent_llm(
+        "sys", [{"role": "user", "content": "hi"}], None,
+        model="provider-a::shared",
+    )
+    client = _FakeOpenAIClient.instances[-1]
+    assert client.base_url == "https://a"
+    assert client.chat.completions.last_kw["model"] == "shared"
+
+
+def test_ambiguous_legacy_model_reference_fails_closed(monkeypatch):
+    watcher = _make_watcher(monkeypatch)
+    watcher.set_model_clients({"shared": {"ambiguous": True, "model": "shared"}})
+    import pytest
+    with pytest.raises(RuntimeError, match="ambiguous model reference"):
+        watcher._call_agent_llm(
+            "sys", [{"role": "user", "content": "hi"}], None, model="shared",
+        )
+
+
 def test_call_agent_llm_unknown_model_uses_main_client(monkeypatch):
     watcher = _make_watcher(monkeypatch)
     before = len(_FakeOpenAIClient.instances)

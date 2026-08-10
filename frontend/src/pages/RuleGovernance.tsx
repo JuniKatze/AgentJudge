@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
+import { Link } from 'react-router-dom'
 import PageHeader from '../components/PageHeader'
+import QueryError from '../components/QueryError'
 import Btn from '../components/Btn'
 import Icon from '../components/Icon'
+import { useDialogFocus } from '../lib/dialog'
 import {
   approveCandidate,
   createRuleCandidate,
@@ -188,18 +191,15 @@ function CreateRuleDialog({
   onCreate: (input: ManualRuleInput) => void
 }) {
   const [form, setForm] = useState<ManualRuleInput>(emptyRule)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, open, onClose, saving)
 
   useEffect(() => {
     if (!open) {
       setForm(emptyRule)
       return
     }
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !saving) onClose()
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [onClose, open, saving])
+  }, [open])
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -218,8 +218,10 @@ function CreateRuleDialog({
           onMouseDown={(event) => event.target === event.currentTarget && !saving && onClose()}
         >
           <motion.div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
+            tabIndex={-1}
             aria-labelledby="create-rule-title"
             className="relative w-full max-w-2xl overflow-hidden rounded-xl border border-border-strong bg-surface-1 shadow-[0_28px_80px_rgba(20,45,84,0.22)]"
             initial={{ opacity: 0, y: 14, scale: 0.985 }}
@@ -365,12 +367,14 @@ export default function RuleGovernance() {
   const [stage, setStage] = useState<Stage>('builtin')
   const [groupId, setGroupId] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
-  const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups })
-  const { data } = useQuery({
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: getGroups })
+  const rulesQuery = useQuery({
     queryKey: ['rules', groupId],
     queryFn: () => getRules(groupId || undefined),
-    refetchInterval: 5000,
+    refetchInterval: 15_000,
   })
+  const groups = groupsQuery.data || []
+  const data = rulesQuery.data
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['rules'] })
   const create = useMutation({
@@ -445,8 +449,18 @@ export default function RuleGovernance() {
         >
           大模型分析智能体运行中的高风险工具调用，并在行为模式能够用静态规则表达时生成候选规则。规则经过验证和人工审核后，才会加入运行时检测；这里也统一管理系统内置规则和管理员创建的规则。
         </PageHeader>
-        {canAdmin && <Btn variant="solid" icon="plus" onClick={() => setCreateOpen(true)}>新建规则</Btn>}
+        <div className="flex items-center gap-2">
+          <Link to="/governance/trial" className="inline-flex min-h-[38px] items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-[13px] font-medium text-text-secondary hover:border-primary hover:text-primary"><Icon name="bolt" size={14} />策略试运行</Link>
+          {canAdmin && <Btn variant="solid" icon="plus" onClick={() => setCreateOpen(true)}>新建规则</Btn>}
+        </div>
       </div>
+
+      {(groupsQuery.isError || rulesQuery.isError) && (
+        <QueryError
+          message="规则或主机组加载失败，当前列表不代表运行时真实状态。"
+          retry={() => { void groupsQuery.refetch(); void rulesQuery.refetch() }}
+        />
+      )}
 
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-y border-border py-3">
         <div className="flex flex-wrap gap-1">

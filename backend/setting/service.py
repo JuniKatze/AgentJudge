@@ -15,7 +15,7 @@ import uuid
 
 import asyncpg
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from supervision.policy import PolicyConfig
 from time_budget import (
     WATCHER_CONCURRENCY_DEFAULT,
@@ -32,6 +32,10 @@ _GROUP_WATCHER_KEYS = {"enabled", "model"}
 _GROUP_POLICY_KEYS = {"maxAutoAllowSeverity", "minAllowConfidence"}
 
 
+class ConfigVersionConflict(ValueError):
+    """The caller edited an obsolete configuration snapshot."""
+
+
 def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
     """Merge the supported configuration tiers: global → group."""
     group_cfg = group_cfg or {}
@@ -40,7 +44,7 @@ def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
         base = dict(global_cfg.get(seg, {}))
         grp = group_cfg.get(seg) if isinstance(group_cfg.get(seg), dict) else {}
         if seg == "watcher":
-            # A group may tune approval behaviour, but it cannot replace the
+            # A group may tune decision behaviour, but it cannot replace the
             # system Watcher endpoint, wire format, concurrency or credential.
             grp = {key: value for key, value in grp.items() if key in _GROUP_WATCHER_KEYS}
         elif seg == "policy":
@@ -141,7 +145,6 @@ DEFAULT_CONFIG: dict = {
         ],
     },
     "ops": {
-        "allowlist": [],
         "sessionAllow": False,
     },
     "notify": {
@@ -176,46 +179,6 @@ DEFAULT_CONFIG: dict = {
     },
 }
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS config_global (
-    id     INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    config JSONB NOT NULL DEFAULT '{}'::jsonb,
-    version BIGINT NOT NULL DEFAULT 1
-);
-ALTER TABLE config_global ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS agent_groups (
-    id     TEXT PRIMARY KEY,
-    name   TEXT NOT NULL DEFAULT '',
-    config JSONB NOT NULL DEFAULT '{}'::jsonb,
-    version BIGINT NOT NULL DEFAULT 1
-);
-ALTER TABLE agent_groups ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS agents (
-    id       TEXT PRIMARY KEY,
-    name     TEXT NOT NULL DEFAULT '',
-    address  TEXT NOT NULL DEFAULT '',
-    token    TEXT NOT NULL DEFAULT '',
-    enabled  BOOLEAN NOT NULL DEFAULT TRUE,
-    group_id TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_agents_group_id ON agents(group_id);
-
-CREATE TABLE IF NOT EXISTS setting_changes (
-    id          BIGSERIAL PRIMARY KEY,
-    scope_type  TEXT NOT NULL,
-    scope_id    TEXT NOT NULL DEFAULT '',
-    version     BIGINT NOT NULL,
-    old_value   JSONB NOT NULL DEFAULT '{}'::jsonb,
-    new_value   JSONB NOT NULL DEFAULT '{}'::jsonb,
-    actor       TEXT NOT NULL DEFAULT '',
-    reason      TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-"""
-
-
 class ConfigStore:
     """PostgreSQL-backed dashboard configuration store.
 
@@ -234,7 +197,7 @@ class ConfigStore:
     # ── Lifecycle ──────────────────────────────────────────────────────────
 
     async def init(self, defaults: dict | None = None) -> None:
-        """Create schema and seed the default config row if it does not exist.
+        """Load configuration and seed the default row after migrations.
 
         If *defaults* is provided it is deep-merged into ``DEFAULT_CONFIG``
         before seeding, so callers can supply runtime overrides (e.g. an
@@ -245,9 +208,9 @@ class ConfigStore:
             _deep_merge(merged, defaults)
         self._defaults = copy.deepcopy(merged)
 
+        await require_tables("config_global", "setting_changes")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             row = await conn.fetchrow("SELECT config, version FROM config_global WHERE id = 1")
             if row is None:
                 await conn.execute(
@@ -260,6 +223,13 @@ class ConfigStore:
                 loaded = json.loads(row["config"])
                 self._config = _deep_merge(copy.deepcopy(self._defaults), loaded)
                 self._version = int(row["version"] or 1)
+
+    async def reload(self) -> None:
+        """Refresh the cached configuration before a standby takes ownership."""
+        async with self.lock:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                await self._reload(conn)
 
     # ── Persistence ────────────────────────────────────────────────────────
 
@@ -298,6 +268,10 @@ class ConfigStore:
                 notify["email"].pop("password", None)
             if isinstance(notify.get("feishu"), dict):
                 notify["feishu"].pop("webhook", None)
+        # Legacy allowlists were an unsafe semantic bypass.  Never return them
+        # to clients or preserve them in the next persisted configuration.
+        if isinstance(cfg.get("ops"), dict):
+            cfg["ops"].pop("allowlist", None)
         return cfg
 
     async def scrub_persisted_secrets(self) -> None:
@@ -365,7 +339,8 @@ class ConfigStore:
         return self._config.get("dlp", DEFAULT_CONFIG["dlp"])
 
     def ops(self) -> dict:
-        return self._config.get("ops", DEFAULT_CONFIG["ops"])
+        configured = self._config.get("ops", DEFAULT_CONFIG["ops"])
+        return {"sessionAllow": bool(configured.get("sessionAllow", False))}
 
     def notify(self) -> dict:
         return self._config.get("notify", DEFAULT_CONFIG["notify"])
@@ -508,61 +483,64 @@ class ConfigStore:
                     _deep_merge(self._config, body)
                     await self._persist(conn)
 
-    async def update_bundle(self, body: dict, actor: str = "", reason: str = "dashboard") -> None:
+    async def update_bundle(
+        self, body: dict, actor: str = "", reason: str = "dashboard",
+        *, expected_version: int | None = None, transaction_hook=None,
+    ) -> None:
         """Validate and persist one dashboard save as a single config version."""
         async with self.lock:
             pool = await get_pool()
-            async with pool.acquire() as conn, conn.transaction():
-                await self._reload(conn)
-                watcher = body.get("watcher")
-                if isinstance(watcher, dict):
-                    self._apply_watcher(watcher)
-                policy = body.get("policy")
-                if isinstance(policy, dict):
-                    self.set_policy(policy)
-                dlp = body.get("dlp")
-                if isinstance(dlp, dict):
-                    cur_dlp = self._config.setdefault("dlp", dict(DEFAULT_CONFIG["dlp"]))
-                    if "enabled" in dlp:
-                        cur_dlp["enabled"] = bool(dlp["enabled"])
-                    if isinstance(dlp.get("trustedHosts"), list):
-                        cur_dlp["trustedHosts"] = [
-                            str(host).strip().lower() for host in dlp["trustedHosts"]
-                            if str(host).strip()
-                        ][:500]
-                ops = body.get("ops")
-                if isinstance(ops, dict):
-                    cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
-                    if "allowlist" in ops and isinstance(ops["allowlist"], list):
-                        cleaned = []
-                        for entry in ops["allowlist"]:
-                            if not isinstance(entry, dict):
-                                continue
-                            pattern = str(entry.get("pattern") or "")
-                            if not pattern:
-                                continue
-                            cleaned.append({
-                                "tool": str(entry.get("tool") or "*"),
-                                "pattern": pattern,
-                                "reason": str(entry.get("reason") or "")[:200],
-                            })
-                        cur_ops["allowlist"] = cleaned[:100]
-                    if "sessionAllow" in ops:
-                        cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
-                notify = body.get("notify")
-                if isinstance(notify, dict):
-                    self._apply_notify(notify)
-                masking = body.get("masking")
-                if isinstance(masking, dict):
-                    cur_masking = self._config.setdefault(
-                        "masking", dict(DEFAULT_CONFIG["masking"])
-                    )
-                    if "enabled" in masking:
-                        cur_masking["enabled"] = bool(masking["enabled"])
-                    for channel in ("broadcast", "logs", "export"):
-                        if channel in masking:
-                            cur_masking[channel] = bool(masking[channel])
-                await self._persist(conn, actor, reason)
+            async with pool.acquire() as conn:
+                try:
+                    async with conn.transaction():
+                        await self._reload(conn)
+                        if expected_version is not None and expected_version != self._version:
+                            raise ConfigVersionConflict(
+                                f"configuration changed: expected v{expected_version}, "
+                                f"current v{self._version}"
+                            )
+                        watcher = body.get("watcher")
+                        if isinstance(watcher, dict):
+                            self._apply_watcher(watcher)
+                        policy = body.get("policy")
+                        if isinstance(policy, dict):
+                            self.set_policy(policy)
+                        dlp = body.get("dlp")
+                        if isinstance(dlp, dict):
+                            cur_dlp = self._config.setdefault("dlp", dict(DEFAULT_CONFIG["dlp"]))
+                            if "enabled" in dlp:
+                                cur_dlp["enabled"] = bool(dlp["enabled"])
+                            if isinstance(dlp.get("trustedHosts"), list):
+                                cur_dlp["trustedHosts"] = [
+                                    str(host).strip().lower() for host in dlp["trustedHosts"]
+                                    if str(host).strip()
+                                ][:500]
+                        ops = body.get("ops")
+                        if isinstance(ops, dict):
+                            cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
+                            cur_ops.pop("allowlist", None)
+                            if "sessionAllow" in ops:
+                                cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
+                        notify = body.get("notify")
+                        if isinstance(notify, dict):
+                            self._apply_notify(notify)
+                        masking = body.get("masking")
+                        if isinstance(masking, dict):
+                            cur_masking = self._config.setdefault(
+                                "masking", dict(DEFAULT_CONFIG["masking"])
+                            )
+                            if "enabled" in masking:
+                                cur_masking["enabled"] = bool(masking["enabled"])
+                            for channel in ("broadcast", "logs", "export"):
+                                if channel in masking:
+                                    cur_masking[channel] = bool(masking[channel])
+                        if transaction_hook is not None:
+                            await transaction_hook(conn)
+                        await self._persist(conn, actor, reason)
+                except Exception:
+                    # Align the fast in-memory view with the rolled-back row.
+                    await self._reload(conn)
+                    raise
 
     def set_policy(self, p: dict) -> None:
         """Merge and validate policy settings with the runtime schema."""
@@ -582,6 +560,8 @@ class ConfigStore:
     async def masked(self) -> dict:
         """Return a deep copy of the config with the watcher apiKey masked."""
         cfg = copy.deepcopy(self._config)
+        if isinstance(cfg.get("ops"), dict):
+            cfg["ops"].pop("allowlist", None)
         w = cfg.get("watcher", {})
         w.pop("timeout", None)
         cfg["policy"] = self.policy()
@@ -615,10 +595,10 @@ class HostRegistry:
     # ── Lifecycle ──────────────────────────────────────────────────────────
 
     async def init(self) -> None:
-        """Create tables and load existing data into the in-memory cache."""
+        """Seed the default group and load caches after migrations."""
+        await require_tables("agents", "agent_groups")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             await conn.execute(
                 "INSERT INTO agent_groups (id, name, config, version) "
                 "VALUES ($1, '默认组', '{}'::jsonb, 1) ON CONFLICT (id) DO NOTHING",
@@ -629,6 +609,13 @@ class HostRegistry:
                 DEFAULT_GROUP_ID,
             )
             await self._reload(conn)
+
+    async def reload(self) -> None:
+        """Refresh host/group caches before this process becomes active."""
+        async with self.lock:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                await self._reload(conn)
 
     async def _reload(self, conn: asyncpg.Connection) -> None:
         """Refresh in-memory hosts and groups from PG (call under lock)."""

@@ -11,7 +11,7 @@ export function DashProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
 
   // WS 只负责事件推送与通知；审批/复核决策走 HTTP API。
-  const { connected } = useWebSocket(useCallback((msg: WsMessage) => {
+  const { connected, protocolError } = useWebSocket(useCallback((msg: WsMessage) => {
     if (msg.type === 'skill_synced' || msg.type === 'skill_removed') {
       void queryClient.invalidateQueries({ queryKey: ['skills'] })
     }
@@ -19,7 +19,7 @@ export function DashProvider({ children }: { children: ReactNode }) {
   }, [queryClient]))
 
   return (
-    <DashContext.Provider value={{ state, connected }}>
+    <DashContext.Provider value={{ state, connected, protocolError }}>
       {children}
     </DashContext.Provider>
   )

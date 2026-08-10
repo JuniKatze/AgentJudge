@@ -4,6 +4,7 @@ import type { EventState } from './store'
 export interface Dash {
   state: EventState
   connected: boolean
+  protocolError: boolean
 }
 
 export const DashContext = createContext<Dash | null>(null)

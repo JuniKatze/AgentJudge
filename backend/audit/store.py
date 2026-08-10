@@ -14,14 +14,12 @@ from contextlib import asynccontextmanager
 import asyncpg
 
 from log import get_logger
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from . import queries_pg as Q
 
 _log = get_logger(__name__)
 
 # Load DDL schema from sibling file.
-_SCHEMA_SQL = (Path(__file__).parent / "schema.sql").read_text()
-
 # Deterministic gates — counted for preempt rate numerator and latency percentiles.
 _DETERMINISTIC_GATES = ("rules", "scanner", "honeytoken", "contract", "dataflow")
 # Reliable session sources — counted for mapping success rate numerator.
@@ -74,6 +72,15 @@ def _percentile(sorted_vals: list, q: float) -> int | None:
     return int(sorted_vals[idx])
 
 
+def _timestamp_or_none(value: object) -> datetime | None:
+    """Parse audit protocol timestamps without rejecting legacy opaque values."""
+    try:
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
 class AuditStore:
     """PostgreSQL-backed audit store — async analogue of the SQLite AuditStore."""
 
@@ -83,6 +90,11 @@ class AuditStore:
         # The runtime is deliberately single-owner today.  This lock also
         # preserves commit/anchor order for concurrent sessions in one process.
         self._anchor_lock = asyncio.Lock()
+
+    @property
+    def external_anchor_configured(self) -> bool:
+        """Whether whole-database deletion is independently detectable."""
+        return self._anchor_file is not None
 
     @asynccontextmanager
     async def _anchor_guard(self):
@@ -263,10 +275,8 @@ class AuditStore:
     # ── Lifecycle ───────────────────────────────────────────────────────────
 
     async def init(self) -> None:
-        """Create tables and load the HMAC key. Must be awaited once at startup."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA_SQL)
+        """Load integrity material after schema migrations have completed."""
+        await require_tables("sessions", "tool_calls", "audit_tips")
         self._hmac_key = self._load_key()
         configured_anchor = os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_FILE", "").strip()
         if configured_anchor:
@@ -358,6 +368,7 @@ class AuditStore:
                         json.dumps(rec.get("agent_trace") or [], ensure_ascii=False),
                         h,
                         hmac_version,
+                        _timestamp_or_none(rec.get("ts")),
                     )
 
                     count = await conn.fetchval(Q.Q_TOOL_CALL_COUNT_BY_SESSION, session_id)
@@ -533,6 +544,7 @@ class AuditStore:
                 Q.Q_MODEL_RUN_INSERT,
                 session_id, host_id, group_id, run_id, ts, phase, (intent or "")[:200],
                 provider, model, principal, outcome, duration_ms,
+                _timestamp_or_none(ts),
             )
 
     async def note_dataflow_edge(self, session_id: str, host_id: str,
@@ -633,11 +645,26 @@ class AuditStore:
                for i, ev in enumerate(events, 1)]
         return {"session_id": session_id, "trace": out}
 
-    async def recent_tool_events(self, since, limit: int = 500) -> list[dict]:
+    async def recent_tool_events(
+        self, since, limit: int = 500, *, connection=None,
+        before: tuple[datetime, int] | None = None,
+        until: datetime | None = None,
+    ) -> list[dict]:
         """Return persisted, resolved tool approvals for runtime history replay."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 2000)))
+        if connection is not None:
+            rows = await connection.fetch(
+                Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 5000)),
+                before[0] if before else None, before[1] if before else 0,
+                until or datetime.now(timezone.utc),
+            )
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 5000)),
+                    before[0] if before else None, before[1] if before else 0,
+                    until or datetime.now(timezone.utc),
+                )
 
         events = []
         for raw in rows:
@@ -697,11 +724,26 @@ class AuditStore:
             })
         return events
 
-    async def recent_model_events(self, since, limit: int = 500) -> list[dict]:
+    async def recent_model_events(
+        self, since, limit: int = 500, *, connection=None,
+        before: tuple[datetime, int] | None = None,
+        until: datetime | None = None,
+    ) -> list[dict]:
         """Return persisted model invocations for runtime history replay."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 2000)))
+        if connection is not None:
+            rows = await connection.fetch(
+                Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 5000)),
+                before[0] if before else None, before[1] if before else 0,
+                until or datetime.now(timezone.utc),
+            )
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 5000)),
+                    before[0] if before else None, before[1] if before else 0,
+                    until or datetime.now(timezone.utc),
+                )
 
         events = []
         for raw in rows:

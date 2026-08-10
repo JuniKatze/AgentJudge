@@ -3,6 +3,7 @@ import { adminAvatarUrl, changeAdminPassword, createUser, listUsers, resetUserPa
 import { useAuth } from '../../lib/auth-context'
 import type { AdminUser } from '../../lib/types'
 import { PasswordField } from './shared'
+import { useDialogFocus } from '../../lib/dialog'
 
 export default function AccountSettings() {
   const auth = useAuth()
@@ -25,6 +26,11 @@ export default function AccountSettings() {
   const [newRole, setNewRole] = useState<'auditor' | 'admin'>('auditor')
   const [userNotice, setUserNotice] = useState('')
   const [userError, setUserError] = useState('')
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null)
+  const [resetValue, setResetValue] = useState('')
+  const [resetSaving, setResetSaving] = useState(false)
+  const resetDialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(resetDialogRef, Boolean(resetTarget), () => setResetTarget(null), resetSaving)
   const isAdmin = !auth.user?.role || auth.user.role === 'admin'
 
   useEffect(() => {
@@ -37,8 +43,8 @@ export default function AccountSettings() {
     try {
       const result = await listUsers()
       setUsers(result.users)
-    } catch {
-      // 非管理员或无权限时静默
+    } catch (error) {
+      setUserError(error instanceof Error ? error.message : '账户列表加载失败')
     }
   }
 
@@ -53,7 +59,7 @@ export default function AccountSettings() {
       await createUser(newUsername, newUserPassword, newRole)
       setNewUsername('')
       setNewUserPassword('')
-      setUserNotice('已创建审批人')
+      setUserNotice('已创建账户')
       await refreshUsers()
     } catch (error) {
       setUserError(error instanceof Error ? error.message : '创建失败')
@@ -61,18 +67,26 @@ export default function AccountSettings() {
   }
 
   const toggleActive = async (userId: number, active: boolean) => {
-    await updateUserActive(userId, active)
-    await refreshUsers()
+    try {
+      await updateUserActive(userId, active)
+      await refreshUsers()
+    } catch (error) {
+      setUserError(error instanceof Error ? error.message : '账户状态更新失败')
+    }
   }
 
-  const resetPassword = async (userId: number) => {
-    const password = window.prompt('为该用户设置新密码（至少 8 位）')
-    if (!password) return
+  const resetPassword = async () => {
+    if (!resetTarget?.userId || resetValue.length < 8 || resetSaving) return
+    setResetSaving(true)
     try {
-      await resetUserPassword(userId, password)
+      await resetUserPassword(resetTarget.userId, resetValue)
       setUserNotice('密码已重置')
+      setResetTarget(null)
+      setResetValue('')
     } catch (error) {
       setUserError(error instanceof Error ? error.message : '重置失败')
+    } finally {
+      setResetSaving(false)
     }
   }
 
@@ -189,8 +203,8 @@ export default function AccountSettings() {
       {isAdmin && (
         <section>
           <div className="mb-4">
-            <h3 className="text-sm font-semibold text-text">审批人管理</h3>
-            <p className="mt-1 text-xs text-text-muted">创建审批人（处理遗留待审批）或审计员（消费复核队列）；管理员拥有全部权限。停用会立即使其会话失效。</p>
+            <h3 className="text-sm font-semibold text-text">账户与权限</h3>
+            <p className="mt-1 text-xs text-text-muted">安全审计员负责查看事件并记录事后复核；管理员还可修改系统配置和管理账户。停用账户会立即使其会话失效。</p>
           </div>
           <div className="overflow-x-auto rounded-md border border-border">
             <table className="w-full min-w-[520px] text-xs">
@@ -222,7 +236,7 @@ export default function AccountSettings() {
                           </button>
                         )}
                         {user.userId !== auth.user?.userId && (
-                          <button type="button" onClick={() => void resetPassword(user.userId!)} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">重置密码</button>
+                          <button type="button" onClick={() => { setResetTarget(user); setResetValue(''); setUserError('') }} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">重置密码</button>
                         )}
                       </div>
                     </td>
@@ -244,6 +258,16 @@ export default function AccountSettings() {
           </div>
           {(userNotice || userError) && <div className={`mt-3 text-xs ${userError ? 'text-danger' : 'text-success'}`}>{userError || userNotice}</div>}
         </section>
+      )}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4" onClick={() => { if (!resetSaving) setResetTarget(null) }}>
+          <div ref={resetDialogRef} role="dialog" aria-modal="true" aria-labelledby="reset-password-title" tabIndex={-1} className="w-full max-w-sm rounded-lg border border-border bg-card p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
+            <h3 id="reset-password-title" className="text-sm font-semibold text-text">重置账户密码</h3>
+            <p className="mt-1 text-xs text-text-muted">账户：{resetTarget.username}</p>
+            <label className="mt-4 block text-xs text-text-secondary"><span className="mb-1.5 block">新密码</span><input autoFocus type="password" autoComplete="new-password" value={resetValue} onChange={(event) => setResetValue(event.target.value)} className="field" placeholder="至少 8 位" /></label>
+            <div className="mt-4 flex justify-end gap-2"><button type="button" disabled={resetSaving} onClick={() => setResetTarget(null)} className="rounded-md border border-border px-3 py-2 text-xs text-text-secondary">取消</button><button type="button" disabled={resetSaving || resetValue.length < 8} onClick={() => void resetPassword()} className="rounded-md bg-primary px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{resetSaving ? '重置中…' : '确认重置'}</button></div>
+          </div>
+        </div>
       )}
     </div>
   )

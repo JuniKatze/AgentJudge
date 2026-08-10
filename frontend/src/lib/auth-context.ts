@@ -4,6 +4,7 @@ import type { AdminUser } from './types'
 export interface AuthState {
   loading: boolean
   initialized: boolean
+  error: string
   user: AdminUser | null
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>

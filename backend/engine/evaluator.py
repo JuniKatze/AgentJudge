@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .learning import validate_pattern
+from .capabilities import semantic_selectors
 from .safe_regex import (
     RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
 )
@@ -56,12 +57,13 @@ def args_to_text(args: object) -> str:
     return "" if args is None else str(args)
 
 
-def _tool_matches(selector: str, tool_name: str) -> bool:
-    """tool_selector 支持逗号分隔多工具（"write,edit"）或 "*" 通配。"""
+def _tool_matches(selector: str, tool_name: str, args: object) -> bool:
+    """Match literal tool names or canonical capabilities such as fs.read."""
     sel = str(selector or "").strip()
     if sel in ("", "*"):
         return True
-    return tool_name in {s.strip() for s in sel.split(",") if s.strip()}
+    expected = {s.strip().lower() for s in sel.split(",") if s.strip()}
+    return bool(expected & semantic_selectors(tool_name, args))
 
 
 class RulesEngine:
@@ -125,7 +127,7 @@ class RulesEngine:
         for r in self._rules:
             if r.rule_id in disabled and not r.mandatory:
                 continue
-            if not _tool_matches(r.tool_selector, tool_name):
+            if not _tool_matches(r.tool_selector, tool_name, args):
                 continue
             try:
                 matched = search_with_timeout(r.regex, text)
@@ -144,7 +146,7 @@ class RulesEngine:
                 )
         for r in (extra_rules or []):
             selector = str(r.get("tool_selector") or "*")
-            if selector not in ("", "*", tool_name):
+            if not _tool_matches(selector, tool_name, args):
                 continue
             pat = r.get("pattern")
             if not pat:
@@ -186,7 +188,7 @@ class RulesEngine:
         text = args_to_text(args)
         for rule in shadow_rules or []:
             selector = str(rule.get("tool_selector") or "*")
-            if selector not in ("", "*", tool_name):
+            if not _tool_matches(selector, tool_name, args):
                 continue
             pattern = rule.get("pattern")
             if not pattern:

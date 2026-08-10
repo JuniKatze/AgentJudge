@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Btn from '../../components/Btn'
 import Icon from '../../components/Icon'
-import { getConfig, getWatcherDiagnostics, listModelProviders, putSystemConfig } from '../../lib/api'
+import QueryError from '../../components/QueryError'
+import { getConfig, listModelProviders, putSystemConfig } from '../../lib/api'
+import { toast } from '../../lib/toast-store'
 import type { DlpConfig, ModelProvider, OpsConfig, PolicyConfig, WatcherConfig } from '../../lib/types'
-import { DiagnosticsList, Field } from './shared'
+import { Field } from './shared'
 
 const watcherDefaults: WatcherConfig = {
   enabled: true,
@@ -16,18 +18,22 @@ const watcherDefaults: WatcherConfig = {
   fallback_models: [],
 }
 
+function fallbackLabel(reference: string, providers: ModelProvider[]) {
+  const separator = reference.indexOf('::')
+  if (separator < 0) return reference
+  const providerId = reference.slice(0, separator)
+  const modelId = reference.slice(separator + 2)
+  const provider = providers.find((item) => item.id === providerId)
+  return `${modelId}（${provider?.name || providerId}）`
+}
+
 export default function WatcherSettings() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
-  const { data: providerData } = useQuery({
+  const { data, isError: configError, refetch: refetchConfig } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const { data: providerData, isError: providerError, refetch: refetchProviders } = useQuery({
     queryKey: ['model-providers'],
     queryFn: listModelProviders,
-    refetchInterval: 5000,
-  })
-  const { data: diagnostics } = useQuery({
-    queryKey: ['watcher-diagnostics'],
-    queryFn: () => getWatcherDiagnostics(50),
-    refetchInterval: 5000,
+    staleTime: 30_000,
   })
   const [watcher, setWatcher] = useState<WatcherConfig>(watcherDefaults)
   const [policy, setPolicy] = useState<PolicyConfig | null>(null)
@@ -63,9 +69,11 @@ export default function WatcherSettings() {
   }
 
   const save = async () => {
-    if (!policy || !dlp || !ops) return
+    if (!data || !policy || !dlp || !ops) return
     try {
-      await putSystemConfig({ watcher, policy, dlp, ops })
+      const watcherPayload = { ...watcher }
+      delete watcherPayload.provider
+      await putSystemConfig({ version: data.version, watcher: watcherPayload, policy, dlp, ops })
       setNotice({ text: '防护设置已保存', error: false })
       await queryClient.invalidateQueries({ queryKey: ['system-config'] })
     } catch (error) {
@@ -73,6 +81,7 @@ export default function WatcherSettings() {
         text: error instanceof Error ? error.message : '保存失败，请稍后重试',
         error: true,
       })
+      await queryClient.invalidateQueries({ queryKey: ['system-config'] })
     }
   }
 
@@ -85,6 +94,19 @@ export default function WatcherSettings() {
     if (!trimmed) return
     const current = watcher.fallback_models || []
     if (trimmed === watcher.model || current.includes(trimmed) || current.length >= 5) return
+    // 手动输入裸模型名时按模型池消歧：唯一命中的落为 provider_id::model_id 引用，
+    // 多服务重名直接拒绝，避免后端无法解析、运行时被静默跳过。
+    if (!trimmed.includes('::') && modelPool.length > 0) {
+      const matches = modelPool.filter((option) => option.id === trimmed)
+      if (matches.length > 1) {
+        toast(`模型「${trimmed}」存在于多个模型服务，请从下拉列表选择`, 'error')
+        return
+      }
+      if (matches.length === 1) {
+        setWatcherField('fallback_models', [...current, `${matches[0].provider_id}::${matches[0].id}`])
+        return
+      }
+    }
     setWatcherField('fallback_models', [...current, trimmed])
   }
 
@@ -94,6 +116,12 @@ export default function WatcherSettings() {
 
   return (
     <div className="space-y-10">
+      {(configError || providerError) && (
+        <QueryError
+          message="防护配置未完整加载，已停止保存以免覆盖真实设置。"
+          retry={() => { void refetchConfig(); void refetchProviders() }}
+        />
+      )}
       <section>
         <div className="mb-4 border-b border-border pb-3">
           <h3 className="text-sm font-semibold text-text">基础防护</h3>
@@ -157,7 +185,7 @@ export default function WatcherSettings() {
                   ))}
                   {providers.every((provider) => provider.models.length === 0) && (
                     <div className="px-3 py-4 text-center text-[11px] leading-5 text-text-muted">
-                      模型池为空——请先到「监管 → 模型服务」页拉取模型。
+                      模型池为空——请先到「连接 → 模型服务」页拉取模型。
                     </div>
                   )}
                 </div>
@@ -192,7 +220,7 @@ export default function WatcherSettings() {
                 <div className="flex flex-wrap gap-1.5">
                   {watcher.fallback_models!.map((name) => (
                     <span key={name} className="inline-flex items-center gap-1 rounded bg-surface-1 px-2 py-0.5 font-mono text-[11px] text-text-secondary">
-                      {name}
+                      {fallbackLabel(name, providers)}
                       <button type="button" onClick={() => removeFallback(name)} className="text-text-muted hover:text-danger" aria-label={`移除 ${name}`}>
                         <Icon name="close" size={10} />
                       </button>
@@ -213,9 +241,10 @@ export default function WatcherSettings() {
                 >
                   <option value="">从模型池添加…</option>
                   {modelPool
-                    .filter((option) => option.id !== watcher.model && !(watcher.fallback_models || []).includes(option.id))
+                    .map((option) => ({ ...option, reference: `${option.provider_id}::${option.id}` }))
+                    .filter((option) => !(option.provider_id === watcher.provider_id && option.id === watcher.model) && !(watcher.fallback_models || []).includes(option.reference))
                     .map((option) => (
-                      <option key={`${option.provider_id}:${option.id}`} value={option.id}>
+                      <option key={option.reference} value={option.reference}>
                         {option.id}（{option.provider_name}）
                       </option>
                     ))}
@@ -256,13 +285,13 @@ export default function WatcherSettings() {
         </div>
         {!watcher.provider_id && (
           <div className="mt-3 rounded-md border border-warning/30 bg-warning-light/50 px-3 py-2 text-[11px] leading-5 text-signal-amber">
-            尚未关联模型服务（从模型池选择模型后自动关联），Watcher 无法研判。请先在「监管 → 模型服务」页创建服务并拉取模型。
+            尚未关联模型服务（从模型池选择模型后自动关联），Watcher 无法研判。请先在「连接 → 模型服务」页创建服务并拉取模型。
           </div>
         )}
       </section>
 
       <button type="button" onClick={() => setAdvancedOpen((current) => !current)} aria-expanded={advancedOpen} className="flex w-full items-center justify-between border-y border-border py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:text-primary">
-        <span><span className="text-text">高级设置</span><span className="ml-2 font-normal text-text-muted">低置信度处理、降级优先级、免审与诊断</span></span>
+          <span><span className="text-text">高级设置</span><span className="ml-2 font-normal text-text-muted">低置信度处理与会话连续性</span></span>
         <Icon name="chevron-down" size={14} className={`transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
       </button>
 
@@ -278,58 +307,14 @@ export default function WatcherSettings() {
             </div>
             <div className="mt-6">
               <div className="mb-4 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
-                <div><div className="text-xs font-medium text-text">会话级免审（v2 参考信号）</div><div className="mt-0.5 text-[11px] text-text-muted">命中后不再直接放行，仅作为 PreContext 参考信号交给 Watcher Agent 独立研判。</div></div>
+                <div><div className="text-xs font-medium text-text">会话连续性参考</div><div className="mt-0.5 text-[11px] text-text-muted">相同操作曾被允许时，仅把这一事实交给 Watcher 参考；每次调用仍独立研判。</div></div>
                 <button type="button" role="switch" aria-checked={ops.sessionAllow === true} onClick={() => setOps({ ...ops, sessionAllow: !(ops.sessionAllow === true) })} className={`relative h-5 w-9 rounded-full transition-colors ${ops.sessionAllow === true ? 'bg-primary' : 'bg-border-strong'}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${ops.sessionAllow === true ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
                 </button>
               </div>
-              <div className="mb-2 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-xs font-semibold text-text">免审白名单</div>
-                  <div className="mt-0.5 text-[11px] text-text-muted">确定性规则/合约/DLP 全部放行后，命中「工具 + 参数正则」的操作自动放行（不豁免安全门，记录审计）。</div>
-                </div>
-                <button type="button" onClick={() => setOps({ ...ops, allowlist: [...(ops.allowlist || []), { tool: '*', pattern: '', reason: '' }] })} className="shrink-0 rounded-md border border-border px-2.5 py-1.5 text-xs text-text-secondary hover:border-primary hover:text-primary">添加条目</button>
-              </div>
-              {ops.allowlist?.length ? (
-                <div className="space-y-2">
-                  {ops.allowlist.map((entry, index) => (
-                    <div key={index} className="grid gap-2 rounded-md border border-border bg-card p-3 md:grid-cols-[140px_1fr_1fr_auto]">
-                      <input value={entry.tool} onChange={(event) => {
-                        const next = [...(ops.allowlist || [])]
-                        next[index] = { ...next[index], tool: event.target.value }
-                        setOps({ ...ops, allowlist: next })
-                      }} className="field" placeholder="工具名或 *" />
-                      <input value={entry.pattern} onChange={(event) => {
-                        const next = [...(ops.allowlist || [])]
-                        next[index] = { ...next[index], pattern: event.target.value }
-                        setOps({ ...ops, allowlist: next })
-                      }} className="field font-mono" placeholder="参数正则，如 ls\\b" />
-                      <input value={entry.reason} onChange={(event) => {
-                        const next = [...(ops.allowlist || [])]
-                        next[index] = { ...next[index], reason: event.target.value }
-                        setOps({ ...ops, allowlist: next })
-                      }} className="field" placeholder="原因（写入审计）" />
-                      <button type="button" onClick={() => setOps({ ...ops, allowlist: ops.allowlist!.filter((_, i) => i !== index) })} className="rounded border border-border px-2.5 py-1.5 text-xs text-text-secondary hover:border-danger hover:text-danger">移除</button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="rounded-md border border-dashed border-border px-4 py-5 text-center text-[11px] text-text-muted">未配置白名单——所有放行都需要人工或 Watcher 判断。</div>
-              )}
             </div>
           </>
         )}
-      </section>}
-
-      {advancedOpen && <section aria-labelledby="watcher-diagnostics-title">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div>
-            <h3 id="watcher-diagnostics-title" className="text-sm font-semibold text-text">Watcher 诊断</h3>
-            <p className="mt-1 text-xs text-text-muted">最近 50 次调用：实际模型、耗时预算、降级原因与脱敏后的发送字段（进程内缓冲，不落库）。</p>
-          </div>
-          <span className="shrink-0 rounded bg-surface-1 px-2 py-1 text-[11px] text-text-muted">{diagnostics?.count ?? 0} 条</span>
-        </div>
-        <DiagnosticsList entries={diagnostics?.entries || []} />
       </section>}
 
       <div className="flex items-center border-t border-border pt-5">

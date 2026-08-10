@@ -11,7 +11,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from time_budget import SESSION_TTL_MIN_S, SESSION_TTL_S
 
 
@@ -21,32 +21,6 @@ _PASSWORD_MIN_LENGTH = 8
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
 _SCRYPT_P = 1
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS admin_user (
-    id SMALLSERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL, avatar_mime TEXT NOT NULL DEFAULT '',
-    avatar_data BYTEA, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-ALTER TABLE admin_user DROP CONSTRAINT IF EXISTS admin_user_id_check;
-ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'admin';
-ALTER TABLE admin_user ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
-CREATE TABLE IF NOT EXISTS admin_sessions (
-    session_id UUID PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), expires_at TIMESTAMPTZ NOT NULL,
-    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), revoked_at TIMESTAMPTZ
-);
-ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS user_id SMALLINT;
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_active
-    ON admin_sessions (token_hash, expires_at) WHERE revoked_at IS NULL;
-CREATE TABLE IF NOT EXISTS auth_events (
-    id BIGSERIAL PRIMARY KEY, event TEXT NOT NULL,
-    username TEXT NOT NULL DEFAULT '', remote_addr TEXT NOT NULL DEFAULT '',
-    detail TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-"""
-
 
 def validate_username(value: str) -> str:
     username = str(value or "").strip()
@@ -99,9 +73,9 @@ class AuthStore:
         self._dummy_hash = _password_hash(secrets.token_urlsafe(24))
 
     async def init(self) -> None:
+        await require_tables("admin_user", "admin_sessions", "auth_events")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             await conn.execute(
                 "DELETE FROM admin_sessions WHERE expires_at < NOW() - INTERVAL '1 day'"
             )
@@ -114,7 +88,7 @@ class AuthStore:
     async def initialize(self, username: str, password: str,
                          role: str = "admin") -> bool:
         username, password = validate_username(username), validate_password(password)
-        # 两角色模型:admin(配置/治理) / auditor(安全审计员,处置复核队列)。
+        # 两角色模型：admin 负责配置与治理，auditor 负责事后安全复核。
         role = role if role in ("admin", "auditor") else "admin"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()
@@ -279,7 +253,7 @@ class AuthStore:
             )
         return True
 
-    # ── 多审批人管理（仅 admin）──────────────────────────────────────────────
+    # ── 用户与角色管理（仅 admin）────────────────────────────────────────────
 
     async def list_users(self) -> list[dict]:
         pool = await get_pool()
@@ -299,7 +273,7 @@ class AuthStore:
     async def create_user(self, username: str, password: str,
                           role: str = "auditor") -> dict | None:
         username, password = validate_username(username), validate_password(password)
-        # 两角色模型;默认安全审计员(处置复核队列),管理员需显式指定。
+        # 默认创建安全审计员；管理员角色必须显式指定。
         role = role if role in ("admin", "auditor") else "auditor"
         encoded = await asyncio.to_thread(_password_hash, password)
         pool = await get_pool()

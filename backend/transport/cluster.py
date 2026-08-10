@@ -71,6 +71,9 @@ class ClusterManager:
         self._hub = hub
         self.host_connections: dict[str, ClientWebSocketResponse | None] = {}
         self.host_status: dict[str, str] = {}
+        # Last protocol version actually observed from each Pointer.  A TCP/
+        # WebSocket connection alone is not evidence of protocol compatibility.
+        self.host_protocol_versions: dict[str, int] = {}
         self.reconnect_tasks: dict[str, asyncio.Task] = {}
         self._handler_tasks: set[asyncio.Task] = set()   # track in-flight message handlers
         self._message_handler = None                     # async (host_id, host_name, raw) -> None
@@ -94,6 +97,10 @@ class ClusterManager:
             transport_data = json.loads(raw)
         except (TypeError, json.JSONDecodeError):
             transport_data = None
+        if isinstance(transport_data, dict):
+            protocol_version = transport_data.get("protocolVersion")
+            if isinstance(protocol_version, int) and not isinstance(protocol_version, bool):
+                self.host_protocol_versions[host_id] = protocol_version
         if isinstance(transport_data, dict) and transport_data.get("type") == "approval_decision_ack":
             decision_id = str(transport_data.get("decisionId") or "")
             waiter = self._decision_waiters.get((host_id, decision_id))
@@ -287,12 +294,24 @@ class ClusterManager:
             task.cancel()
         self.host_connections.pop(host_id, None)
         self.host_status.pop(host_id, None)
+        self.host_protocol_versions.pop(host_id, None)
         for (waiter_host, _), waiter in list(self._decision_waiters.items()):
             if waiter_host == host_id and not waiter.done():
                 waiter.set_result({"applied": False, "reason": "host_disconnected"})
 
-    async def shutdown(self) -> None:
+    async def stop_all(self) -> None:
+        """Fence all Pointer traffic and wait until owned tasks have stopped."""
+        tasks = [
+            *self.reconnect_tasks.values(),
+            *self._handler_tasks,
+        ]
         for host_id in list(self.reconnect_tasks):
             self.stop(host_id)
         for t in list(self._handler_tasks):
             t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._handler_tasks.clear()
+
+    async def shutdown(self) -> None:
+        await self.stop_all()

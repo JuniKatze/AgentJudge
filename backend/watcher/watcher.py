@@ -76,6 +76,8 @@ class Watcher:
         self._fallback_models: list[str] = []
         # 模型名 → (format, client) 映射;备用模型跨服务调用时按模型解析。
         self._model_clients: dict[str, tuple] = {}
+        self._model_names: dict[str, str] = {}
+        self._ambiguous_models: set[str] = set()
         self._timeout = max(1.0, float(timeout))   # hard cap per LLM call (seconds)
         self._sem = asyncio.Semaphore(concurrency)
         self._diagnostics = WatcherDiagnostics()
@@ -151,7 +153,12 @@ class Watcher:
         模型服务页变更后由 server 层重建并重新注入。
         """
         built: dict[str, tuple] = {}
+        names: dict[str, str] = {}
+        ambiguous: set[str] = set()
         for model, info in (mapping or {}).items():
+            if info.get("ambiguous"):
+                ambiguous.add(model)
+                continue
             client, fmt = self._build_client(
                 str(info.get("base_url") or ""),
                 str(info.get("api_format") or "openai"),
@@ -159,10 +166,15 @@ class Watcher:
             )
             if client is not None:
                 built[model] = (fmt, client)
+                names[model] = str(info.get("model") or model)
         self._model_clients = built
+        self._model_names = names
+        self._ambiguous_models = ambiguous
 
     def client_for(self, model: str) -> tuple[str, object]:
         """返回模型对应的 (format, client);未命中回退主 client。"""
+        if model in self._ambiguous_models:
+            return "", None
         entry = self._model_clients.get(model)
         if entry is not None:
             return entry
@@ -237,13 +249,18 @@ class Watcher:
         # 按模型名解析其所属服务的 client（备用模型可跨服务）；
         # 未命中映射的模型回退主 client。
         fmt, client = self.client_for(effective_model)
+        if client is None:
+            raise RuntimeError(
+                f"ambiguous model reference: {effective_model}; select provider-qualified model"
+            )
+        api_model = self._model_names.get(effective_model, effective_model)
         client = _client_with_timeout(client, timeout)
         if fmt == "anthropic":
             return self._anthropic_agent_completion(
-                client, effective_model, system_prompt, messages, schemas,
+                client, api_model, system_prompt, messages, schemas,
             )
         return self._openai_agent_completion(
-            client, effective_model, system_prompt, messages, schemas,
+            client, api_model, system_prompt, messages, schemas,
         )
 
     @staticmethod

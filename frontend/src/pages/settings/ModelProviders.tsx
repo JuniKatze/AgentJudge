@@ -1,8 +1,9 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Btn from '../../components/Btn'
 import Icon from '../../components/Icon'
 import PageHeader from '../../components/PageHeader'
+import QueryError from '../../components/QueryError'
 import {
   createModelProvider,
   deleteModelProvider,
@@ -12,10 +13,11 @@ import {
   updateModelProvider,
 } from '../../lib/api'
 import type { ModelProvider } from '../../lib/types'
+import { useDialogFocus } from '../../lib/dialog'
 import { toast } from '../../lib/toast-store'
 
 // 常见服务快捷填充（只填地址与格式，密钥仍需自己填写）。
-const PRESETS: Array<{ label: string; apiFormat: string; baseUrl: string }> = [
+const PRESETS: Array<{ label: string; apiFormat: Form['apiFormat']; baseUrl: string }> = [
   { label: 'DeepSeek', apiFormat: 'openai', baseUrl: 'https://api.deepseek.com' },
   { label: 'OpenAI', apiFormat: 'openai', baseUrl: 'https://api.openai.com/v1' },
   { label: 'Anthropic', apiFormat: 'anthropic', baseUrl: 'https://api.anthropic.com' },
@@ -25,7 +27,7 @@ const PRESETS: Array<{ label: string; apiFormat: string; baseUrl: string }> = [
 
 interface Form {
   name: string
-  apiFormat: string
+  apiFormat: 'openai' | 'anthropic'
   baseUrl: string
   apiKey: string
 }
@@ -34,26 +36,35 @@ const emptyForm: Form = { name: '', apiFormat: 'openai', baseUrl: '', apiKey: ''
 
 export default function ModelProviders() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['model-providers'],
     queryFn: listModelProviders,
-    refetchInterval: 5000,
+    staleTime: 30_000,
   })
   const providers = data?.providers || []
 
   const [modal, setModal] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingVersion, setEditingVersion] = useState<number | null>(null)
   const [editConfigured, setEditConfigured] = useState(false)
   const [form, setForm] = useState<Form>(emptyForm)
   const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ModelProvider | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const [testing, setTesting] = useState<Record<string, boolean>>({})
   const [fetching, setFetching] = useState<Record<string, boolean>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const modalRef = useRef<HTMLDivElement>(null)
+  const deleteRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(modalRef, modal, () => setModal(false), saving)
+  useDialogFocus(deleteRef, Boolean(deleteTarget), () => setDeleteTarget(null), deleting)
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['model-providers'] })
 
   const openAdd = () => {
     setEditingId(null)
+    setEditingVersion(null)
     setEditConfigured(false)
     setForm(emptyForm)
     setFormError('')
@@ -62,6 +73,7 @@ export default function ModelProviders() {
 
   const openEdit = (provider: ModelProvider) => {
     setEditingId(provider.id)
+    setEditingVersion(provider.version)
     setEditConfigured(provider.credential_configured)
     setForm({
       name: provider.name,
@@ -75,9 +87,11 @@ export default function ModelProviders() {
 
   const save = async () => {
     setFormError('')
+    setSaving(true)
     try {
       if (editingId) {
         await updateModelProvider(editingId, {
+          version: editingVersion ?? 1,
           name: form.name,
           apiFormat: form.apiFormat,
           baseUrl: form.baseUrl,
@@ -92,12 +106,17 @@ export default function ModelProviders() {
       await invalidate()
     } catch (error) {
       setFormError(error instanceof Error ? error.message : '保存失败')
+    } finally {
+      setSaving(false)
     }
   }
 
   const toggleEnabled = async (provider: ModelProvider) => {
     try {
-      await updateModelProvider(provider.id, { enabled: !provider.enabled })
+      await updateModelProvider(provider.id, {
+        version: provider.version,
+        enabled: !provider.enabled,
+      })
       await invalidate()
     } catch (error) {
       toast(error instanceof Error ? error.message : '操作失败', 'error')
@@ -121,7 +140,7 @@ export default function ModelProviders() {
     setFetching((current) => ({ ...current, [provider.id]: true }))
     try {
       const result = await fetchProviderModels(provider.id)
-      if (result.ok) toast(`已拉取 ${result.models.length} 个模型`, 'ok')
+      if (result.ok) toast(`已拉取 ${result.models?.length || 0} 个模型`, 'ok')
       else toast(`模型拉取失败：${result.error || ''}`, 'error')
       await invalidate()
     } catch (error) {
@@ -132,13 +151,16 @@ export default function ModelProviders() {
   }
 
   const remove = async (provider: ModelProvider) => {
-    if (!window.confirm(`删除模型服务「${provider.name}」？若 Watcher 正在使用，将自动解除关联。`)) return
+    setDeleting(true)
     try {
       await deleteModelProvider(provider.id)
       toast(`模型服务「${provider.name}」已删除`, 'ok')
+      setDeleteTarget(null)
       await invalidate()
     } catch (error) {
       toast(error instanceof Error ? error.message : '删除失败', 'error')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -147,6 +169,7 @@ export default function ModelProviders() {
       <PageHeader title="模型服务">
         维护 LLM 服务地址、API 密钥与可用模型集合；Watcher 与主机组可从中选择模型。
       </PageHeader>
+      {isError && <QueryError message="模型服务加载失败，当前列表不代表真实配置。" retry={() => void refetch()} />}
 
       {/* Toolbar */}
       <div className="mb-3 flex min-h-9 flex-wrap items-center gap-2">
@@ -269,7 +292,7 @@ export default function ModelProviders() {
                         编辑
                       </button>
                       <button
-                        onClick={() => void remove(provider)}
+                        onClick={() => setDeleteTarget(provider)}
                         className="rounded border border-danger/30 px-2 py-1 text-[11px] font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
                       >
                         删除
@@ -302,12 +325,17 @@ export default function ModelProviders() {
 
       {/* Add/Edit Modal */}
       {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 glass" onClick={() => setModal(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 glass" onClick={() => { if (!saving) setModal(false) }}>
           <div
+            ref={modalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="provider-dialog-title"
+            tabIndex={-1}
             className="w-full max-w-md animate-slide-up rounded-lg border border-border bg-surface-1 p-5 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <h3 className="mb-4 text-base font-semibold text-text">{editingId ? '编辑模型服务' : '新增模型服务'}</h3>
+            <h3 id="provider-dialog-title" className="mb-4 text-base font-semibold text-text">{editingId ? '编辑模型服务' : '新增模型服务'}</h3>
             <div className="space-y-3.5">
               <label className="block text-xs font-medium text-text-secondary">
                 <span className="mb-1.5 block">服务名称</span>
@@ -315,7 +343,7 @@ export default function ModelProviders() {
               </label>
               <label className="block text-xs font-medium text-text-secondary">
                 <span className="mb-1.5 block">API 格式</span>
-                <select value={form.apiFormat} onChange={(event) => setForm({ ...form, apiFormat: event.target.value })} className="field">
+                <select value={form.apiFormat} onChange={(event) => setForm({ ...form, apiFormat: event.target.value === 'anthropic' ? 'anthropic' : 'openai' })} className="field">
                   <option value="openai">OpenAI compatible</option>
                   <option value="anthropic">Anthropic</option>
                 </select>
@@ -352,11 +380,37 @@ export default function ModelProviders() {
               )}
               {formError && <p className="text-xs text-danger">{formError}</p>}
               <div className="flex items-center gap-2 pt-1">
-                <Btn variant="solid" onClick={() => void save()} disabled={!form.name.trim() || !form.baseUrl.trim()}>
-                  {editingId ? '保存修改' : '创建'}
+                <Btn variant="solid" onClick={() => void save()} disabled={saving || !form.name.trim() || !form.baseUrl.trim()}>
+                  {saving ? '保存中…' : editingId ? '保存修改' : '创建'}
                 </Btn>
-                <Btn onClick={() => setModal(false)}>取消</Btn>
+                <Btn onClick={() => setModal(false)} disabled={saving}>取消</Btn>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 glass" onClick={() => { if (!deleting) setDeleteTarget(null) }}>
+          <div
+            ref={deleteRef}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-provider-title"
+            aria-describedby="delete-provider-description"
+            tabIndex={-1}
+            className="w-full max-w-sm animate-slide-up rounded-lg border border-border bg-surface-1 p-5 shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 id="delete-provider-title" className="text-sm font-semibold text-text">删除模型服务</h3>
+            <p id="delete-provider-description" className="mt-2 text-xs leading-5 text-text-secondary">
+              确认删除「{deleteTarget.name}」？若 Watcher 正在使用该服务，关联会被解除，删除后不可恢复。
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Btn onClick={() => setDeleteTarget(null)} disabled={deleting}>取消</Btn>
+              <button type="button" autoFocus disabled={deleting} onClick={() => void remove(deleteTarget)} className="rounded-md bg-danger px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">
+                {deleting ? '删除中…' : '确认删除'}
+              </button>
             </div>
           </div>
         </div>

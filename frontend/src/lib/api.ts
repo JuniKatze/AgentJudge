@@ -1,12 +1,5 @@
 import type {
-  Host,
   Stats,
-  AgentGroup,
-  WatcherConfig,
-  DlpConfig,
-  OpsConfig,
-  PolicyConfig,
-  WatcherCredentialMeta,
   AuditSessionSummary,
   AuditSessionDetail,
   EvalResult,
@@ -23,7 +16,6 @@ import type {
   TrialRunResult,
   WatcherDiagnosticsEntry,
   SelfCheckResult,
-  NotifyConfig,
   SkillSummary,
   SkillScan,
   SkillVersionSummary,
@@ -31,9 +23,22 @@ import type {
   AdminUser,
   ManualRuleInput,
   ReviewItem,
-  ModelProvider,
-  WatcherLimits,
 } from './types'
+import type {
+  GroupConfig as ApiGroupConfig,
+  GroupUpdate as ApiGroupUpdate,
+  GroupView as ApiGroup,
+  HostCreate as ApiHostCreate,
+  HostUpdate as ApiHostUpdate,
+  HostView as ApiHost,
+  LedgerSnapshot as ApiLedgerSnapshot,
+  ProviderCreate as ApiProviderCreate,
+  ProviderProbe as ApiProviderProbe,
+  ProviderUpdate as ApiProviderUpdate,
+  ProviderView as ApiProvider,
+  SettingsUpdate as ApiSettingsUpdate,
+  SettingsView as ApiSettings,
+} from './api-generated'
 import type { EventItem } from './store'
 import { DEFAULT_REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } from './time-budget'
 
@@ -79,6 +84,9 @@ async function request<T>(
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error(`请求超时（${Math.round(timeoutMs / 1000)}s）`)
+    }
+    if (error instanceof TypeError) {
+      throw new Error('无法连接后端服务')
     }
     throw error
   } finally {
@@ -146,34 +154,35 @@ export function adminAvatarUrl(user: AdminUser): string {
 
 // ── Hosts ──
 
-export function getHosts(): Promise<Host[]> {
-  return request('/hosts')
+export function getHosts(): Promise<ApiHost[]> {
+  return request('/api/hosts')
 }
 
-export function addHost(name: string, address: string, token: string, group_id?: string): Promise<Host> {
-  return request('/hosts', {
+export function addHost(name: string, address: string, token: string, group_id?: string): Promise<ApiHost> {
+  const body: ApiHostCreate = { name, address, token, group_id }
+  return request('/api/hosts', {
     method: 'POST',
-    body: JSON.stringify({ name, address, token, group_id }),
+    body: JSON.stringify(body),
   })
 }
 
-export function updateHost(id: string, patch: Record<string, unknown>): Promise<Host> {
-  return request(`/hosts/${id}`, {
+export function updateHost(id: string, patch: ApiHostUpdate): Promise<ApiHost> {
+  return request(`/api/hosts/${id}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
   })
 }
 
 export function deleteHost(id: string): Promise<void> {
-  return request(`/hosts/${id}`, { method: 'DELETE' })
+  return request(`/api/hosts/${id}`, { method: 'DELETE' })
 }
 
 export function connectHost(id: string): Promise<{ status: string }> {
-  return request(`/hosts/${id}/connect`, { method: 'POST' })
+  return request(`/api/hosts/${id}/connect`, { method: 'POST' })
 }
 
 export function disconnectHost(id: string): Promise<{ status: string }> {
-  return request(`/hosts/${id}/disconnect`, { method: 'POST' })
+  return request(`/api/hosts/${id}/disconnect`, { method: 'POST' })
 }
 
 // ── Stats ──
@@ -183,36 +192,43 @@ export function getStats(hostId?: string): Promise<Stats> {
   return request(`/api/stats${qs}`)
 }
 
-export function getRuntimeEvents(rangeKey = '1h'): Promise<EventItem[]> {
-  return request<{ events: EventItem[] }>(`/api/events?range_key=${encodeURIComponent(rangeKey)}`).then(r => r.events)
+export type EventLedgerSnapshot = Omit<ApiLedgerSnapshot, 'events' | 'reviews'> & {
+  events: EventItem[]
+  reviews: ReviewItem[]
+}
+
+export function getRuntimeEvents(rangeKey = '1h', limit = 200, cursor = ''): Promise<EventLedgerSnapshot> {
+  const qs = new URLSearchParams({ range_key: rangeKey, limit: String(limit) })
+  if (cursor) qs.set('cursor', cursor)
+  return request(`/api/events?${qs.toString()}`)
 }
 
 // ── Groups ──
 
-export function getGroups(): Promise<AgentGroup[]> {
-  return request('/groups')
+export function getGroups(): Promise<ApiGroup[]> {
+  return request('/api/groups')
 }
 
-export function createGroup(name: string, metadata: Partial<AgentGroup> = {}): Promise<AgentGroup> {
-  return request('/groups', {
+export function createGroup(name: string): Promise<ApiGroup> {
+  return request('/api/groups', {
     method: 'POST',
-    body: JSON.stringify({ name, ...metadata }),
+    body: JSON.stringify({ name }),
   })
 }
 
-export function updateGroup(id: string, patch: Partial<AgentGroup>): Promise<AgentGroup> {
-  return request(`/groups/${id}`, {
+export function updateGroup(id: string, patch: ApiGroupUpdate): Promise<ApiGroup> {
+  return request(`/api/groups/${id}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
   })
 }
 
 export function deleteGroup(id: string): Promise<void> {
-  return request(`/groups/${id}`, { method: 'DELETE' })
+  return request(`/api/groups/${id}`, { method: 'DELETE' })
 }
 
-export function updateGroupConfig(id: string, config: Record<string, unknown>): Promise<void> {
-  return request(`/groups/${id}/config`, {
+export function updateGroupConfig(id: string, config: ApiGroupConfig): Promise<void> {
+  return request(`/api/groups/${id}/config`, {
     method: 'PUT',
     body: JSON.stringify(config),
   })
@@ -220,62 +236,24 @@ export function updateGroupConfig(id: string, config: Record<string, unknown>): 
 
 // ── Config ──
 
-export function getConfig(): Promise<{
-  watcher: WatcherConfig
-  policy: PolicyConfig
-  dlp: DlpConfig
-  ops: OpsConfig
-  notify?: NotifyConfig
-  watcherCredential: WatcherCredentialMeta
-  watcherLimits: WatcherLimits
-  version: number
-}> {
-  return request('/config')
+export function getConfig(): Promise<ApiSettings> {
+  return request('/api/config')
 }
 
-export function putSystemConfig(config: {
-  watcher?: Partial<WatcherConfig>
-  policy?: Partial<PolicyConfig>
-  dlp?: Partial<DlpConfig>
-  ops?: Partial<OpsConfig>
-  notify?: Partial<NotifyConfig>
-}): Promise<void> {
-  return request('/config', {
+export function putSystemConfig(config: ApiSettingsUpdate & { version: number }): Promise<void> {
+  return request('/api/config', {
     method: 'PUT',
     body: JSON.stringify(config),
   })
 }
 
-export function testConnection(watcher: Partial<WatcherConfig>): Promise<{ ok: boolean; error?: string }> {
-  return request('/config/test', {
-    method: 'POST',
-    body: JSON.stringify({ watcher }),
-  }, LONG_REQUEST_TIMEOUT_MS)
-}
-
-export function listWatcherModels(watcher: Partial<WatcherConfig>): Promise<{
-  ok: boolean
-  models: Array<{ id: string; name: string }>
-  error?: string
-}> {
-  return request('/config/models', {
-    method: 'POST',
-    body: JSON.stringify({ watcher }),
-  }, LONG_REQUEST_TIMEOUT_MS)
-}
-
 // ── 模型服务（Model Providers）─────────────────────────────────────────────
 
-export function listModelProviders(): Promise<{ providers: ModelProvider[] }> {
+export function listModelProviders(): Promise<{ providers: ApiProvider[] }> {
   return request('/api/model-providers')
 }
 
-export function createModelProvider(input: {
-  name: string
-  apiFormat: string
-  baseUrl: string
-  apiKey?: string
-}): Promise<ModelProvider> {
+export function createModelProvider(input: ApiProviderCreate): Promise<ApiProvider> {
   return request('/api/model-providers', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -284,14 +262,8 @@ export function createModelProvider(input: {
 
 export function updateModelProvider(
   id: string,
-  patch: Partial<{
-    name: string
-    apiFormat: string
-    baseUrl: string
-    apiKey: string
-    enabled: boolean
-  }>,
-): Promise<ModelProvider> {
+  patch: ApiProviderUpdate,
+): Promise<ApiProvider> {
   return request(`/api/model-providers/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
@@ -302,12 +274,7 @@ export function deleteModelProvider(id: string): Promise<{ ok: boolean }> {
   return request(`/api/model-providers/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-export function fetchProviderModels(id: string): Promise<{
-  ok: boolean
-  models: Array<{ id: string; name: string }>
-  fetched_at?: string
-  error?: string
-}> {
+export function fetchProviderModels(id: string): Promise<ApiProviderProbe> {
   return request(
     `/api/model-providers/${encodeURIComponent(id)}/fetch-models`,
     { method: 'POST' },
@@ -315,11 +282,7 @@ export function fetchProviderModels(id: string): Promise<{
   )
 }
 
-export function testModelProvider(id: string): Promise<{
-  ok: boolean
-  models: Array<{ id: string; name: string }>
-  error?: string
-}> {
+export function testModelProvider(id: string): Promise<ApiProviderProbe> {
   return request(
     `/api/model-providers/${encodeURIComponent(id)}/test`,
     { method: 'POST' },
@@ -405,16 +368,22 @@ export function approveCandidate(
 export function markFalsePositive(id: string, note = '', toolCallId = ''): Promise<RuleCandidate> {
   return request(`/api/rules/${encodeURIComponent(id)}/false-positive`, {
     method: 'POST',
-    body: JSON.stringify({ note, tool_call_id: toolCallId, source: 'operator' }),
+    body: JSON.stringify({ note, tool_call_id: toolCallId }),
   })
 }
 
 export function rejectCandidate(id: string): Promise<void> {
-  return request(`/api/rules/pending/${encodeURIComponent(id)}/reject`, { method: 'POST' })
+  return request(`/api/rules/pending/${encodeURIComponent(id)}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }
 
 export function retireRule(id: string): Promise<void> {
-  return request(`/api/rules/${encodeURIComponent(id)}/retire`, { method: 'POST' })
+  return request(`/api/rules/${encodeURIComponent(id)}/retire`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  })
 }
 
 // ── 单事件策略试运行 ──
@@ -442,14 +411,15 @@ export function getWatcherDiagnostics(limit = 50): Promise<{ entries: WatcherDia
 // ── 系统自检 ──
 
 export function runSelfCheck(): Promise<SelfCheckResult> {
-  return request('/api/system/self-check', { method: 'POST' }, LONG_REQUEST_TIMEOUT_MS)
+  return request('/api/system/self-check', undefined, LONG_REQUEST_TIMEOUT_MS)
 }
 
 // ── 事后审计队列──────────────────────────────────────────────────────────────
 
-export function getReviews(priority = '', limit = 200): Promise<{ reviews: ReviewItem[]; count: number }> {
-  const qs = new URLSearchParams({ limit: String(limit) })
-  if (priority) qs.set('priority', priority)
+export function getReviews(options: { state?: '' | 'pending' | 'resolved'; priority?: string; limit?: number } = {}): Promise<{ reviews: ReviewItem[]; count: number; total: number; truncated: boolean }> {
+  const qs = new URLSearchParams({ limit: String(options.limit ?? 200) })
+  if (options.state) qs.set('state', options.state)
+  if (options.priority) qs.set('priority', options.priority)
   return request(`/api/reviews?${qs.toString()}`)
 }
 

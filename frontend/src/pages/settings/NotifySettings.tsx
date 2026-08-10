@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Btn from '../../components/Btn'
+import QueryError from '../../components/QueryError'
 import { getConfig, putSystemConfig } from '../../lib/api'
 import type { NotifyConfig } from '../../lib/types'
 import { Field } from './shared'
@@ -15,9 +16,10 @@ const notifyDefaults: NotifyConfig = {
 
 export default function NotifySettings() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const { data, isError, refetch } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
   const [notify, setNotify] = useState<NotifyConfig>(notifyDefaults)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!data) return
@@ -25,18 +27,27 @@ export default function NotifySettings() {
   }, [data])
 
   const save = async () => {
-    await putSystemConfig({ notify })
-    setNotice('通知配置已保存')
-    await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+    if (!data || saving) return
+    setSaving(true)
+    try {
+      await putSystemConfig({ version: data.version, notify })
+      setNotice({ text: '通知配置已保存', error: false })
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : '通知配置保存失败', error: true })
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+      setSaving(false)
+    }
   }
 
   return (
     <div className="space-y-10">
+      {isError && <QueryError message="通知配置加载失败，已停止保存以免覆盖真实配置。" retry={() => void refetch()} />}
       <section>
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-text">通知与集成</h3>
-            <p className="mt-1 text-xs text-text-muted">复核队列有新条目时通过邮件/飞书提醒审计员；通知只含查看链接，不含审批操作。</p>
+            <p className="mt-1 text-xs text-text-muted">产生新的待复核事件时通过邮件或飞书提醒审计员；通知只含台账链接，不含处置操作。</p>
           </div>
           <label className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
             <input type="checkbox" checked={notify.enabled} onChange={(event) => setNotify({ ...notify, enabled: event.target.checked })} />
@@ -137,8 +148,8 @@ export default function NotifySettings() {
       </section>
 
       <div className="flex items-center border-t border-border pt-5">
-        <Btn variant="solid" onClick={save}>保存通知配置</Btn>
-        {notice && <span className="ml-3 text-xs text-text-muted">{notice}</span>}
+        <Btn variant="solid" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存通知配置'}</Btn>
+        {notice.text && <span className={`ml-3 text-xs ${notice.error ? 'text-danger' : 'text-text-muted'}`}>{notice.text}</span>}
       </div>
     </div>
   )

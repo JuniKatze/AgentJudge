@@ -4,6 +4,7 @@ import { WS_RECONNECT_MS } from './time-budget'
 
 export function useWebSocket(onMessage: (msg: WsMessage) => void) {
   const [connected, setConnected] = useState(false)
+  const [protocolError, setProtocolError] = useState(false)
   const wsRef = useRef<WebSocket | null>(null)
   const onMessageRef = useRef(onMessage)
   onMessageRef.current = onMessage
@@ -14,6 +15,7 @@ export function useWebSocket(onMessage: (msg: WsMessage) => void) {
 
     function connect() {
       if (stopped) return
+      setProtocolError(false)
       const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
       const ws = new WebSocket(`${protocol}://${location.host}/ws`)
       wsRef.current = ws
@@ -27,7 +29,11 @@ export function useWebSocket(onMessage: (msg: WsMessage) => void) {
           const msg: WsMessage = JSON.parse(e.data)
           onMessageRef.current(msg)
         } catch {
-          // ignore malformed messages
+          // A malformed supervision message is a contract failure, not an
+          // event that can safely disappear from the operator's view.
+          setProtocolError(true)
+          setConnected(false)
+          ws.close(4000, 'invalid supervision message')
         }
       }
 
@@ -63,5 +69,5 @@ export function useWebSocket(onMessage: (msg: WsMessage) => void) {
     }
   }, [])
 
-  return { connected, send }
+  return { connected, protocolError, send }
 }

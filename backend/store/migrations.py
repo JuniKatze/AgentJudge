@@ -8,13 +8,17 @@ SQL is intentionally not synthesized.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 from log import get_logger
 from store.pg import get_pool
 
 _log = get_logger(__name__)
 
+_BASELINE_SQL = (Path(__file__).with_name("baseline.sql")).read_text(encoding="utf-8")
+
 MIGRATIONS: list[tuple[str, str]] = [
+    ("2026-07-30-baseline-schema", _BASELINE_SQL),
     (
         "2026-07-31-drop-agents-legacy-config",
         "ALTER TABLE agents DROP COLUMN IF EXISTS config;",
@@ -246,6 +250,69 @@ MIGRATIONS: list[tuple[str, str]] = [
         UPDATE rule_candidates SET action='inspect' WHERE action='ask';
         UPDATE rules_active SET action='inspect' WHERE action='ask';
         UPDATE rule_versions SET action='inspect' WHERE action='ask';
+        """,
+    ),
+    (
+        "2026-08-09-drop-semantic-allowlist-bypass",
+        """
+        UPDATE config_global
+           SET config = config #- '{ops,allowlist}'
+         WHERE config #> '{ops,allowlist}' IS NOT NULL;
+        UPDATE agent_groups
+           SET config = config #- '{ops,allowlist}'
+         WHERE config #> '{ops,allowlist}' IS NOT NULL;
+        """,
+    ),
+    (
+        "2026-08-09-indexed-ledger-timestamps",
+        """
+        ALTER TABLE tool_calls ADD COLUMN IF NOT EXISTS ts_at TIMESTAMPTZ;
+        ALTER TABLE model_runs ADD COLUMN IF NOT EXISTS ts_at TIMESTAMPTZ;
+        ALTER TABLE approval_states ADD COLUMN IF NOT EXISTS ledger_id BIGSERIAL;
+        ALTER TABLE approval_states ALTER COLUMN ledger_id SET NOT NULL;
+        UPDATE tool_calls SET ts_at=ts::timestamptz
+         WHERE ts_at IS NULL
+           AND pg_input_is_valid(ts, 'timestamp with time zone');
+        UPDATE model_runs SET ts_at=ts::timestamptz
+         WHERE ts_at IS NULL
+           AND pg_input_is_valid(ts, 'timestamp with time zone');
+        CREATE INDEX IF NOT EXISTS idx_tool_calls_ledger
+          ON tool_calls(ts_at DESC, id DESC) WHERE ts_at IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_model_runs_ledger
+          ON model_runs(ts_at DESC, id DESC)
+          WHERE phase='start' AND ts_at IS NOT NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_approval_states_ledger_id
+          ON approval_states(ledger_id);
+        CREATE INDEX IF NOT EXISTS idx_approval_states_ledger
+          ON approval_states(created_at DESC, ledger_id DESC)
+          WHERE state IN ('received','evaluating','decided');
+        """,
+    ),
+    (
+        "2026-08-09-constrain-rule-actions",
+        """
+        UPDATE rule_candidates SET action='deny'
+         WHERE action NOT IN ('deny','inspect');
+        UPDATE rules_active SET action='deny'
+         WHERE action NOT IN ('deny','inspect');
+        UPDATE rule_versions SET action='deny'
+         WHERE action NOT IN ('deny','inspect');
+        ALTER TABLE rule_candidates DROP CONSTRAINT IF EXISTS rule_candidates_action_check;
+        ALTER TABLE rule_candidates ADD CONSTRAINT rule_candidates_action_check
+          CHECK (action IN ('deny','inspect'));
+        ALTER TABLE rules_active DROP CONSTRAINT IF EXISTS rules_active_action_check;
+        ALTER TABLE rules_active ADD CONSTRAINT rules_active_action_check
+          CHECK (action IN ('deny','inspect'));
+        ALTER TABLE rule_versions DROP CONSTRAINT IF EXISTS rule_versions_action_check;
+        ALTER TABLE rule_versions ADD CONSTRAINT rule_versions_action_check
+          CHECK (action IN ('deny','inspect'));
+        """,
+    ),
+    (
+        "2026-08-10-model-runs-lateral-index",
+        """
+        CREATE INDEX IF NOT EXISTS idx_model_runs_host_run
+          ON model_runs(host_id, run_id, id DESC);
         """,
     ),
 ]

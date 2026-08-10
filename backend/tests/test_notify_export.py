@@ -32,7 +32,7 @@ def test_build_review_message_uses_login_only_link():
         "reason": "敏感文件",
         "due_at": "2026-08-08T00:00:00+00:00",
     }])
-    assert msg["review_url"] == "https://aj.example.com/supervision/approvals?review=call-1"
+    assert msg["review_url"] == "https://aj.example.com/events?review=call-1"
     assert "allow_url" not in msg and "deny_url" not in msg
     assert "查看复核" not in msg["text"]  # 邮件正文只放链接文本，不放审批按钮
 
@@ -180,9 +180,15 @@ class _FakeAudit:
     async def verify_integrity(self):
         return {"ok": True, "total": 1, "verified": 1}
 
+    external_anchor_configured = False
+
 
 async def test_audit_export_endpoint():
-    old = _install_state(audit=_FakeAudit())
+    class _ConfigStore:
+        def masking(self):
+            return {"export": True}
+
+    old = _install_state(audit=_FakeAudit(), config_store=_ConfigStore())
     try:
         response = await server.audit_export(range="24h", format="json")
         payload = json.loads(response.body)

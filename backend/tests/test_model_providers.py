@@ -9,14 +9,28 @@ import httpx
 import pytest
 
 import server
+from api.providers import delete_provider, fetch_models, provider_model_call
+from api.settings import SettingsUpdate, apply_settings, settings_snapshot
 from setting.credentials import CredentialStore
 from setting.model_providers import (
     PLACEHOLDER_KEY,
     ModelProviderStore,
+    build_model_client_mapping,
     credential_name,
     resolve_watcher_runtime,
 )
 from setting.service import ConfigStore
+
+
+def test_model_client_mapping_does_not_overwrite_duplicate_model_ids():
+    mapping = build_model_client_mapping([
+        {"id": "p1", "enabled": True, "models": [{"id": "shared"}], "api_key": "k1"},
+        {"id": "p2", "enabled": True, "models": [{"id": "shared"}, {"id": "unique"}], "api_key": "k2"},
+    ])
+    assert mapping["p1::shared"]["api_key"] == "k1"
+    assert mapping["p2::shared"]["api_key"] == "k2"
+    assert mapping["shared"]["ambiguous"] is True
+    assert mapping["unique"]["provider_id"] == "p2"
 
 
 @pytest.fixture
@@ -96,9 +110,6 @@ class _FakePolicy:
 
 class _FakePipeline:
     def configure_dlp(self, cfg):
-        pass
-
-    def set_allowlist(self, value):
         pass
 
     def set_session_allow(self, value):
@@ -301,8 +312,8 @@ async def test_fetch_models_endpoint(monkeypatch, providers, credentials):
     )
     await _mount(monkeypatch, providers, credentials)
     monkeypatch.setattr("watcher.watcher.OpenAIClient", _FakeOpenAIClient)
-    resp = await server.fetch_provider_models(provider["id"])
-    payload = json.loads(resp.body)
+    status, payload = await fetch_models(server._state, provider["id"])
+    assert status == 200
     assert payload["ok"] is True
     assert [m["id"] for m in payload["models"]] == ["model-a", "model-b"]
     assert payload["fetched_at"]
@@ -318,8 +329,8 @@ async def test_fetch_models_endpoint_anthropic(monkeypatch, providers, credentia
     )
     await _mount(monkeypatch, providers, credentials)
     monkeypatch.setattr("watcher.watcher.AnthropicClient", _FakeAnthropicClient)
-    resp = await server.fetch_provider_models(provider["id"])
-    assert json.loads(resp.body)["ok"] is True
+    status, payload = await fetch_models(server._state, provider["id"])
+    assert status == 200 and payload["ok"] is True
 
 
 async def test_fetch_models_endpoint_failure(monkeypatch, providers, credentials):
@@ -328,9 +339,8 @@ async def test_fetch_models_endpoint_failure(monkeypatch, providers, credentials
     )
     await _mount(monkeypatch, providers, credentials)
     monkeypatch.setattr("watcher.watcher.OpenAIClient", _FailingClient)
-    resp = await server.fetch_provider_models(provider["id"])
-    payload = json.loads(resp.body)
-    assert resp.status_code == 400
+    status, payload = await fetch_models(server._state, provider["id"])
+    assert status == 400
     assert payload["ok"] is False
     assert "boom" in payload["error"]
 
@@ -338,7 +348,7 @@ async def test_fetch_models_endpoint_failure(monkeypatch, providers, credentials
 async def test_provider_endpoints_404(monkeypatch, providers, credentials):
     await _mount(monkeypatch, providers, credentials)
     with pytest.raises(Exception) as exc:
-        await server.fetch_provider_models("ghost")
+        await fetch_models(server._state, "ghost")
     assert exc.value.status_code == 404
 
 
@@ -349,16 +359,34 @@ async def test_test_provider_endpoint(monkeypatch, providers, credentials):
     )
     await _mount(monkeypatch, providers, credentials)
     monkeypatch.setattr("watcher.watcher.OpenAIClient", _FakeOpenAIClient)
-    resp = await server.test_model_provider(provider["id"])
-    assert json.loads(resp.body)["ok"] is True
+    current = await providers.get(provider["id"])
+    ok, models = await provider_model_call(server._state, current)
+    assert ok is True and models
 
 
 async def test_put_config_rejects_unknown_provider(monkeypatch, providers, credentials):
-    await _mount(monkeypatch, providers, credentials)
-    request = _FakeRequest({"watcher": {"provider_id": "ghost"}})
+    config_store = await _mount(monkeypatch, providers, credentials)
+    update = SettingsUpdate.model_validate({
+        "version": config_store.version,
+        "watcher": {"provider_id": "ghost"},
+    })
     with pytest.raises(Exception) as exc:
-        await server.put_config(request)
+        await apply_settings(
+            server._state, update, "test-admin", server._refresh_watcher_model_clients,
+        )
     assert exc.value.status_code == 400
+
+
+async def test_put_config_requires_snapshot_version(monkeypatch, providers, credentials):
+    await _mount(monkeypatch, providers, credentials)
+    with pytest.raises(Exception) as exc:
+        await apply_settings(
+            server._state,
+            SettingsUpdate.model_validate({"dlp": {"enabled": False}}),
+            "test-admin",
+            server._refresh_watcher_model_clients,
+        )
+    assert exc.value.status_code == 428
 
 
 async def test_put_config_persists_provider_id(monkeypatch, providers, credentials):
@@ -369,11 +397,10 @@ async def test_put_config_persists_provider_id(monkeypatch, providers, credentia
         name="ds", api_format="openai", base_url="https://api.deepseek.com",
         api_key="sk-rt",
     )
-    resp = await server.put_config(_FakeRequest({
+    await apply_settings(server._state, SettingsUpdate.model_validate({
+        "version": config_store.version,
         "watcher": {"provider_id": provider["id"], "model": "deepseek-chat"},
-    }))
-    # 直调 handler 无 HTTP 框架层,204 由装饰器注入,函数返回 None。
-    assert resp is None
+    }), "test-admin", server._refresh_watcher_model_clients)
     wcfg = config_store.watcher()
     assert wcfg["provider_id"] == provider["id"]
     assert wcfg["model"] == "deepseek-chat"
@@ -390,11 +417,13 @@ async def test_delete_referenced_provider_clears_watcher_link(
         name="ds", api_format="openai", base_url="https://api.deepseek.com",
         api_key="sk",
     )
-    await server.put_config(_FakeRequest({"watcher": {"provider_id": provider["id"]}}))
+    await apply_settings(server._state, SettingsUpdate.model_validate({
+        "version": config_store.version,
+        "watcher": {"provider_id": provider["id"]},
+    }), "test-admin", server._refresh_watcher_model_clients)
     assert config_store.watcher()["provider_id"] == provider["id"]
 
-    resp = await server.delete_model_provider(provider["id"], _FakeRequest({}))
-    assert json.loads(resp.body)["ok"] is True
+    await delete_provider(server._state, provider["id"], "test-admin")
     assert config_store.watcher()["provider_id"] == ""
     # watcher 被重新配置且关联已清除。
     fake_watcher = server._state.watcher
@@ -407,9 +436,11 @@ async def test_get_config_attaches_provider_info(monkeypatch, providers, credent
         name="ds", api_format="openai", base_url="https://api.deepseek.com",
         api_key="sk",
     )
-    await server.put_config(_FakeRequest({"watcher": {"provider_id": provider["id"]}}))
-    resp = await server.get_config()
-    payload = json.loads(resp.body)
+    await apply_settings(server._state, SettingsUpdate.model_validate({
+        "version": config_store.version,
+        "watcher": {"provider_id": provider["id"]},
+    }), "test-admin", server._refresh_watcher_model_clients)
+    payload = await settings_snapshot(server._state)
     assert payload["watcher"]["provider_id"] == provider["id"]
     assert payload["watcher"]["provider"]["id"] == provider["id"]
     assert payload["watcher"]["provider"]["name"] == "ds"

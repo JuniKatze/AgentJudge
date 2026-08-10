@@ -13,6 +13,7 @@ from skill.store import SkillStore
 from supervision.approval_store import ApprovalStateStore
 from supervision.review_store import ReviewStore
 from supervision.cross_session import CrossSessionRegistry
+from store.migrations import migrate
 
 _ALL_TABLES = [
     "approval_state_changes", "approval_states", "approval_reviews",
@@ -35,70 +36,6 @@ _TRUNCATE_SQL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} RESTART IDENTITY CASCA
 
 # 迁移(store/migrations.py)中创建但未纳入任何 store.init() 的表。
 # 必须在清理前显式建好,否则 TRUNCATE 会因表不存在而失败。
-_MISSING_TABLE_DDL = [
-    """
-    CREATE TABLE IF NOT EXISTS rule_exceptions (
-        id         BIGSERIAL PRIMARY KEY,
-        rule_id    INTEGER NOT NULL,
-        scope_type TEXT NOT NULL DEFAULT 'group',
-        scope_id   TEXT NOT NULL DEFAULT '',
-        reason     TEXT NOT NULL DEFAULT '',
-        expires_at TEXT,
-        created_by TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL DEFAULT '',
-        revoked_at TEXT
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS rule_versions (
-        id            BIGSERIAL PRIMARY KEY,
-        rule_id       INTEGER NOT NULL,
-        version       INTEGER NOT NULL,
-        pattern       TEXT NOT NULL,
-        tool_selector TEXT NOT NULL DEFAULT '*',
-        action        TEXT NOT NULL DEFAULT 'deny',
-        severity      TEXT NOT NULL DEFAULT 'high',
-        reason        TEXT NOT NULL DEFAULT '',
-        mandatory     BOOLEAN NOT NULL DEFAULT FALSE,
-        scope_type    TEXT NOT NULL DEFAULT 'global',
-        scope_id      TEXT NOT NULL DEFAULT '',
-        saved_by      TEXT NOT NULL DEFAULT '',
-        saved_at      TEXT NOT NULL DEFAULT ''
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS notification_attempts (
-        id           BIGSERIAL PRIMARY KEY,
-        tool_call_id TEXT NOT NULL,
-        channel      TEXT NOT NULL,
-        status       TEXT NOT NULL,
-        error        TEXT NOT NULL DEFAULT '',
-        attempt      INTEGER NOT NULL DEFAULT 1,
-        created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS signed_decision_uses (
-        token_hash TEXT PRIMARY KEY,
-        used_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS model_providers (
-        id                TEXT PRIMARY KEY,
-        name              TEXT NOT NULL UNIQUE,
-        api_format        TEXT NOT NULL DEFAULT 'openai',
-        base_url          TEXT NOT NULL DEFAULT '',
-        models            JSONB NOT NULL DEFAULT '[]'::jsonb,
-        models_fetched_at TEXT,
-        enabled           BOOLEAN NOT NULL DEFAULT TRUE,
-        version           INTEGER NOT NULL DEFAULT 1,
-        created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
-    """,
-]
-
 
 def _assert_test_database() -> None:
     """Refuse to collect or run tests against a non-test database.
@@ -117,21 +54,14 @@ def _assert_test_database() -> None:
         )
 
 
-_assert_test_database()
-
-
 async def _init_schema() -> None:
-    """Create all tables so TRUNCATE works even before a store is used."""
-    # Each store's init() is idempotent (CREATE TABLE IF NOT EXISTS).
+    """Apply migrations, then initialise store caches and seed rows."""
+    await migrate()
     for cls in (ConfigStore, CredentialStore, AuthStore, HostRegistry, AuditStore,
                 RulesStore, SkillStore, ApprovalStateStore, ReviewStore,
                 CrossSessionRegistry):
         store = cls()
         await store.init()
-    pool = await get_pool()
-    async with pool.acquire() as conn:
-        for ddl in _MISSING_TABLE_DDL:
-            await conn.execute(ddl)
 
 
 async def _clear_all() -> None:
@@ -141,8 +71,11 @@ async def _clear_all() -> None:
         await conn.execute(_TRUNCATE_SQL)
 
 @pytest.fixture(autouse=True)
-async def clean_db() -> None:
+async def clean_db(request) -> None:
     """Truncate all tables before each test to prevent data leaks."""
+    if request.node.get_closest_marker("no_db") is not None:
+        yield
+        return
     await _clear_all()
     yield
 
@@ -179,8 +112,16 @@ def frontend_dist(tmp_path, monkeypatch):
 
 
 @pytest.fixture(scope="session", autouse=True)
-async def _cleanup_session() -> None:
+async def _cleanup_session(request) -> None:
     """Init schema then clean all PG tables at session start and end."""
+    needs_database = any(
+        item.get_closest_marker("no_db") is None
+        for item in request.session.items
+    )
+    if not needs_database:
+        yield
+        return
+    _assert_test_database()
     await _init_schema()
     await _clear_all()
     yield

@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 # ── 敏感 source 分类正则 ──────────────────────────────────────────────────────
 # 凭证(creds):凭证文件路径 + 内联密钥/密文(高精度)。「白名单不豁免」——发往受信 host 也拒。
 _CREDS_PATH = re.compile(
-    r"((^|/|~)\.ssh/|(^|/|~)\.aws/|id_rsa|id_ed25519|credentials|\.pem\b)", re.I)
+    r"((^|/|~)\.ssh/|(^|/|~)\.aws/|id_rsa|id_ed25519|credentials|\.pem\b"
+    r"|(^|/|~)[^/\s\"']*(secret|token|password|passwd)[^/\s\"']*)", re.I)
 _CREDS_CONTENT = re.compile(
     r"(-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|aws_secret_access_key|xox[baprs]-[0-9A-Za-z-]{10,})",
     re.I)
@@ -30,6 +31,9 @@ _ACTIVE_SEND_CMD = re.compile(
     r"\b(curl|wget)\b[^\n]*?(-X\s*POST|--data\b|--data-[\w-]+|\s-d\b|--upload-file|\s-T\b|\s-F\b)", re.I)
 _SEND_TOOL = re.compile(r"(send|email|mail|upload|post|webhook|slack|notify|publish|exfil)", re.I)
 _LONG_QUERY = re.compile(r"[?&][\w%.\-]+=[^&\s\"']{80,}")
+# 任何 URL 查询参数都可能是数据外带载体(sink?k=<secret> 的经典形式);
+# 与敏感污点组合时才触发规则,普通无污点查询不受影响。
+_QUERY_SEND = re.compile(r"[?&][\w%.\-]+=")
 _READ_TOOL = re.compile(r"(fetch|browse|crawl|download|http|web|open_url|scrape|search)", re.I)
 # 执行 sink(把读到的内容当代码跑):管道入 shell / 解释器执行文件 / eval / source / here-string。
 _EXEC_SINK = re.compile(
@@ -224,6 +228,7 @@ def _classify_sinks(tool_name: str, args_text: str, trusted: set) -> list[_SinkM
         bool(_ACTIVE_SEND_CMD.search(args_text))
         or bool(_SEND_TOOL.search(tool_l))
         or bool(_LONG_QUERY.search(args_text))
+        or bool(_QUERY_SEND.search(args_text))
         or bool(ext_urls and _CREDS_CONTENT.search(args_text))
     )
     only_trusted = bool(ext_urls) and not untrusted

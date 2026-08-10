@@ -1,4 +1,4 @@
-"""事后审计队列(review queue)——审计员工作台数据源。
+"""事后复核记录存储。
 
 需要复核的调用按 ``review_priority`` 写入本队列,由安全审计员按目标复核时限消费
 (排序/展示用目标,不自动强制执行):
@@ -12,45 +12,19 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from time_budget import REVIEW_SLA_SECONDS as _REVIEW_SLA_SECONDS
 from .decision import normalize_review_priority
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS review_items (
-    id             BIGSERIAL PRIMARY KEY,
-    tool_call_id   TEXT NOT NULL UNIQUE,
-    host_id        TEXT NOT NULL DEFAULT '',
-    session_id     TEXT NOT NULL DEFAULT '',
-    priority       TEXT NOT NULL DEFAULT 'routine',
-    state          TEXT NOT NULL DEFAULT 'pending',
-    decision       TEXT NOT NULL DEFAULT '',
-    reason         TEXT NOT NULL DEFAULT '',
-    severity       TEXT NOT NULL DEFAULT 'medium',
-    confidence     DOUBLE PRECISION NOT NULL DEFAULT 0,
-    agent_trace    JSONB NOT NULL DEFAULT '[]'::jsonb,
-    precontext     JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    due_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    resolved_by    TEXT NOT NULL DEFAULT '',
-    resolution     TEXT NOT NULL DEFAULT '',
-    note           TEXT NOT NULL DEFAULT '',
-    resolved_at    TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_review_items_pending
-ON review_items(state, priority, due_at);
-"""
-
 SLA_SECONDS = dict(_REVIEW_SLA_SECONDS)
+RESOLUTIONS = frozenset({"confirmed", "rejected", "false_positive", "suggest_rule"})
 
 
 class ReviewStore:
     """PostgreSQL 事后审计队列。"""
 
     async def init(self) -> None:
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
+        await require_tables("review_items")
 
     async def enqueue(
         self,
@@ -100,25 +74,81 @@ class ReviewStore:
             return None
         return {"created": bool(row["created"]), "item": self._row(dict(row))}
 
+    async def list(
+        self, state: str = "", priority: str = "", limit: int = 200,
+        *, connection=None,
+    ) -> list[dict]:
+        """查询复核记录；待复核按 SLA 排序，历史记录按处置时间倒序。"""
+        limit = max(1, min(1000, int(limit)))
+        state = str(state or "").strip()
+        if state not in {"", "pending", "resolved"}:
+            raise ValueError("state must be pending or resolved")
+        clauses: list[str] = []
+        values: list[Any] = []
+        if state:
+            values.append(state)
+            clauses.append(f"state=${len(values)}")
+        if priority:
+            values.append(priority)
+            clauses.append(f"priority=${len(values)}")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        values.append(limit)
+        order = (
+            "CASE WHEN state='pending' THEN 0 ELSE 1 END, "
+            "CASE WHEN state='pending' THEN CASE priority "
+            "WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 "
+            "WHEN 'routine' THEN 2 ELSE 3 END ELSE 0 END, "
+            "CASE WHEN state='pending' THEN due_at END ASC, "
+            "resolved_at DESC NULLS LAST, created_at DESC"
+        )
+        executor = connection or await get_pool()
+        rows = await executor.fetch(
+            f"SELECT * FROM review_items{where} ORDER BY {order} LIMIT ${len(values)}", *values,
+        )
+        return [self._row(row) for row in rows]
+
+    async def count(
+        self, state: str = "", priority: str = "",
+        *, connection=None,
+    ) -> int:
+        """窗口内复核记录总数（list 未取回的条数据此诚实报告）。"""
+        state = str(state or "").strip()
+        if state not in {"", "pending", "resolved"}:
+            raise ValueError("state must be pending or resolved")
+        clauses: list[str] = []
+        values: list[Any] = []
+        if state:
+            values.append(state)
+            clauses.append(f"state=${len(values)}")
+        if priority:
+            values.append(priority)
+            clauses.append(f"priority=${len(values)}")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        executor = connection or await get_pool()
+        row = await executor.fetchrow(
+            f"SELECT COUNT(*) AS n FROM review_items{where}", *values,
+        )
+        return int(row["n"] or 0)
+
     async def list_pending(
         self, priority: str = "", limit: int = 200,
     ) -> list[dict]:
-        """待复核列表(按优先级、截止时间排序,未处理的 critical 优先)。"""
-        limit = max(1, min(1000, int(limit)))
-        pool = await get_pool()
-        order = "CASE priority WHEN 'critical' THEN 0 WHEN 'urgent' THEN 1 WHEN 'routine' THEN 2 ELSE 3 END, due_at"
-        if priority:
-            rows = await pool.fetch(
-                f"SELECT * FROM review_items WHERE state='pending' AND priority=$1 "
-                f"ORDER BY {order} LIMIT $2",
-                priority, limit,
-            )
-        else:
-            rows = await pool.fetch(
-                f"SELECT * FROM review_items WHERE state='pending' "
-                f"ORDER BY {order} LIMIT $1",
-                limit,
-            )
+        """兼容调用：只返回待复核记录。"""
+        return await self.list(state="pending", priority=priority, limit=limit)
+
+    async def for_tool_calls(
+        self, tool_call_ids: list[str], *, connection=None,
+    ) -> list[dict]:
+        """Load only reviews related to one event-ledger page."""
+        ids = sorted({str(value) for value in tool_call_ids if str(value)})
+        if not ids:
+            return []
+        executor = connection or await get_pool()
+        rows = await executor.fetch(
+            "SELECT * FROM review_items WHERE tool_call_id=ANY($1::text[]) "
+            "ORDER BY created_at DESC",
+            ids,
+        )
         return [self._row(row) for row in rows]
 
     async def resolve(
@@ -127,6 +157,8 @@ class ReviewStore:
     ) -> dict | None:
         """审计员处置一项复核;resolution ∈ {confirmed, rejected, false_positive, suggest_rule}。"""
         resolution = str(resolution or "confirmed")[:64]
+        if resolution not in RESOLUTIONS:
+            raise ValueError("unsupported review resolution")
         pool = await get_pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(

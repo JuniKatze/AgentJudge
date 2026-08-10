@@ -13,7 +13,7 @@ const PROCESS_STEPS = [
 ]
 
 export default function Login() {
-  const { loading, initialized, user, login, refresh } = useAuth()
+  const { loading, initialized, error: authError, user, login, refresh } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [username, setUsername] = useState('admin')
@@ -26,6 +26,7 @@ export default function Login() {
   const [ldapUsername, setLdapUsername] = useState('')
   const [ldapPassword, setLdapPassword] = useState('')
   const [ssoSubmitting, setSsoSubmitting] = useState(false)
+  const [ssoStatusError, setSsoStatusError] = useState(false)
 
   useEffect(() => {
     document.title = '登录 · AgentJudge'
@@ -33,11 +34,11 @@ export default function Login() {
   }, [])
 
   useEffect(() => {
-    getSsoStatus().then(setSso).catch(() => {})
+    getSsoStatus().then(setSso).catch(() => setSsoStatusError(true))
   }, [])
 
   if (!loading && user) {
-    const from = (location.state as { from?: string } | null)?.from || '/supervision/approvals'
+    const from = (location.state as { from?: string } | null)?.from || '/events'
     return <Navigate to={from} replace />
   }
 
@@ -48,7 +49,7 @@ export default function Login() {
     setError('')
     try {
       await login(username, password)
-      const from = (location.state as { from?: string } | null)?.from || '/supervision/approvals'
+      const from = (location.state as { from?: string } | null)?.from || '/events'
       navigate(from, { replace: true })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '登录失败')
@@ -65,7 +66,7 @@ export default function Login() {
     try {
       await ldapLogin(ldapUsername, ldapPassword)
       await refresh()
-      const from = (location.state as { from?: string } | null)?.from || '/supervision/approvals'
+      const from = (location.state as { from?: string } | null)?.from || '/events'
       navigate(from, { replace: true })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'LDAP 登录失败')
@@ -110,7 +111,7 @@ export default function Login() {
           <img src={brandLogo} alt="" />
           <span><strong>AgentJudge</strong><small>SUPERVISION CONSOLE</small></span>
         </div>
-        <div className="login-system-status">BOUNDARY ONLINE</div>
+        <div className="login-system-status">{loading ? 'BOUNDARY CHECK' : authError ? 'BACKEND UNREACHABLE' : 'AUTH CHANNEL READY'}</div>
       </header>
 
       <section className="login-hero" aria-label="AgentJudge 监管说明">
@@ -140,7 +141,16 @@ export default function Login() {
             <div className="login-card-title"><h2>进入监管工作区</h2><span className="login-gate-mark" aria-hidden="true"><i /><i /><i /></span></div>
           </div>
 
-          {!initialized && !loading ? (
+          {authError && !loading ? (
+            <div className="login-init-state" role="alert">
+              <span className="login-init-icon"><Icon name="warning" size={18} /></span>
+              <div>
+                <strong>后端服务不可用</strong>
+                <p>{authError}</p>
+                <button type="button" className="login-retry" onClick={() => void refresh()}>重新连接</button>
+              </div>
+            </div>
+          ) : !initialized && !loading ? (
             <div className="login-init-state" role="status">
               <span className="login-init-icon"><Icon name="warning" size={18} /></span>
               <div>
@@ -187,6 +197,7 @@ export default function Login() {
                 </label>
 
                 {error && <div role="alert" className="login-error">{error}</div>}
+                {ssoStatusError && <div role="status" className="login-error">单点登录状态暂时不可用；本地账户登录不受影响。</div>}
 
                 <button
                   type="submit"

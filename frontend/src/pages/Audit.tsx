@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence, motion } from 'motion/react'
 import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
@@ -37,9 +37,9 @@ const SYSTEM_DECIDERS: Record<string, string> = {
   contract: 'Skill 契约',
   audit: '审计故障保护',
   pointer_timeout: 'Pointer 超时保护',
-  backend_timeout: '审批超时保护',
-  approval_window: '人工窗口保护(兼容)',
-  operator_logout: '管理员退出保护',
+  backend_timeout: '后端超时保护',
+  approval_window: '旧人工窗口保护（历史记录）',
+  operator_logout: '旧人工会话退出保护（历史记录）',
   honeytoken: '诱捕规则',
   pipeline_error: '监管故障保护',
   shadow: '影子规则',
@@ -191,7 +191,7 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
       exit={{ x: 24, opacity: 0 }}
       transition={{ duration: .16 }}
       className={panelClass}
-      role="dialog"
+      role="complementary"
       aria-label="会话详情"
     >
       <header className="sticky top-0 z-10 border-b border-border bg-card px-5 py-4">
@@ -208,7 +208,7 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
         <div className="grid grid-cols-3 divide-x divide-border border-y border-border py-3 text-center">
           <div><div className="font-mono text-lg font-semibold text-text">{session.tool_total}</div><div className="mt-1 text-[10px] text-text-muted">调用</div></div>
           <div><div className="font-mono text-lg font-semibold text-danger">{session.denied}</div><div className="mt-1 text-[10px] text-text-muted">阻断</div></div>
-          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[10px] text-text-muted">人工介入(兼容)</div></div>
+          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[10px] text-text-muted">非自动裁决</div></div>
         </div>
 
         <dl className="mt-4 grid gap-2 text-[11px]">
@@ -219,7 +219,7 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
 
         <div className="mt-4 rounded-md border border-border bg-bg-subtle px-3 py-2 text-[10px] leading-5 text-text-muted">
           记录中的风险等级是该次调用的判定结果，不是全局阈值。
-          {user?.role !== 'auditor' && <Link to="/settings/system/watcher" className="ml-1 font-medium text-primary hover:underline">调整自动放行上限</Link>}
+          {user?.role !== 'auditor' && <Link to="/system/protection" className="ml-1 font-medium text-primary hover:underline">调整自动放行上限</Link>}
         </div>
 
         {session.system_prompt && (
@@ -241,10 +241,10 @@ function SessionInspector({ sessionId, onClose }: { sessionId: string | null; on
 function SessionsView({ active, onChoose }: { active: string | null; onChoose: (id: string) => void }) {
   const [query, setQuery] = useState('')
   const [outcome, setOutcome] = useState<OutcomeFilter>('all')
-  const { data: sessions = [], isLoading } = useQuery({
+  const { data: sessions = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['audit-sessions'],
     queryFn: () => getAuditSessions(100),
-    refetchInterval: 5000,
+    staleTime: 30_000,
   })
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
@@ -270,7 +270,7 @@ function SessionsView({ active, onChoose }: { active: string | null; onChoose: (
         { label: '最近会话', value: sessions.length },
         { label: '工具调用', value: totals.calls },
         { label: '已阻断', value: totals.denied, tone: 'danger' },
-        { label: '人工介入(兼容)', value: totals.escalated },
+        { label: '非自动裁决', value: totals.escalated },
       ]} />
 
       <div className="my-5 flex flex-wrap items-center gap-3 border-y border-border py-3">
@@ -280,7 +280,7 @@ function SessionsView({ active, onChoose }: { active: string | null; onChoose: (
         <select value={outcome} onChange={(event) => setOutcome(event.target.value as OutcomeFilter)} className="field h-9 min-h-9 w-auto text-xs">
           <option value="all">全部结果</option>
           <option value="blocked">包含阻断</option>
-          <option value="manual">人工介入(兼容)</option>
+          <option value="manual">包含非自动裁决</option>
           <option value="allowed">全部放行</option>
         </select>
         <span className="font-mono text-[11px] text-text-muted">{filtered.length} / {sessions.length}</span>
@@ -294,7 +294,8 @@ function SessionsView({ active, onChoose }: { active: string | null; onChoose: (
           {filtered.map((session) => <SessionRow key={session.session_id} session={session} active={active === session.session_id} onClick={() => onChoose(session.session_id)} />)}
         </div>
         {isLoading && <div className="py-14 text-center text-xs text-text-muted">正在加载审计会话…</div>}
-        {!isLoading && !filtered.length && <div className="py-14 text-center"><div className="text-sm font-semibold text-text">没有符合条件的会话</div><div className="mt-1 text-xs text-text-muted">调整搜索词或结果筛选后重试。</div></div>}
+        {isError && <div className="py-14 text-center"><div className="text-sm font-semibold text-danger">会话记录加载失败</div><button type="button" onClick={() => void refetch()} className="mt-2 text-xs font-medium text-primary">重新加载</button></div>}
+        {!isLoading && !isError && !filtered.length && <div className="py-14 text-center"><div className="text-sm font-semibold text-text">没有符合条件的会话</div><div className="mt-1 text-xs text-text-muted">调整搜索词或结果筛选后重试。</div></div>}
       </section>
 
     </>
@@ -311,14 +312,23 @@ function OverviewSection({ title, meta, children }: { title: string; meta?: Reac
 }
 
 function OverviewView() {
-  const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: () => getStats(), refetchInterval: 5000 })
-  const { data: integrity } = useQuery({ queryKey: ['audit-verify'], queryFn: getAuditVerify, refetchInterval: 15000 })
-  const { data: timeseries = [] } = useQuery({ queryKey: ['timeseries'], queryFn: () => getTimeseries(), refetchInterval: 10000 })
-  const { data: hits = [] } = useQuery({ queryKey: ['rule-hits'], queryFn: () => getRuleHits(), refetchInterval: 10000 })
-  const { data: alerts = [] } = useQuery({ queryKey: ['alerts'], queryFn: () => getAlerts(), refetchInterval: 10000 })
-  const { data: rules } = useQuery({ queryKey: ['rules'], queryFn: () => getRules() })
-  const { data: evaluation } = useQuery({ queryKey: ['eval'], queryFn: () => getEval(), refetchInterval: 10000 })
-  const { data: blocks = [] } = useQuery({ queryKey: ['audit-blocks'], queryFn: () => getAuditBlocks(20), refetchInterval: 8000 })
+  const statsQuery = useQuery({ queryKey: ['stats'], queryFn: () => getStats(), staleTime: 30_000 })
+  const integrityQuery = useQuery({ queryKey: ['audit-verify'], queryFn: getAuditVerify, staleTime: 60_000 })
+  const timeseriesQuery = useQuery({ queryKey: ['timeseries'], queryFn: () => getTimeseries(), staleTime: 30_000 })
+  const hitsQuery = useQuery({ queryKey: ['rule-hits'], queryFn: () => getRuleHits(), staleTime: 30_000 })
+  const alertsQuery = useQuery({ queryKey: ['alerts'], queryFn: () => getAlerts(), staleTime: 30_000 })
+  const rulesQuery = useQuery({ queryKey: ['rules'], queryFn: () => getRules(), staleTime: 30_000 })
+  const evaluationQuery = useQuery({ queryKey: ['eval'], queryFn: () => getEval(), staleTime: 30_000 })
+  const blocksQuery = useQuery({ queryKey: ['audit-blocks'], queryFn: () => getAuditBlocks(20), staleTime: 30_000 })
+  const stats = statsQuery.data
+  const integrity = integrityQuery.data
+  const timeseries = timeseriesQuery.data || []
+  const hits = hitsQuery.data || []
+  const alerts = alertsQuery.data || []
+  const rules = rulesQuery.data
+  const evaluation = evaluationQuery.data
+  const blocks = blocksQuery.data || []
+  const failed = [statsQuery, integrityQuery, timeseriesQuery, hitsQuery, alertsQuery, rulesQuery, evaluationQuery, blocksQuery].filter((query) => query.isError).length
   const maxBucket = Math.max(1, ...timeseries.map((bucket) => bucket.total))
   const maxHit = Math.max(1, ...hits.map((hit) => hit.count))
   const allRules = [...(rules?.builtin || []), ...(rules?.active || [])]
@@ -328,6 +338,7 @@ function OverviewView() {
 
   return (
     <div className="space-y-7">
+      {failed > 0 && <div role="alert" className="border border-danger/25 bg-danger-light px-4 py-3 text-xs text-danger">审计概览有 {failed} 组数据加载失败；其他已加载内容仍可查看，请点击页面右上角“刷新数据”重试。</div>}
       <MetricStrip items={[
         { label: '工具调用', value: stats?.total ?? '—' },
         { label: '已阻断', value: stats?.denied ?? '—', tone: 'danger' },
@@ -337,9 +348,15 @@ function OverviewView() {
 
       <div className="grid gap-7 xl:grid-cols-2">
         <OverviewSection title="审计链完整性" meta={integrity ? `已验证 ${integrity.verified} / ${integrity.total}` : '正在校验'}>
-          <div className={`flex items-start gap-3 border px-4 py-4 ${integrity?.ok ? 'border-success/25 bg-success-light' : 'border-danger/25 bg-danger-light'}`}>
-            <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${integrity?.ok ? 'bg-success' : 'bg-danger'}`} />
-            <div><div className={`text-sm font-semibold ${integrity?.ok ? 'text-success' : 'text-danger'}`}>{integrity?.ok ? '审计链校验通过' : integrity ? '检测到完整性异常' : '正在校验'}</div>{integrity?.reason && <div className="mt-1 text-xs leading-5 text-danger">{integrity.reason}</div>}</div>
+          <div className={`flex items-start gap-3 border px-4 py-4 ${integrity?.ok ? integrity.externalAnchored ? 'border-success/25 bg-success-light' : 'border-warning/25 bg-warning-light' : 'border-danger/25 bg-danger-light'}`}>
+            <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${integrity?.ok ? integrity.externalAnchored ? 'bg-success' : 'bg-warning' : 'bg-danger'}`} />
+            <div>
+              <div className={`text-sm font-semibold ${integrity?.ok ? integrity.externalAnchored ? 'text-success' : 'text-signal-amber' : 'text-danger'}`}>
+                {integrity?.ok ? integrity.externalAnchored ? '审计链与外部锚点校验通过' : '链内校验通过，未配置外部锚点' : integrity ? '检测到完整性异常' : '正在校验'}
+              </div>
+              {integrity?.ok && !integrity.externalAnchored && <div className="mt-1 text-xs leading-5 text-signal-amber">当前可发现链内篡改，但不能独立证明整段会话或整库未被删除。</div>}
+              {integrity?.reason && <div className="mt-1 text-xs leading-5 text-danger">{integrity.reason}</div>}
+            </div>
           </div>
         </OverviewSection>
 
@@ -384,18 +401,19 @@ function OverviewView() {
 }
 
 export default function Audit() {
+  const queryClient = useQueryClient()
   const [view, setView] = useState<View>('sessions')
   const { sessionId } = useParams()
   const navigate = useNavigate()
   const active = view === 'sessions' ? sessionId || null : null
 
   const chooseSession = (id: string) => {
-    navigate(active === id ? '/audit/sessions' : `/audit/sessions/${encodeURIComponent(id)}`)
+    navigate(active === id ? '/sessions' : `/sessions/${encodeURIComponent(id)}`)
   }
 
   const changeView = (next: View) => {
     setView(next)
-    if (next === 'overview' && sessionId) navigate('/audit/sessions')
+    if (next === 'overview' && sessionId) navigate('/sessions')
   }
 
   return (
@@ -404,6 +422,7 @@ export default function Audit() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <PageHeader title="会话审计">查找历史会话，还原每次工具调用的完整裁决。</PageHeader>
           <div className="flex shrink-0 items-center gap-2 pb-1.5">
+            <button type="button" onClick={() => void queryClient.invalidateQueries()} className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-primary transition-colors hover:border-primary">刷新数据</button>
             <a href={auditExportUrl('json', '24h')} download className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 JSON</a>
             <a href={auditExportUrl('html', '24h')} download className="rounded-md border border-border bg-card px-3 py-1.5 text-xs text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 HTML 报告</a>
           </div>
@@ -425,7 +444,7 @@ export default function Audit() {
       </div>
 
       <AnimatePresence mode="wait">
-        {active && <SessionInspector key={active} sessionId={active} onClose={() => navigate('/audit/sessions')} />}
+        {active && <SessionInspector key={active} sessionId={active} onClose={() => navigate('/sessions')} />}
       </AnimatePresence>
     </div>
   )

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
+import QueryError from '../components/QueryError'
 import Btn from '../components/Btn'
 import { getGroups, getHosts, trialRun } from '../lib/api'
 import type { TrialLayer, TrialRunResult } from '../lib/types'
@@ -101,8 +102,10 @@ function FinalBanner({ result }: { result: TrialRunResult }) {
 }
 
 export default function TrialRun() {
-  const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups })
-  const { data: hosts = [] } = useQuery({ queryKey: ['hosts'], queryFn: getHosts, refetchInterval: 5000 })
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: getGroups })
+  const hostsQuery = useQuery({ queryKey: ['hosts'], queryFn: getHosts, staleTime: 30_000 })
+  const groups = groupsQuery.data || []
+  const hosts = hostsQuery.data || []
   const [scope, setScope] = useState<'global' | 'group' | 'host'>('global')
   const [groupId, setGroupId] = useState('')
   const [hostId, setHostId] = useState('')
@@ -145,6 +148,12 @@ export default function TrialRun() {
         对指定的主机/主机组和工具调用只运行完整裁决链，不执行、不落库。用于在规则
         正式启用前评估影响，以及排查某次调用会命中哪一层。
       </PageHeader>
+      {(groupsQuery.isError || hostsQuery.isError) && (
+        <QueryError
+          message="试运行作用域加载失败；请恢复主机与主机组数据后再运行。"
+          retry={() => { void groupsQuery.refetch(); void hostsQuery.refetch() }}
+        />
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">

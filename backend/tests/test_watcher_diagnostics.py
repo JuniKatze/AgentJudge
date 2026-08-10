@@ -2,11 +2,14 @@
 
 import json
 
+import pytest
 import server
 from watcher.diagnostics import WatcherDiagnostics, mask_secrets
 from watcher.history import SessionHistory
 from watcher.prompts import FAIL_SAFE_DECISION
 from watcher.watcher import Watcher
+
+pytestmark = pytest.mark.no_db
 
 
 # ── 脱敏 ──
@@ -138,7 +141,7 @@ async def test_diagnostics_endpoint_returns_recent_entries():
     server._state.watcher = watcher
     try:
         response = await server.watcher_diagnostics(limit=10)
-        payload = json.loads(response.body)
+        payload = response
         assert payload["count"] == 1
         assert payload["entries"][0]["outcome"] == "disabled"
     finally:

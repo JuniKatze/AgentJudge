@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from log import get_logger
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 
 _log = get_logger(__name__)
 
@@ -92,18 +92,9 @@ class CrossSessionRegistry:
     async def init(self) -> None:
         if not self._enabled:
             return
+        await require_tables("agent_written_files")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(
-                "CREATE TABLE IF NOT EXISTS agent_written_files ("
-                "  host_id TEXT NOT NULL,"
-                "  path TEXT NOT NULL,"
-                "  session_id TEXT NOT NULL DEFAULT '',"
-                "  tool_name TEXT NOT NULL DEFAULT '',"
-                "  ts TIMESTAMPTZ NOT NULL DEFAULT NOW(),"
-                "  PRIMARY KEY (host_id, path)"
-                ")"
-            )
             rows = await conn.fetch(
                 "SELECT host_id, path, session_id, tool_name, ts "
                 "FROM agent_written_files"

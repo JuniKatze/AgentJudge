@@ -2,8 +2,13 @@
 
 import json
 
+import pytest
 import server
+from api.contracts import TrialRequest
+from pydantic import ValidationError
 from supervision.pipeline import ApprovalPipeline
+
+pytestmark = pytest.mark.no_db
 
 
 class _Hub:
@@ -173,19 +178,11 @@ async def test_skip_watcher_reports_no_final_policy():
     assert result["final_decision"]["action"] is None
 
 
-class _FakeRequest:
-    def __init__(self, body):
-        self._body = body
-
-    async def json(self):
-        return self._body
-
-
 async def test_trial_run_endpoint_returns_layered_result(monkeypatch):
     fake = _make_pipeline()
     old_pipeline = getattr(server._state, "pipeline", None)
     server._state.pipeline = fake
-    request = _FakeRequest({
+    request = TrialRequest.model_validate({
         "host_id": "host-A", "tool_name": "bash",
         "params": {"command": "ls"}, "include_watcher": False,
     })
@@ -207,14 +204,9 @@ async def test_trial_run_endpoint_rejects_missing_tool(monkeypatch):
     fake = _make_pipeline()
     old_pipeline = getattr(server._state, "pipeline", None)
     server._state.pipeline = fake
-    request = _FakeRequest({"host_id": "host-A", "params": {}})
     try:
-        try:
-            await server.trial_run(request)
-        except Exception as exc:
-            assert getattr(exc, "status_code", None) == 400
-        else:
-            raise AssertionError("expected 400 for missing tool_name")
+        with pytest.raises(ValidationError):
+            TrialRequest.model_validate({"host_id": "host-A", "params": {}})
     finally:
         if old_pipeline is not None:
             server._state.pipeline = old_pipeline

@@ -140,7 +140,7 @@ export default function SkillReportDetail() {
 
   return (
     <div className="p-5 md:p-7" data-testid="page-skill-report-detail">
-      <Link to="/reports/skills" className="mb-5 inline-flex text-xs text-text-secondary transition-colors hover:text-accent">← 返回 Skill 报告</Link>
+      <Link to="/governance/skills" className="mb-5 inline-flex text-xs text-text-secondary transition-colors hover:text-accent">← 返回 Skill 治理</Link>
       <PageHeader title={scan.name} meta={`扫描 #${scan.scan_id} · 扫描器 v${scan.scanner_version}`}>
         解释本版本为什么被定为 {riskMeta.label}，并区分文档声明、包内代码证据和运行时约束。
       </PageHeader>
@@ -166,7 +166,7 @@ export default function SkillReportDetail() {
       )}
       {scan.scanner_version === '1' && (
         <div className="mb-7 rounded-lg border border-border bg-bg-subtle px-4 py-3 text-xs leading-5 text-text-secondary">
-          这是扫描器 v1 生成的历史报告。页面已按新语义解释旧字段，但风险等级仍保留当时的计算结果；Skill 内容变化后会由 v2 重新扫描。
+          这是旧扫描器生成的历史报告。页面已按当前语义解释旧字段，但风险等级仍保留当时的计算结果；Skill 内容变化后会按当前规则重新扫描。
         </div>
       )}
 

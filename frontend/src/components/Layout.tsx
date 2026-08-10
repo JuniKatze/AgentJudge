@@ -8,7 +8,7 @@ import { adminAvatarUrl, getSkillScan } from '../lib/api'
 import { toast } from '../lib/toast-store'
 import brandLogo from '../assets/brand-logo.jpg'
 
-type NavGroupId = 'supervision' | 'reports' | 'audit' | 'settings'
+type NavGroupId = 'tracking' | 'governance' | 'connections' | 'system'
 
 const NAV_GROUPS: Array<{
   id: NavGroupId
@@ -19,45 +19,50 @@ const NAV_GROUPS: Array<{
   items: Array<{ to: string; label: string; icon: IconName }>
 }> = [
   {
-    id: 'supervision',
-    label: '监管',
-    icon: 'shield',
-    pathPrefix: '/supervision',
-    firstTo: '/supervision/approvals',
+    id: 'tracking',
+    label: '追踪',
+    icon: 'audit',
+    pathPrefix: '/',
+    firstTo: '/events',
     items: [
-      { to: '/supervision/approvals', label: '自动裁决与复核', icon: 'overview' },
-      { to: '/supervision/rules', label: '规则学习', icon: 'rules' },
-      { to: '/supervision/trial', label: '策略试运行', icon: 'bolt' },
-      { to: '/supervision/providers', label: '模型服务', icon: 'database' },
+      { to: '/events', label: '事件台账', icon: 'overview' },
+      { to: '/sessions', label: '会话审计', icon: 'audit' },
     ],
   },
   {
-    id: 'reports',
-    label: '报告',
-    icon: 'skills',
-    pathPrefix: '/reports',
-    firstTo: '/reports/skills',
-    items: [{ to: '/reports/skills', label: 'Skill 报告', icon: 'skills' }],
-  },
-  {
-    id: 'audit',
-    label: '审计',
-    icon: 'audit',
-    pathPrefix: '/audit',
-    firstTo: '/audit/sessions',
-    items: [{ to: '/audit/sessions', label: '会话审计', icon: 'audit' }],
-  },
-  {
-    id: 'settings',
-    label: '设置',
-    icon: 'settings',
-    pathPrefix: '/settings',
-    firstTo: '/settings/hosts',
+    id: 'governance',
+    label: '治理',
+    icon: 'rules',
+    pathPrefix: '/governance',
+    firstTo: '/governance/rules',
     items: [
-      { to: '/settings/hosts', label: '主机', icon: 'hosts' },
-      { to: '/settings/groups', label: '主机组', icon: 'groups' },
-      { to: '/settings/system', label: '系统', icon: 'settings' },
-      { to: '/settings/selfcheck', label: '系统自检', icon: 'pulse' },
+      { to: '/governance/rules', label: '规则与策略', icon: 'rules' },
+      { to: '/governance/skills', label: 'Skill 治理', icon: 'skills' },
+    ],
+  },
+  {
+    id: 'connections',
+    label: '接入管理',
+    icon: 'hosts',
+    pathPrefix: '/connections',
+    firstTo: '/connections/hosts',
+    items: [
+      { to: '/connections/hosts', label: '主机', icon: 'hosts' },
+      { to: '/connections/groups', label: '主机组', icon: 'groups' },
+      { to: '/connections/models', label: '模型服务', icon: 'database' },
+    ],
+  },
+  {
+    id: 'system',
+    label: '系统',
+    icon: 'settings',
+    pathPrefix: '/system',
+    firstTo: '/system/protection',
+    items: [
+      { to: '/system/protection', label: '防护设置', icon: 'shield' },
+      { to: '/system/notifications', label: '通知集成', icon: 'bell' },
+      { to: '/system/users', label: '用户权限', icon: 'user' },
+      { to: '/system/status', label: '运行状态', icon: 'pulse' },
     ],
   },
 ]
@@ -65,7 +70,7 @@ const NAV_GROUPS: Array<{
 const NAV_GROUP_STORAGE_KEY = 'agentjudge.nav-groups.v1'
 
 function initialNavGroups(): Record<NavGroupId, boolean> {
-  const fallback = { supervision: false, reports: false, audit: false, settings: false }
+  const fallback = { tracking: false, governance: false, connections: false, system: false }
   if (typeof window === 'undefined') return fallback
   try {
     return { ...fallback, ...JSON.parse(window.localStorage.getItem(NAV_GROUP_STORAGE_KEY) || '{}') }
@@ -77,24 +82,23 @@ function initialNavGroups(): Record<NavGroupId, boolean> {
 type BreadcrumbItem = { label: string; to?: string; title?: string }
 
 const BREAD: Record<string, BreadcrumbItem[]> = {
-  '/reports/skills': [{ label: '报告' }, { label: 'Skill 报告' }],
-  '/supervision/approvals': [{ label: '监管' }, { label: '自动裁决与复核' }],
-  '/supervision/rules': [{ label: '监管' }, { label: '规则学习与治理' }],
-  '/supervision/trial': [{ label: '监管' }, { label: '策略试运行' }],
-  '/supervision/providers': [{ label: '监管' }, { label: '模型服务' }],
-  '/audit/sessions': [{ label: '审计' }, { label: '会话审计' }],
-  '/settings/hosts': [{ label: '设置' }, { label: '主机' }],
-  '/settings/groups': [{ label: '设置' }, { label: '主机组' }],
-  '/settings/system': [{ label: '设置' }, { label: '系统' }],
-  '/settings/system/watcher': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '防护设置' }],
-  '/settings/system/notify': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '通知与集成' }],
-  '/settings/system/account': [{ label: '设置' }, { label: '系统', to: '/settings/system' }, { label: '管理员账户' }],
-  '/settings/selfcheck': [{ label: '设置' }, { label: '系统自检' }],
+  '/events': [{ label: '追踪' }, { label: '事件台账' }],
+  '/sessions': [{ label: '追踪' }, { label: '会话审计' }],
+  '/governance/rules': [{ label: '治理' }, { label: '规则与策略' }],
+  '/governance/trial': [{ label: '治理' }, { label: '规则与策略', to: '/governance/rules' }, { label: '策略试运行' }],
+  '/governance/skills': [{ label: '治理' }, { label: 'Skill 治理' }],
+  '/connections/hosts': [{ label: '接入管理' }, { label: '主机' }],
+  '/connections/groups': [{ label: '接入管理' }, { label: '主机组' }],
+  '/connections/models': [{ label: '接入管理' }, { label: '模型服务' }],
+  '/system/protection': [{ label: '系统' }, { label: '防护设置' }],
+  '/system/notifications': [{ label: '系统' }, { label: '通知集成' }],
+  '/system/users': [{ label: '系统' }, { label: '用户权限' }],
+  '/system/status': [{ label: '系统' }, { label: '运行状态' }],
 }
 
 function useBreadcrumb() {
   const { pathname } = useLocation()
-  const skillMatch = pathname.match(/^\/reports\/skills\/([^/]+)$/)
+  const skillMatch = pathname.match(/^\/governance\/skills\/([^/]+)$/)
   const skillScanId = skillMatch ? decodeURIComponent(skillMatch[1]) : ''
   const { data: skillScan } = useQuery({
     queryKey: ['skill-scan', skillScanId],
@@ -107,23 +111,23 @@ function useBreadcrumb() {
     if (skillScanId) {
       const identity = skillScan ? `${skillScan.name} · ${skillScan.hash}` : `扫描 #${skillScanId}`
       return [
-        { label: '报告' },
-        { label: 'Skill 报告', to: '/reports/skills' },
+        { label: '治理' },
+        { label: 'Skill 治理', to: '/governance/skills' },
         { label: identity, title: identity },
       ]
     }
-    const auditMatch = pathname.match(/^\/audit\/sessions\/([^/]+)$/)
+    const auditMatch = pathname.match(/^\/sessions\/([^/]+)$/)
     if (auditMatch) {
       const sessionId = decodeURIComponent(auditMatch[1])
       return [
-        { label: '审计' },
-        { label: '会话审计', to: '/audit/sessions' },
+        { label: '追踪' },
+        { label: '会话审计', to: '/sessions' },
         { label: sessionId, title: sessionId },
       ]
     }
     return BREAD[pathname]
       || Object.entries(BREAD).find(([path]) => pathname.startsWith(path))?.[1]
-      || BREAD['/supervision/approvals']
+      || BREAD['/events']
   }, [pathname, skillScan, skillScanId])
 }
 
@@ -133,13 +137,19 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [noticeOpen, setNoticeOpen] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
-  const { connected } = useDash()
+  const { connected, protocolError } = useDash()
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const bc = useBreadcrumb()
   const canAdmin = !user?.role || user.role === 'admin'
-  const visibleGroups = NAV_GROUPS.filter((group) => group.id !== 'settings' || canAdmin)
+  const visibleGroups = NAV_GROUPS
+    .filter((group) => group.id !== 'connections' || canAdmin)
+    .map((group) => (
+      group.id === 'system' && !canAdmin
+        ? { ...group, firstTo: '/system/status', items: group.items.filter((item) => item.to === '/system/status') }
+        : group
+    ))
 
   useEffect(() => {
     const onResize = () => {
@@ -191,7 +201,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             </button>
           ) : (
             <>
-              <NavLink to="/supervision/approvals" className="flex min-w-0 flex-1 items-center gap-2.5">
+              <NavLink to="/events" className="flex min-w-0 flex-1 items-center gap-2.5">
                 <img src={brandLogo} alt="" className="h-7 w-7 shrink-0 rounded-md object-cover" />
                 <span className="truncate text-[15px] font-bold tracking-[-0.02em] text-text">AgentJudge</span>
               </NavLink>
@@ -210,7 +220,9 @@ export default function Layout({ children }: { children: ReactNode }) {
         <nav className="flex-1 overflow-y-auto px-2.5 py-3.5" aria-label="主导航">
           {visibleGroups.map((group, index) => {
             const visibleItems = group.items
-            const groupActive = pathname.startsWith(group.pathPrefix)
+            const groupActive = group.id === 'tracking'
+              ? pathname === '/events' || pathname.startsWith('/sessions')
+              : pathname.startsWith(group.pathPrefix)
             const groupCollapsed = navGroupsCollapsed[group.id]
 
             if (collapsed) {
@@ -275,9 +287,9 @@ export default function Layout({ children }: { children: ReactNode }) {
           <div className={`flex h-10 items-center rounded-full border border-sidebar-border bg-card px-3 ${collapsed ? 'justify-center px-0' : 'justify-between'}`}>
             <div className="flex min-w-0 items-center gap-2">
               <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-success' : 'bg-danger'}`} />
-              {!collapsed && <span className="truncate text-[11px] text-sidebar-text">{connected ? '系统运行正常' : '监管通道断开'}</span>}
+              {!collapsed && <span className="truncate text-[11px] text-sidebar-text">{protocolError ? '实时消息协议异常' : connected ? '实时通道已连接' : '实时通道断开'}</span>}
             </div>
-            {!collapsed && <span className="text-[9px] font-semibold tracking-[0.08em] text-sidebar-muted">ONLINE</span>}
+            {!collapsed && <span className="text-[9px] font-semibold tracking-[0.08em] text-sidebar-muted">{protocolError ? 'ERROR' : connected ? 'OPEN' : 'CLOSED'}</span>}
           </div>
         </div>
       </aside>
@@ -311,7 +323,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <span className="hidden max-w-32 truncate sm:inline">{user?.username || 'admin'}</span>
                 <Icon name="chevron-down" size={11} />
               </button>
-              {accountOpen && <div className="absolute right-0 top-10 w-52 rounded-md border border-border bg-card p-2 text-xs shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[10px] text-text-muted">{user?.role === 'auditor' ? '安全审计员' : '管理员'}</div></div>{canAdmin && <NavLink to="/settings/system" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与系统设置</NavLink>}<button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
+              {accountOpen && <div className="absolute right-0 top-10 w-52 rounded-md border border-border bg-card p-2 text-xs shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[10px] text-text-muted">{user?.role === 'auditor' ? '安全审计员' : '管理员'}</div></div>{canAdmin && <NavLink to="/system/users" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与权限</NavLink>}<button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
             </div>
           </div>
         </header>

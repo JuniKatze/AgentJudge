@@ -15,14 +15,13 @@ from datetime import datetime, timezone
 from log import get_logger
 
 _log = get_logger(__name__)
-from dataclasses import replace
-
 from audit.store import AuditStore
 from engine.repository import RulesStore
 from transport.cluster import ClusterManager
 from transport.hub import ViewerHub
 from skill.guard import GuardHit
 from .dataflow import DataFlowGuard, DataflowEdge
+from .skill_runtime import SkillSupervisionRuntime
 from engine.honeytokens import HoneytokenRegistry
 from .policy import ArbitrationContext, Policy
 from .decision import FinalDecision
@@ -33,9 +32,8 @@ from watcher.prompts import FAIL_SAFE_DECISION
 from watcher.decision import PreContext
 from watcher.tools import WatcherTools
 from engine.evaluator import RulesEngine
-from engine.safe_regex import (
-    RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
-)
+from engine.evaluator import RuleHit
+from engine.capabilities import DeniedResourceGuard, learned_selector
 from .session import SessionResolver
 from .cross_session import (
     CrossSessionRegistry,
@@ -46,11 +44,6 @@ from .cross_session import (
 )
 from engine.hidden_ascii import HiddenAsciiScanner
 from watcher.watcher import Watcher
-from skill.contract import SkillContract, extract_contract
-from skill.coexist import dangerous_pairs
-from skill.model import loaded_skill_from_files
-from skill.scanner import SkillScanner
-from setting.service import active_skills
 from time_budget import (
     WATCHER_OFFLINE_BUDGET_S,
 )
@@ -133,6 +126,7 @@ class ApprovalPipeline:
         self._audit = audit
         self._rules_store = rules_store
         self._scanner = HiddenAsciiScanner()
+        self._denied_resources = DeniedResourceGuard()
         self._dlp = dlp or DataFlowGuard()
         # 无人工审批：watcher 直接裁决，人工只做事后审计。不再保留 pending/窗口。
         self._timeout_events: dict[str, int] = {}
@@ -144,7 +138,6 @@ class ApprovalPipeline:
             "rules_disabled": set(), "rules_added": [],
         })
         # AgentJudge 运行时合约检查（可选）
-        self._skill_store = skill_store
         self._contract_guard = contract_guard
         self._history = history
         # 会话归属地基:把 approval_request 的 runId 还原成真实 sessionId。
@@ -157,19 +150,20 @@ class ApprovalPipeline:
         # 供 approval_request intent 缺失时回填。
         self._session_intents: dict[str, str] = {}
         self._cross_session = cross_session
-        # 已做过"组合泄密"共存检测的会话，避免每次调用重复预警
-        self._coexist_checked: set[str] = set()
         # 诱捕令牌注册表（可选），None 表示禁用，不影响现有行为
         self._honeytokens = honeytokens
-        # skill 同步体检用的静态扫描器（无状态）
-        self._skill_scanner = SkillScanner()
-        # 初次连接可能一次同步数十个 Skill。限制独立的静态体检/LLM 精修并发，
-        # 避免瞬间创建大量线程和模型请求，也不占用运行时审批的 Watcher 信号量。
-        self._skill_ingest_sem = asyncio.Semaphore(4)
+        self._skill_runtime = SkillSupervisionRuntime(
+            skill_store=skill_store,
+            contract_guard=contract_guard,
+            watcher=watcher,
+            audit=audit,
+            session_prompts=self._session_prompts,
+            host_prompts=self._host_prompts,
+            broadcast=self._broadcast,
+        )
         self._approval_store = approval_store
         # 实时广播脱敏:展示通道掩码,审计仍存原始事实。
         self._mask_broadcast = True
-        self._allowlist: list[dict] = []
         self._session_allow_enabled = False
         self._session_allows: "OrderedDict[tuple, None]" = OrderedDict()
         # 事件级版本号(统一事件权威状态):每次状态迁移单调递增,广播消息携带它,
@@ -196,7 +190,7 @@ class ApprovalPipeline:
         return row
 
     def _version_field(self, host_id: str, tool_call_id: str) -> dict:
-        """广播负载用的事件版本号;未持久化(或迁移失败)时省略,按旧式消息处理。"""
+        """广播负载用的事件版本号；尚未持久化时省略该字段。"""
         version = self._versions.get((host_id, tool_call_id))
         return {"version": version} if version else {}
 
@@ -395,26 +389,6 @@ class ApprovalPipeline:
                 host_id, session_id, args_text,
             )
 
-    def set_allowlist(self, entries: list[dict]) -> None:
-        from engine.learning import validate_pattern
-        cleaned = []
-        for entry in entries or []:
-            if not isinstance(entry, dict):
-                continue
-            tool = str(entry.get("tool") or "*")
-            pattern = str(entry.get("pattern") or "")
-            if not pattern:
-                continue
-            valid, _ = validate_pattern(pattern)
-            if not valid:
-                continue
-            cleaned.append({
-                "tool": tool,
-                "pattern": pattern,
-                "reason": str(entry.get("reason") or "")[:200],
-            })
-        self._allowlist = cleaned
-
     def set_session_allow(self, enabled: bool) -> None:
         self._session_allow_enabled = bool(enabled)
 
@@ -430,19 +404,6 @@ class ApprovalPipeline:
         if len(self._session_allows) > 5000:
             self._session_allows.popitem(last=False)
 
-    def _match_allowlist(self, tool_name: str, args_text: str) -> dict | None:
-        """免审白名单：确定性门全部放行后，命中即自动放行（不豁免规则/合约/DLP）。"""
-        for entry in self._allowlist:
-            selector = entry.get("tool") or "*"
-            if selector not in ("", "*", tool_name):
-                continue
-            try:
-                if search_with_timeout(compile_pattern(entry["pattern"]), args_text):
-                    return entry
-            except (RegexError, RegexMatchTimeout):
-                continue
-        return None
-
     def _mask_event(self, data: dict) -> dict:
         """广播前递归脱敏，包括列表文本和协议新增字段。"""
         if not self._mask_broadcast:
@@ -457,159 +418,38 @@ class ApprovalPipeline:
 
     # ── AgentJudge 合约辅助 ──────────────────────────────────────────────────────
 
-    async def _active_contracts(self, session_id: str, host_id: str | None = None) -> list:
-        """解析当前会话活跃的 SkillContract 列表。无 skill_store/contract_guard 时返回空列表。
-
-        approval_request 只带 runId、不带 sessionId，故按 runId 查系统提示词；
-        查不到再退回该 host 最近一次系统提示词（单 agent/host 场景下可靠）。
-        """
-        if self._skill_store is None or self._contract_guard is None:
-            return []
-        prompt = self._session_prompts.get(session_id, "")
-        if not prompt and host_id is not None:
-            prompt = self._host_prompts.get(host_id, "")
-        if not prompt:
-            return []
-        listed = self._skill_store.list()
-        if inspect.isawaitable(listed):
-            listed = await listed
-        known = [s["name"] for s in listed]
-        names = active_skills(prompt, known)
-        out = []
-        for n in names:
-            rec = self._skill_store.get(n)
-            if inspect.isawaitable(rec):
-                rec = await rec
-            if rec and rec.get("status") == "active":
-                out.append(SkillContract.from_dict(rec["contract"]))
-        return out
+    async def _active_contracts(
+        self, session_id: str, host_id: str | None = None,
+    ) -> list:
+        return await self._skill_runtime.active_contracts(session_id, host_id)
 
     async def _ingest_skill(self, host_id: str, data: dict) -> None:
-        """接收 agent pointer 同步来的 skill 文件 → 静态体检 + 抽契约 + 入库 + 通知前端。"""
-        if self._skill_store is None:
-            return
-        name = data.get("skill") or ""
-        files = data.get("files") or {}
-        if not name or not isinstance(files, dict):
-            return
-        try:
-            skill = loaded_skill_from_files(name, files)
-            # 重连时 Pointer 会重发清单；内容未变化则只刷新部署心跳，不重复扫描或调用 LLM。
-            existing = await self._skill_store.get(skill.name)
-            if existing and existing.get("hash") == skill.package_hash:
-                await self._skill_store.record_deployment(
-                    host_id, skill.name, skill.package_hash
-                )
-                risk = existing.get("risk") or "low"
-                contract = SkillContract.from_dict(existing["contract"])
-            else:
-                async with self._skill_ingest_sem:
-                    findings = self._skill_scanner.scan(skill)
-                    # 言端 LLM 精修:watcher 已配 DeepSeek 时注入其 complete 适配器,否则退回纯正则地板。
-                    # extract_contract 含 LLM 网络调用 → 整体挪进 to_thread,绝不阻塞事件循环。
-                    llm = self._watcher.complete if (self._watcher is not None and self._watcher.is_configured) else None
-                    # 契约整合器内部完成风险定级（加权 + 硬规则下限），risk 取 contract.risk
-                    contract = await asyncio.to_thread(extract_contract, skill, findings, llm)
-                    risk = contract.risk
-                    findings_dicts = [
-                        {"rule_id": f.rule_id, "category": f.category, "severity": f.severity,
-                         "message": f.message, "evidence": f.evidence, "where": f.where,
-                         "line": f.line, "confidence": f.confidence}
-                        for f in findings
-                    ]
-                    await self._skill_store.upsert(contract, findings_dicts, risk)
-                    await self._skill_store.record_deployment(
-                        host_id, contract.skill, contract.package_hash
-                    )
-        except Exception as e:
-            _log.info(f" skill 同步体检失败 {name!r}: {e!r}")
-            return
-        _log.info(f" skill_sync 已体检: {contract.skill} risk={risk} (host {host_id[:8]})")
-        await self._broadcast({
-            "type": "skill_synced", "skill": contract.skill,
-            "risk": risk, "status": "active", "hostId": host_id,
-            "packageHash": contract.package_hash,
-        })
+        await self._skill_runtime.ingest(host_id, data)
 
     async def _remove_skill_deployment(self, host_id: str, data: dict) -> None:
-        """Mark a Skill removed from one host without deleting scan history."""
-        if self._skill_store is None:
-            return
-        name = str(data.get("skill") or "").strip()
-        if not name:
-            return
-        await self._skill_store.mark_deployment_removed(host_id, name)
-        _log.info(f" skill_removed: {name} (host {host_id[:8]})")
-        await self._broadcast({
-            "type": "skill_removed", "skill": name, "hostId": host_id,
-        })
+        await self._skill_runtime.remove_deployment(host_id, data)
 
-    async def _maybe_warn_coexist(self, host_id: str, session_id: str, contracts: list, host_name: str, ts: str) -> None:
-        """组合泄密预警：活跃 skill 集合里若存在「一个读私有 + 另一个能外发」的危险配对，
-        会话级预警一次(非逐调用拦截——组合本身不等于已发生攻击，真外泄那刻由 DLP 门拦)。"""
-        if not session_id or session_id in self._coexist_checked:
-            return
-        self._coexist_checked.add(session_id)
-        if len(self._coexist_checked) > 2000:                 # 防无界增长
-            self._coexist_checked = set(list(self._coexist_checked)[-1000:])
-        for p in dangerous_pairs(contracts):
-            _log.info(f" 组合泄密预警: {p['a']} + {p['b']} (host {host_id[:8]})")
-            await self._broadcast({
-                "type": "coexist_warning", "hostId": host_id,
-                "a": p["a"], "b": p["b"], "risk": p["risk"], "reason": p["reason"],
-            })
-            if self._audit is not None:
-                try:
-                    await self._audit.note_alert(
-                        session_id, host_id, host_name, "coexist", "exfil_chain", p["reason"], ts)
-                except Exception as e:
-                    _log.info(f" coexist note_alert failed: {e!r}")
+    async def _maybe_warn_coexist(
+        self, host_id: str, session_id: str, contracts: list,
+        host_name: str, ts: str,
+    ) -> None:
+        await self._skill_runtime.warn_coexistence(
+            host_id, session_id, contracts, host_name, ts,
+        )
 
-    async def _emit_skill_violation(self, host_id, tool_call_id, ghit) -> None:
-        """广播 skill_violation 事件，通知前端合约违规详情。"""
-        await self._broadcast({
-            "type": "skill_violation",
-            "toolCallId": tool_call_id,
-            "hostId": host_id,
-            "kind": ghit.kind,
-            "rule": ghit.rule,
-            "skill": ghit.skill,
-            "reason": ghit.reason,
-            "evidence": ghit.evidence,
-            "action": ghit.action,
-        })
+    async def _emit_skill_violation(self, host_id, tool_call_id, hit) -> None:
+        await self._skill_runtime.emit_violation(host_id, tool_call_id, hit)
 
-    # ── 数据流边:归因 + 广播 + 存证 ────────────────────────────────────────────
     def _attribute_edge(self, edge: DataflowEdge, contracts: list) -> DataflowEdge:
-        """用静态契约把 source/sink 归到具体 skill(精确才点名,否则留空=会话级疑点)。
+        return self._skill_runtime.attribute_edge(edge, contracts)
 
-        - 单一活跃 skill:source/sink 同归它,cross_skill=False(同 skill 读又发,非组合泄密)。
-        - 多 skill:source 归到「读私有」的 skill、sink 归到「能外发」的 skill;
-          两者不同才标 cross_skill(真·组合泄密 A→B)。
-        """
-        if not contracts:
-            return edge
-        if len(contracts) == 1:
-            s = contracts[0].skill
-            return replace(edge, source_skill=s, sink_skill=s, cross_skill=False)
-        src = next((c.skill for c in contracts if (c.trifecta or {}).get("reads_private")), "")
-        snk = next((c.skill for c in contracts if (c.trifecta or {}).get("external_comms")), "")
-        return replace(edge, source_skill=src, sink_skill=snk,
-                       cross_skill=bool(src and snk and src != snk))
-
-    async def _emit_dataflow_edge(self, host_id: str, session_id: str, edge: DataflowEdge,
-                                  reliable: bool, ts: str) -> None:
-        """把一条数据流边广播给前端(画时间轴箭头)并写入审计存证(可回放)。"""
-        payload = {"type": "dataflow_edge", "hostId": host_id, "sessionId": session_id,
-                   "reliable": reliable, **edge.to_payload()}
-        await self._broadcast(payload)
-        if self._audit is not None:
-            try:
-                await self._audit.note_dataflow_edge(
-                                        session_id, host_id, edge.to_payload(), ts, reliable)
-            except Exception as e:
-                _log.info(f" dataflow_edge persist failed: {e!r}")
-
+    async def _emit_dataflow_edge(
+        self, host_id: str, session_id: str, edge: DataflowEdge,
+        reliable: bool, ts: str,
+    ) -> None:
+        await self._skill_runtime.emit_dataflow_edge(
+            host_id, session_id, edge, reliable, ts,
+        )
     def _record_timeout(self, kind: str, tool_call_id: str) -> None:
         self._timeout_events[kind] = self._timeout_events.get(kind, 0) + 1
         _log.warning(
@@ -1151,7 +991,18 @@ class ApprovalPipeline:
                 },
             })
 
-        hit = self._rules.check(tool_name, args, eff.get("rules_disabled"), eff.get("rules_added"))
+        prior_denial = self._denied_resources.check(session_id, tool_name, args)
+        hit = (
+            RuleHit(
+                rule_id=f"prior:{prior_denial.rule_id}", pattern=prior_denial.resource,
+                source="semantic", severity="high",
+                reason=f"同一资源的等价读取已被规则拒绝：{prior_denial.reason}",
+            )
+            if prior_denial is not None else
+            self._rules.check(
+                tool_name, args, eff.get("rules_disabled"), eff.get("rules_added"),
+            )
+        )
         if hit is not None:
             reason = f"[规则{'拦截' if hit.action == 'deny' else '复核'}] {hit.reason}"
             _log.info(f" RulesEngine {hit.action} rule={hit.rule_id} {tool_call_id[:8]}")
@@ -1172,6 +1023,9 @@ class ApprovalPipeline:
                     **self._version_field(host_id, tool_call_id),
                 })
             else:
+                self._denied_resources.remember(
+                    session_id, tool_name, args, hit.rule_id, hit.reason,
+                )
                 receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
                 await self._broadcast({
                     "type": "approval_resolved",
@@ -1293,43 +1147,12 @@ class ApprovalPipeline:
                 "reason": dlp_hit.reason,
             })
 
-        # 2.8) 会话级免审 + 免审白名单（管理员配置）：确定性门全部放行后自动放行。
-        #      不豁免规则/合约/DLP；放行记审计。
+        # 2.8) A repeated session decision is context only.  It never bypasses
+        #      Watcher: semantic intent may have changed even for identical args.
         session_key = (session_id, tool_name, args_text)
         session_allowed = (
             self._session_allow_enabled and session_key in self._session_allows
         )
-        allow_entry = self._match_allowlist(tool_name, args_text)
-        if allow_entry is not None:
-            reason = f"免审白名单：{allow_entry.get('reason') or allow_entry['pattern'][:80]}"
-            decided_by = "allowlist"
-            audit_ok = await self._audit_record({
-                **actx, "rule_hit": None,
-                "watcher_decision": None, "severity": "low", "confidence": None,
-                "watcher_reason": None, "watcher_reasoning": None,
-                "final_action": "allow", "final_reason": reason,
-                "decided_by": decided_by,
-            })
-            if not audit_ok:
-                reason = "审计存储不可用 — fail-closed 自动拒绝"
-                decided_by = "audit"
-            receipt = await self._deliver_decision(
-                host_id, tool_call_id, "allow" if audit_ok else "deny", reason
-            )
-            if audit_ok:
-                self._dlp.observe(session_id, tool_name, args_text, tool_call_id,
-                                  cfg=eff.get("dlp", {}))
-            await self._broadcast({
-                "type": "approval_resolved", "toolCallId": tool_call_id,
-                "hostId": host_id, "decision": "allow" if audit_ok else "deny", "reason": reason,
-                "auto": True, "decidedBy": decided_by,
-                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                "deliveryApplied": bool(receipt.get("applied")),
-                "deliveryReason": str(receipt.get("reason") or ""),
-                "durationMs": self._elapsed_ms(actx),
-                **self._version_field(host_id, tool_call_id),
-            })
-            return
         if session_allowed:
             # 会话免审不直接放行,只作为 PreContext 参考信号交给 watcher agent。
             precontext.session_allow = True
@@ -1442,7 +1265,7 @@ class ApprovalPipeline:
             pattern = llm_result.get("suggested_pattern")
             if isinstance(pattern, str) and pattern.strip():
                 await self._rules_store.enqueue_candidate(
-                    pattern, tool_name,
+                    pattern, learned_selector(tool_name, args),
                     llm_reason, float(analysis["confidence"] or 0),
                     llm_result.get("suggested_rule_type") or "", host_id,
                     eff.get("group_id", ""),

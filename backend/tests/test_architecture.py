@@ -3,7 +3,9 @@
 import ast
 from pathlib import Path
 import tomllib
+import pytest
 
+from api.contracts import ManualRule
 from setting.service import DEFAULT_CONFIG
 from supervision.approval_store import ApprovalState
 from supervision.policy import DEFAULT_POLICY
@@ -12,6 +14,7 @@ from time_budget import WATCHER_LIMITS
 
 BACKEND = Path(__file__).resolve().parents[1]
 REPOSITORY = BACKEND.parent
+pytestmark = pytest.mark.no_db
 
 
 def _lines(relative: str) -> int:
@@ -19,11 +22,53 @@ def _lines(relative: str) -> int:
 
 
 def test_core_files_stay_within_reviewable_size_budgets():
-    assert _lines("server.py") <= 2250
-    assert _lines("supervision/pipeline.py") <= 1900
+    assert _lines("server.py") <= 700
+    assert _lines("supervision/pipeline.py") <= 1700
+    assert _lines("supervision/skill_runtime.py") <= 260
+    assert _lines("api/audit.py") <= 260
+    assert _lines("api/auth.py") <= 500
+    assert _lines("api/providers.py") <= 300
+    assert _lines("api/rules.py") <= 220
+    assert _lines("api/runtime.py") <= 100
+    assert _lines("api/skills.py") <= 220
     assert _lines("supervision/policy.py") <= 350
     assert _lines("setting/service.py") <= 950
     assert _lines("audit/store.py") <= 1200
+
+
+def test_http_entrypoint_does_not_parse_untyped_json_bodies():
+    source = (BACKEND / "server.py").read_text()
+    assert "await request.json()" not in source
+    assert "_json_object" not in source
+
+
+def test_http_entrypoint_does_not_own_api_route_behavior():
+    source = (BACKEND / "server.py").read_text()
+    assert '@app.get("/api/' not in source
+    assert '@app.post("/api/' not in source
+    assert '@app.put("/api/' not in source
+    assert '@app.patch("/api/' not in source
+    assert '@app.delete("/api/' not in source
+    assert "@router." not in source
+
+
+def test_production_ledger_has_no_fake_data_switch():
+    source = (REPOSITORY / "frontend/src/pages/EventLedger.tsx").read_text()
+    assert "DEMO_EVENTS" not in source
+    assert "demoMode" not in source
+
+
+def test_schema_ddl_is_owned_only_by_forward_migrations():
+    allowed = {
+        BACKEND / "store" / "migrations.py",
+        BACKEND / "store" / "baseline.sql",
+    }
+    ddl_tokens = ("CREATE TABLE", "ALTER TABLE", "DROP TABLE")
+    for path in (*BACKEND.rglob("*.py"), *BACKEND.rglob("*.sql")):
+        if any(part in {".venv", "tests"} for part in path.parts) or path in allowed:
+            continue
+        source = path.read_text(encoding="utf-8")
+        assert not any(token in source for token in ddl_tokens), path
 
 
 def test_domain_packages_do_not_depend_on_http_entrypoint_or_presenters():
@@ -43,6 +88,11 @@ def test_runtime_policy_and_watcher_config_expose_only_real_tradeoffs():
     assert set(DEFAULT_POLICY) == {"maxAutoAllowSeverity", "minAllowConfidence"}
     assert set(WATCHER_LIMITS) == {"concurrency"}
     assert "timeout" not in DEFAULT_CONFIG["watcher"]
+
+
+def test_operator_rules_can_only_deny_or_request_deeper_inspection():
+    action_schema = ManualRule.model_json_schema()["properties"]["action"]
+    assert set(action_schema["enum"]) == {"deny", "inspect"}
 
 
 def test_approval_lifecycle_has_no_ack_pseudostate():

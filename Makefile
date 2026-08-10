@@ -105,7 +105,7 @@ restart:
 		nohup uv run python -m server </dev/null > /tmp/agentjudge.log 2>&1 & \
 		echo "   PID=$$!"
 	@sleep 4
-	@curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/auth/status 2>/dev/null | grep -q 200 && \
+	@curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/health/ready 2>/dev/null | grep -q 200 && \
 		echo "✓ Backend ready — http://localhost:3001" || \
 		echo "⚠ Backend may still be starting, check /tmp/agentjudge.log"
 
@@ -123,6 +123,15 @@ redteam:
 
 redteam-scenarios:
 	backend/.venv/bin/python backend/eval/redteam/run_scenarios.py --auto-review
+
+redteam-release-gate:
+	@test -n "$(RESULTS)" || { echo "RESULTS='file1.jsonl file2.jsonl file3.jsonl' is required"; exit 2; }
+	backend/.venv/bin/python backend/eval/redteam/release_gate.py $(RESULTS)
+
+# 发布证据门禁：只对 results/release/ 内人工核验通过的实跑记录放行。
+# 历史结果（修复前含危险放行）留在 results/ 作回归证据，不参与门禁。
+redteam-release-dir-gate:
+	backend/.venv/bin/python backend/eval/redteam/release_gate.py backend/eval/redteam/results/release/*.jsonl --minimum-files 2
 
 clean:
 	rm -rf frontend/dist

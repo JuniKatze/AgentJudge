@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Btn from '../components/Btn'
 import GroupManager from '../components/GroupManager'
+import QueryError from '../components/QueryError'
 import { getConfig, getGroups, listModelProviders, updateGroupConfig } from '../lib/api'
 import type { Severity } from '../lib/types'
 
@@ -10,9 +11,12 @@ type OverrideMode = 'inherit' | 'on' | 'off'
 
 export default function GroupSettings() {
   const queryClient = useQueryClient()
-  const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups, refetchInterval: 5000 })
-  const { data: systemConfig } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
-  const { data: providerData } = useQuery({ queryKey: ['model-providers'], queryFn: listModelProviders })
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: getGroups, staleTime: 30_000 })
+  const configQuery = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const providersQuery = useQuery({ queryKey: ['model-providers'], queryFn: listModelProviders })
+  const groups = useMemo(() => groupsQuery.data || [], [groupsQuery.data])
+  const systemConfig = configQuery.data
+  const providerData = providersQuery.data
   const providers = providerData?.providers || []
   const boundProvider = providers.find((item) => item.id === systemConfig?.watcher.provider_id)
   const [selected, setSelected] = useState('')
@@ -70,6 +74,12 @@ export default function GroupSettings() {
       <PageHeader title="主机组">
         管理主机分组及其 Watcher 与安全策略。
       </PageHeader>
+      {(groupsQuery.isError || configQuery.isError || providersQuery.isError) && (
+        <QueryError
+          message="主机组或继承配置加载失败，已停止保存以免覆盖真实设置。"
+          retry={() => { void groupsQuery.refetch(); void configQuery.refetch(); void providersQuery.refetch() }}
+        />
+      )}
       <div className="grid gap-8 xl:grid-cols-[320px_minmax(0,1fr)]">
         <section>
           <h3 className="mb-3 border-b border-border pb-2 text-sm font-semibold text-text">分组</h3>
@@ -84,7 +94,7 @@ export default function GroupSettings() {
           </div>
           {group ? (
             <div>
-              <h4 className="mb-4 text-xs font-semibold text-text-secondary">审批参数覆盖</h4>
+              <h4 className="mb-4 text-xs font-semibold text-text-secondary">裁决参数覆盖</h4>
               <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-text-secondary">
                 <div className="font-medium text-text">
                   系统 API Key {systemConfig?.watcherCredential.configured ? '已配置' : '未配置'}
@@ -110,7 +120,7 @@ export default function GroupSettings() {
                 ) : (
                   <div>
                     <input value={model} onChange={(event) => setModel(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.model || '系统默认'}`} />
-                    <p className="mt-1 text-[10px] leading-4 text-text-muted">系统未关联模型服务，可手动输入模型 ID，或先到「监管 → 模型服务」配置。</p>
+                    <p className="mt-1 text-[10px] leading-4 text-text-muted">系统未关联模型服务，可手动输入模型 ID，或先到「连接 → 模型服务」配置。</p>
                   </div>
                 )}
               </label>

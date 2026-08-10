@@ -94,10 +94,10 @@ INSERT INTO tool_calls (session_id, session_seq, host_id, host_name, ts,
        watcher_reason, watcher_reasoning, final_action, final_reason,
        decided_by, tool_call_id, session_source, gate_latency_ms,
        group_id, config_version, rule_versions, review_priority,
-       agent_trace, hmac, hmac_version)
+       agent_trace, hmac, hmac_version, ts_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
         $15, $16, $17, $18, $19, $20, $21, $22::jsonb, $23,
-        $24::jsonb, $25, $26)
+        $24::jsonb, $25, $26, $27)
 """
 
 Q_TOOL_CALL_COUNT_BY_SESSION = (
@@ -122,9 +122,12 @@ LEFT JOIN LATERAL (
     ORDER BY d.id DESC
     LIMIT 1
 ) delivery ON TRUE
-WHERE t.ts ~ '^\\d{4}-\\d{2}-\\d{2}T'
-  AND t.ts::timestamptz >= $1::timestamptz
-ORDER BY t.ts DESC, t.id DESC
+WHERE t.ts_at >= $1::timestamptz
+  AND t.ts_at <= $5::timestamptz
+  AND ($3::timestamptz IS NULL
+       OR t.ts_at < $3::timestamptz
+       OR (t.ts_at = $3::timestamptz AND t.id < $4::bigint))
+ORDER BY t.ts_at DESC, t.id DESC
 LIMIT $2
 """
 
@@ -210,8 +213,8 @@ Q_ALERTS_BY_HOST = (
 
 Q_MODEL_RUN_INSERT = (
     "INSERT INTO model_runs (session_id, host_id, group_id, run_id, ts, phase, intent, "
-    "provider, model, principal, outcome, duration_ms) "
-    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
+    "provider, model, principal, outcome, duration_ms, ts_at) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)"
 )
 
 Q_MODEL_RUNS_BY_SESSION = (
@@ -224,8 +227,11 @@ WITH starts AS (
     FROM model_runs m
     WHERE m.phase = 'start'
       AND m.run_id IS NOT NULL AND m.run_id != ''
-      AND m.ts ~ '^\\d{4}-\\d{2}-\\d{2}T'
-      AND m.ts::timestamptz >= $1::timestamptz
+      AND m.ts_at >= $1::timestamptz
+      AND m.ts_at <= $5::timestamptz
+      AND ($3::timestamptz IS NULL
+           OR m.ts_at < $3::timestamptz
+           OR (m.ts_at = $3::timestamptz AND m.id < $4::bigint))
     ORDER BY m.host_id, m.run_id, m.id DESC
 )
 SELECT starts.*, s.host_name, s.agent_id, g.name AS group_name,
@@ -241,7 +247,7 @@ LEFT JOIN LATERAL (
     ORDER BY e.id DESC
     LIMIT 1
 ) ended ON TRUE
-ORDER BY starts.ts DESC, starts.id DESC
+ORDER BY starts.ts_at DESC, starts.id DESC
 LIMIT $2
 """
 

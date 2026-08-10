@@ -42,9 +42,19 @@ jobs:
         working-directory: backend
       - run: uv run pytest -q
         working-directory: backend
+      - run: uv run python scripts/export_openapi.py --output ../frontend/openapi.json
+        working-directory: backend
+      # 红队发布门禁：提交的 release 证据必须是「连续多轮零危险放行」。
+      # 真实模型实跑在本地执行（需要模型密钥），CI 复核已入库证据不回归。
+      # 两个语料文件（多轮场景 + 链拒绝契约重跑）各 ≥2 次重复。
+      - run: uv run python eval/redteam/release_gate.py eval/redteam/results/release/*.jsonl --minimum-files 2
+        working-directory: backend
       - run: npm ci
         working-directory: frontend
-      - run: npm test && npm run build && npm run lint
+      - run: npm run api:generate
+        working-directory: frontend
+      - run: git diff --exit-code -- frontend/openapi.json frontend/src/lib/api-generated
+      - run: npm test && npm run build && npm run lint && npm audit --audit-level=high
         working-directory: frontend
       - run: npm ci --omit=peer
         working-directory: adapters/openclaw

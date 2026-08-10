@@ -146,14 +146,14 @@ def build_review_message(cfg: dict, items: list[dict]) -> dict:
             f"[AgentJudge] 待复核 · {_PRIORITY_LABELS.get(priority, priority)}"
             f" · {host} · {tool}"
         )
-        review_url = f"{base_url}/supervision/approvals?review={quote(item.get('tool_call_id') or '')}"
+        review_url = f"{base_url}/events?review={quote(item.get('tool_call_id') or '')}"
     else:
         priorities = sorted({
             str(item.get("priority") or "routine") for item in items
         }, key=lambda p: ("critical", "urgent", "routine").index(p) if p in ("critical", "urgent", "routine") else 9)
         labels = "、".join(_PRIORITY_LABELS.get(p, p) for p in priorities)
         subject = f"[AgentJudge] 待复核摘要 · {len(items)} 条 · {labels}"
-        review_url = f"{base_url}/supervision/approvals"
+        review_url = f"{base_url}/events"
 
     lines = []
     for item in items:

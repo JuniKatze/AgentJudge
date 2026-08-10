@@ -1,4 +1,4 @@
-"""Tests for SkillStore — Part 1 of Task A4+A5.
+"""Tests for SkillStore persistence and deployment projections.
 
 使用 PostgreSQL async store。
 """

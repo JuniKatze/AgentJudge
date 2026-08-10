@@ -1,9 +1,10 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 import { getHosts, addHost, updateHost, deleteHost, connectHost, disconnectHost, getGroups } from '../lib/api'
 import type { Host, AgentGroup } from '../lib/types'
 import StatusDot from '../components/StatusDot'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
+import { useDialogFocus } from '../lib/dialog'
 
 export default function HostList() {
  const [hosts, setHosts] = useState<Host[]>([])
@@ -15,14 +16,44 @@ export default function HostList() {
  const [form, setForm] = useState({ name: '', address: '', token: '', group_id: '' })
  const [editingId, setEditingId] = useState<string | null>(null)
  const [error, setError] = useState('')
+ const [loading, setLoading] = useState(true)
+ const [busy, setBusy] = useState(false)
  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+ const modalRef = useRef<HTMLDivElement>(null)
+ useDialogFocus(modalRef, modal, () => setModal(false), busy)
 
- const refresh = useCallback(() => {
-  getHosts().then(setHosts).catch(() => setError('获取主机列表失败'))
+ const refresh = useCallback(async () => {
+  setLoading(true)
+  try {
+   setHosts(await getHosts())
+   setError('')
+  } catch (cause) {
+   setError(cause instanceof Error ? cause.message : '获取主机列表失败')
+  } finally {
+   setLoading(false)
+  }
  }, [])
 
- useEffect(() => { refresh() }, [refresh])
- useEffect(() => { getGroups().then(setGroups).catch(() => {}) }, [])
+ useEffect(() => { void refresh() }, [refresh])
+ useEffect(() => {
+  getGroups().then(setGroups).catch((cause) => {
+   setError(cause instanceof Error ? cause.message : '获取主机组失败')
+  })
+ }, [])
+
+ const runBatch = async (
+  label: string,
+  operation: (id: string) => Promise<unknown>,
+  ids: string[] = [...selectedIds],
+ ) => {
+  if (busy) return
+  setBusy(true)
+  const results = await Promise.allSettled(ids.map(operation))
+  const failed = results.filter((result) => result.status === 'rejected').length
+  setBusy(false)
+  await refresh()
+  if (failed) setError(`${label}有 ${failed} 台失败；其余主机已完成`)
+ }
 
  const getGroupName = (host: Host) => {
   if (!host.group_id) return '—'
@@ -54,35 +85,23 @@ export default function HostList() {
  }
 
  const batchConnect = async () => {
-  for (const id of selectedIds) {
-   try { await connectHost(id) } catch { /* continue */ }
-  }
-  refresh()
+  await runBatch('批量连接', connectHost)
  }
 
  const batchDisconnect = async () => {
-  for (const id of selectedIds) {
-   try { await disconnectHost(id) } catch { /* continue */ }
-  }
-  refresh()
+  await runBatch('批量断开', disconnectHost)
  }
 
  const batchDelete = async () => {
   if (!confirm(`确定删除选中的 ${selectedIds.size} 台主机？`)) return
-  for (const id of selectedIds) {
-   try { await deleteHost(id) } catch { /* continue */ }
-  }
+  await runBatch('批量删除', deleteHost)
   setSelectedIds(new Set())
-  refresh()
  }
 
  const batchSetGroup = async (groupId: string) => {
   if (!groupId) return
-  for (const id of selectedIds) {
-   try { await updateHost(id, { group_id: groupId }) } catch { /* continue */ }
-  }
+  await runBatch('批量分组', (id) => updateHost(id, { group_id: groupId }))
   setSelectedIds(new Set())
-  refresh()
  }
 
  const filtered = hosts.filter(h => {
@@ -118,7 +137,7 @@ export default function HostList() {
     await addHost(form.name, form.address, form.token, form.group_id || undefined)
    }
    setModal(false)
-   refresh()
+   await refresh()
   } catch (e) {
    setError(`保存失败: ${e instanceof Error ? e.message : e}`)
   }
@@ -128,7 +147,7 @@ export default function HostList() {
   if (!confirm('确定删除该主机？')) return
   try {
    await deleteHost(id)
-   refresh()
+   await refresh()
   } catch { setError('删除失败') }
  }
 
@@ -183,8 +202,9 @@ export default function HostList() {
    </div>
 
    {error && (
-    <div className="mb-3 rounded-md border border-danger/20 bg-signal-red/5 px-3 py-2 text-xs text-signal-red">
-     {error}
+    <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-md border border-danger/20 bg-signal-red/5 px-3 py-2 text-xs text-signal-red">
+     <span>{error}</span>
+     <button type="button" onClick={() => void refresh()} className="shrink-0 font-semibold text-primary">重新加载</button>
     </div>
    )}
 
@@ -194,18 +214,21 @@ export default function HostList() {
      <span className="text-xs font-semibold text-primary">已选择 {selectedIds.size} 台</span>
      <button
       onClick={batchConnect}
+      disabled={busy}
       className="rounded-md border border-accent/30 px-3 py-1 text-xs font-medium text-primary transition-all duration-200 hover:bg-accent/10"
      >
       批量连接
      </button>
      <button
       onClick={batchDisconnect}
+      disabled={busy}
       className="rounded-md border border-warning/30 px-3 py-1 text-xs font-medium text-signal-amber transition-all duration-200 hover:bg-signal-amber/10"
      >
       批量断开
      </button>
      <button
       onClick={batchDelete}
+      disabled={busy}
       className="rounded-md border border-danger/30 px-3 py-1 text-xs font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
      >
       批量删除
@@ -240,6 +263,7 @@ export default function HostList() {
           }
          }}
          onChange={toggleSelectAll}
+         aria-label="选择当前筛选中的全部主机"
          className="rounded border-border text-primary focus:ring-primary/20"
         />
        </th>
@@ -251,7 +275,9 @@ export default function HostList() {
       </tr>
      </thead>
      <tbody>
-      {filtered.length === 0 ? (
+      {loading ? (
+       <tr><td colSpan={6} className="px-3 py-12 text-center text-xs text-text-secondary">正在加载主机…</td></tr>
+      ) : filtered.length === 0 ? (
        <tr>
         <td colSpan={6} className="px-3 py-12 text-center">
          <div className="mx-auto mb-2.5 flex h-10 w-10 items-center justify-center rounded-lg bg-accent-soft text-primary">
@@ -270,6 +296,7 @@ export default function HostList() {
            type="checkbox"
            checked={selectedIds.has(h.id)}
            onChange={() => toggleSelect(h.id)}
+           aria-label={`选择主机 ${h.name}`}
            className="rounded border-border text-primary focus:ring-primary/20"
           />
          </td>
@@ -281,14 +308,14 @@ export default function HostList() {
           <div className="flex items-center justify-end gap-1.5">
            {h.status === 'connected' ? (
             <button
-             onClick={() => disconnectHost(h.id).then(refresh)}
+             onClick={() => runBatch('断开', disconnectHost, [h.id])}
              className="rounded border border-warning/30 px-2 py-1 text-[11px] font-medium text-signal-amber transition-all duration-200 hover:bg-signal-amber/10"
             >
              断开
             </button>
            ) : (
             <button
-             onClick={() => connectHost(h.id).then(refresh)}
+             onClick={() => runBatch('连接', connectHost, [h.id])}
              className="rounded border border-accent/30 px-2 py-1 text-[11px] font-medium text-primary transition-all duration-200 hover:bg-accent/10"
             >
              连接
@@ -317,17 +344,23 @@ export default function HostList() {
 
    {/* Register/Edit Modal */}
    {modal && (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 glass" onClick={() => setModal(false)}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 glass" onClick={() => { if (!busy) setModal(false) }}>
      <div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="host-dialog-title"
+      tabIndex={-1}
       className="w-full max-w-md animate-slide-up rounded-lg border border-border bg-surface-1 p-5 shadow-xl"
       onClick={e => e.stopPropagation()}
      >
-      <h3 className="mb-4 text-base font-semibold text-text">{editingId ? '编辑主机' : '注册主机'}</h3>
+      <h3 id="host-dialog-title" className="mb-4 text-base font-semibold text-text">{editingId ? '编辑主机' : '注册主机'}</h3>
       <div className="space-y-3.5">
        <div>
         <label className="block text-xs font-medium text-text-secondary mb-1.5">名称</label>
         <input
          type="text"
+         autoFocus
          value={form.name}
          onChange={e => setForm({ ...form, name: e.target.value })}
          placeholder="prod-agent-1"
@@ -339,7 +372,7 @@ export default function HostList() {
        <div>
         <label className="block text-xs font-medium text-text-secondary mb-1.5">地址</label>
         <input
-         type="text"
+         type="url"
          value={form.address}
          onChange={e => setForm({ ...form, address: e.target.value })}
          placeholder="wss://agent.example.com:443/pointer"
@@ -366,7 +399,8 @@ export default function HostList() {
        <div>
         <label className="block text-xs font-medium text-text-secondary mb-1.5">Token</label>
         <input
-         type="text"
+         type="password"
+         autoComplete="new-password"
          value={form.token}
          onChange={e => setForm({ ...form, token: e.target.value })}
          placeholder={editingId ? '留空则保留现有令牌' : '认证令牌'}
@@ -378,6 +412,7 @@ export default function HostList() {
       </div>
       <div className="mt-5 flex items-center justify-end gap-2">
        <button
+        disabled={busy}
         onClick={() => setModal(false)}
         className="rounded-md border border-border bg-surface-1 px-3.5 py-2 text-sm font-medium text-text-secondary
               transition-all duration-200 hover:border-border-strong hover:text-text"
@@ -385,6 +420,7 @@ export default function HostList() {
         取消
        </button>
        <button
+        disabled={busy}
         onClick={save}
         className="rounded-md bg-primary px-3.5 py-2 text-sm font-medium text-root
               transition-all duration-200 hover:bg-primary-hover "

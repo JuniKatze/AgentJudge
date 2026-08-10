@@ -122,7 +122,7 @@ def test_serializable_context_removes_process_local_values():
 
 
 async def test_deliver_decision_reports_conflict_ack():
-    """D2③: Pointer ACK 报告不同终态(conflict)时必须记为冲突,
+    """Pointer ACK 报告不同终态时必须记为冲突，
     终态迁移到 closed 且 delivery_status='conflict',而不是伪装成已应用。"""
     store = ApprovalStateStore()
     await store.init()

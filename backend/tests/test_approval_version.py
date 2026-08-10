@@ -130,10 +130,16 @@ async def test_events_projection_exposes_version():
     row = await store.transition("host-p", "call-p", "evaluating")
 
     class _Audit:
-        async def recent_tool_events(self, since, limit=2000):
+        async def recent_tool_events(
+            self, since, limit=2000, *, connection=None, before=None, until=None,
+        ):
+            assert connection is not None
             return []
 
-        async def recent_model_events(self, since, limit=2000):
+        async def recent_model_events(
+            self, since, limit=2000, *, connection=None, before=None, until=None,
+        ):
+            assert connection is not None
             return []
 
     had_audit = hasattr(server._state, "audit")
@@ -156,7 +162,7 @@ async def test_events_projection_exposes_version():
         else:
             delattr(server._state, "approval_store")
 
-    events = json.loads(resp.body)["events"]
+    events = resp["events"]
     projections = [e for e in events if e.get("type") == "approval_projection"]
     assert len(projections) == 1
     assert projections[0]["version"] == row["version"]
@@ -190,7 +196,7 @@ async def test_approval_history_exposes_structured_reviews():
             else:
                 delattr(server._state, name)
 
-    payload = json.loads(response.body)
+    payload = response if isinstance(response, dict) else json.loads(response.body)
     assert payload["history"][0]["state"] == "evaluating"
     assert payload["reviews"][0]["reviewer"] == "user-1"
     assert payload["reviews"][0]["stage"] == "first"

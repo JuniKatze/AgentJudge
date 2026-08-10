@@ -40,8 +40,44 @@ async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     assert json.loads(stored)["policy"]["minAllowConfidence"] == 0.75
 
 
-async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
-    """断链回归:前端提交的 v2 policy 键必须穿过 update_bundle →
+async def test_stale_dashboard_bundle_is_rejected_without_mutation(config):
+    from setting.service import ConfigVersionConflict
+
+    stale = config.version
+    await config.update_bundle({"dlp": {"enabled": False}}, expected_version=stale)
+    current = config.version
+    with pytest.raises(ConfigVersionConflict):
+        await config.update_bundle(
+            {"dlp": {"enabled": True}}, expected_version=stale,
+        )
+    assert config.version == current
+    assert config.dlp()["enabled"] is False
+
+
+async def test_config_and_credentials_share_one_transaction(config):
+    from setting.credentials import CredentialStore
+
+    credentials = CredentialStore()
+    await credentials.init()
+    before = config.version
+
+    async def failing_hook(conn):
+        await credentials.set_many_on_connection(
+            conn, {"atomic-test-key": "must-not-survive"}, "test",
+        )
+        raise RuntimeError("simulated config persistence failure")
+
+    with pytest.raises(RuntimeError, match="simulated"):
+        await config.update_bundle(
+            {"dlp": {"enabled": False}}, expected_version=before,
+            transaction_hook=failing_hook,
+        )
+    assert config.version == before
+    assert await credentials.get("atomic-test-key") == ""
+
+
+async def test_dashboard_policy_keys_reach_runtime_policy(config):
+    """前端提交的 policy 键必须穿过 update_bundle →
     config_store.policy() → Policy.configure 全程生效。"""
     from supervision.policy import Policy
 
@@ -55,7 +91,7 @@ async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
             "fallbackPriority": "urgent",
             "minDenyHighSeverityPriority": "routine",
         },
-    }, actor="test-operator", reason="m2-chain")
+    }, actor="test-operator", reason="policy-runtime-regression")
 
     stored = config.policy()
     policy = Policy(stored)
@@ -75,7 +111,7 @@ async def test_dashboard_v2_policy_keys_reach_runtime_policy(config):
 
 
 async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
-    """M6 契约：备用模型顺序可持久化，去重、排除主模型并限制数量。"""
+    """备用模型顺序可持久化，去重、排除主模型并限制数量。"""
     await config.update_bundle({
         "watcher": {
             "enabled": True, "model": "primary",
@@ -86,7 +122,7 @@ async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
 
 
 async def test_watcher_credential_name_persisted(config):
-    """M14.3-1：Provider 凭据名随配置持久化，重启后仍能选中。"""
+    """Provider 凭据名随配置持久化，重启后仍能选中。"""
     await config.update_bundle({
         "watcher": {"model": "m", "credential": "provider-b-key"},
     }, actor="test-operator", reason="credential-name")
@@ -94,7 +130,7 @@ async def test_watcher_credential_name_persisted(config):
 
 
 async def test_notify_config_persists_and_masks_secrets(config):
-    """M8 契约：通知配置可持久化，密码/webhook 在查询时掩码。"""
+    """通知配置可持久化，密码/webhook 在查询时掩码。"""
     await config.update_bundle({
         "notify": {
             "enabled": True,

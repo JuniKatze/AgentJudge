@@ -29,4 +29,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "slow: 慢速测试（语料评估/超时/端到端），开发时用 -m 'not slow' 跳过",
+    "no_db: 纯单元测试，不初始化或清理 PostgreSQL",
 ]

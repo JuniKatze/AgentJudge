@@ -177,6 +177,7 @@ class ModelProviderStore:
         self, provider_id: str, *, name: str | None = None,
         api_format: str | None = None, base_url: str | None = None,
         api_key: str | None = None, enabled: bool | None = None,
+        expected_version: int | None = None,
         actor: str = "system",
     ) -> dict | None:
         from setting.credentials import is_masked
@@ -192,16 +193,20 @@ class ModelProviderStore:
         pool = await get_pool()
         async with pool.acquire() as conn:
             try:
-                await conn.execute(
+                result = await conn.execute(
                     "UPDATE model_providers SET name=$2, api_format=$3, base_url=$4, "
-                    "enabled=$5, version=version+1, updated_at=NOW() WHERE id=$1",
+                    "enabled=$5, version=version+1, updated_at=NOW() WHERE id=$1 "
+                    "AND ($6::integer IS NULL OR version=$6)",
                     provider_id, next_name, next_format, next_base,
-                    True if enabled is None else bool(enabled),
+                    existing["enabled"] if enabled is None else bool(enabled),
+                    expected_version,
                 )
             except Exception as exc:
                 if "unique" in str(exc).lower():
                     raise ValueError("模型服务名称已存在") from exc
                 raise
+        if expected_version is not None and result.endswith("0"):
+            raise ValueError("模型服务已被其他管理员修改，请刷新后重试")
         if api_key and str(api_key).strip() and not is_masked(str(api_key)):
             _validate_api_key(str(api_key))
             await self._credentials.set(
@@ -287,3 +292,36 @@ async def resolve_watcher_runtime(
     out["apiFormat"] = provider["api_format"]
     out["apiKey"] = key
     return out
+
+
+def build_model_client_mapping(providers: list[dict]) -> dict[str, dict]:
+    """Build collision-safe provider/model references for Watcher fallbacks.
+
+    Every model is addressable as ``provider_id::model_id``.  A legacy bare
+    model id is retained only when it is globally unambiguous.
+    """
+    mapping: dict[str, dict] = {}
+    bare: dict[str, list[dict]] = {}
+    for provider in providers:
+        if not provider.get("enabled", True):
+            continue
+        provider_id = str(provider.get("id") or "")
+        for model in provider.get("models", []):
+            model_id = str(model.get("id") or "").strip()
+            if not provider_id or not model_id:
+                continue
+            info = {
+                "base_url": provider.get("base_url") or "",
+                "api_format": provider.get("api_format") or "openai",
+                "api_key": provider.get("api_key") or "",
+                "model": model_id,
+                "provider_id": provider_id,
+            }
+            mapping[f"{provider_id}::{model_id}"] = info
+            bare.setdefault(model_id, []).append(info)
+    for model_id, candidates in bare.items():
+        if len(candidates) == 1:
+            mapping[model_id] = candidates[0]
+        else:
+            mapping[model_id] = {"ambiguous": True, "model": model_id}
+    return mapping

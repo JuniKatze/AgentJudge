@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 
 
 class ApprovalState(StrEnum):
@@ -37,43 +37,6 @@ _ALLOWED_TRANSITIONS = {
     },
 }
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS approval_states (
-    host_id        TEXT NOT NULL,
-    tool_call_id   TEXT NOT NULL,
-    state          TEXT NOT NULL,
-    version        BIGINT NOT NULL DEFAULT 1,
-    context        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    request_event  JSONB NOT NULL DEFAULT '{}'::jsonb,
-    rule           JSONB NOT NULL DEFAULT '{}'::jsonb,
-    outcome        TEXT NOT NULL DEFAULT '',
-    decided_by     TEXT NOT NULL DEFAULT '',
-    reason         TEXT NOT NULL DEFAULT '',
-    decision_id    TEXT NOT NULL DEFAULT '',
-    delivery_status TEXT NOT NULL DEFAULT '',
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (host_id, tool_call_id)
-);
-CREATE INDEX IF NOT EXISTS idx_approval_states_open
-ON approval_states(state, updated_at DESC);
-
-CREATE TABLE IF NOT EXISTS approval_state_changes (
-    id             BIGSERIAL PRIMARY KEY,
-    host_id        TEXT NOT NULL,
-    tool_call_id   TEXT NOT NULL,
-    from_state     TEXT NOT NULL DEFAULT '',
-    to_state       TEXT NOT NULL,
-    version        BIGINT NOT NULL,
-    actor          TEXT NOT NULL DEFAULT '',
-    reason         TEXT NOT NULL DEFAULT '',
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_approval_state_changes_call
-ON approval_state_changes(host_id, tool_call_id, id);
-"""
-
-
 def _json(value: Any) -> str:
     return json.dumps(value or {}, ensure_ascii=False, default=str)
 
@@ -89,9 +52,7 @@ def serializable_context(context: dict | None) -> dict:
 
 class ApprovalStateStore:
     async def init(self) -> None:
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
+        await require_tables("approval_states", "approval_state_changes")
 
     async def reserve(
         self, host_id: str, tool_call_id: str, *,
@@ -216,19 +177,54 @@ class ApprovalStateStore:
             )
         return [self._normalise(dict(row)) for row in rows]
 
-    async def list(self, state: str = "", limit: int = 200) -> list[dict]:
-        pool = await get_pool()
-        async with pool.acquire() as conn:
+    async def list(
+        self, state: str = "", limit: int = 200, *, connection=None,
+    ) -> list[dict]:
+        limit = max(1, min(2000, int(limit)))
+
+        async def fetch(conn):
             if state:
-                rows = await conn.fetch(
+                return await conn.fetch(
                     "SELECT * FROM approval_states WHERE state=$1 ORDER BY updated_at DESC LIMIT $2",
-                    state, max(1, min(2000, int(limit))),
+                    state, limit,
                 )
-            else:
-                rows = await conn.fetch(
-                    "SELECT * FROM approval_states ORDER BY updated_at DESC LIMIT $1",
-                    max(1, min(2000, int(limit))),
-                )
+            return await conn.fetch(
+                "SELECT * FROM approval_states ORDER BY updated_at DESC LIMIT $1",
+                limit,
+            )
+
+        if connection is not None:
+            rows = await fetch(connection)
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await fetch(conn)
+        return [self._normalise(dict(row)) for row in rows]
+
+    async def list_open(
+        self, since: datetime, *, until: datetime | None = None,
+        before: tuple[datetime, int] | None = None,
+        limit: int = 500, connection=None,
+    ) -> list[dict]:
+        """Return the small in-flight set; terminal facts come from audit."""
+        async def fetch(conn):
+            return await conn.fetch(
+                "SELECT * FROM approval_states "
+                "WHERE state=ANY($1::text[]) AND created_at >= $2 AND created_at <= $3 "
+                "AND ($4::timestamptz IS NULL OR created_at < $4 "
+                "  OR (created_at = $4 AND ledger_id < $5)) "
+                "ORDER BY created_at DESC, ledger_id DESC LIMIT $6",
+                list(OPEN_STATES), since, until or datetime.now(timezone.utc),
+                before[0] if before else None, before[1] if before else 0,
+                max(1, min(int(limit), 5000)),
+            )
+
+        if connection is not None:
+            rows = await fetch(connection)
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await fetch(conn)
         return [self._normalise(dict(row)) for row in rows]
 
     async def state_counts(self) -> dict[str, int]:

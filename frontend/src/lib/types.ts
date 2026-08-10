@@ -16,7 +16,7 @@ export interface Host {
   token?: string
   enabled: boolean
   group_id?: string
-  status?: string // from WS host_status
+  status?: string | null // from API/WS host_status
 }
 
 export type ConnState = 'connected' | 'connecting' | 'failed' | 'unconnected'
@@ -333,31 +333,20 @@ export interface WatcherConfig {
   enabled: boolean
   baseUrl: string
   apiKey: string
-  apiFormat: string
+  apiFormat: 'openai' | 'anthropic'
   model: string
   concurrency: number
   fallback_models?: string[]
   provider_id?: string
-  provider?: { id: string; name: string; configured: boolean }
+  credential?: string
+  provider?: { id: string; name: string; configured: boolean } | null
 }
 
 export interface WatcherLimits {
   concurrency: { min: number; max: number; default: number }
 }
 
-export interface ModelProvider {
-  id: string
-  name: string
-  api_format: 'openai' | 'anthropic'
-  base_url: string
-  models: Array<{ id: string; name: string }>
-  models_fetched_at: string
-  enabled: boolean
-  version: number
-  credential_configured: boolean
-  created_at: string
-  updated_at: string
-}
+export type ModelProvider = import('./api-generated').ProviderView
 
 export interface WatcherDiagnosticsEntry {
   id: string
@@ -441,7 +430,6 @@ export interface WatcherCredentialMeta {
 }
 
 export interface OpsConfig {
-  allowlist?: Array<{ tool: string; pattern: string; reason: string }>
   sessionAllow?: boolean
 }
 
@@ -555,6 +543,7 @@ export interface IntegrityResult {
   verified: number
   brokenAt: number | null
   reason?: string
+  externalAnchored: boolean
 }
 
 export interface AuditBlock {

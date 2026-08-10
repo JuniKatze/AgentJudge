@@ -12,6 +12,10 @@ RUN npm run build
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.11.18 /uv /uvx /bin/
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
+
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -31,5 +35,5 @@ WORKDIR /opt/agentjudge/backend
 
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s --retries=3 \
-  CMD ["/opt/agentjudge/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3001/api/auth/status', timeout=2)"]
-CMD ["/opt/agentjudge/backend/.venv/bin/python", "-m", "server"]
+  CMD ["/opt/agentjudge/backend/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3001/health/ready', timeout=2)"]
+CMD ["/opt/agentjudge/backend/.venv/bin/python", "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "3001"]
