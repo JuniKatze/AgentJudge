@@ -12,7 +12,7 @@ import {
   testModelProvider,
   updateModelProvider,
 } from '../../lib/api'
-import type { ModelProvider } from '../../lib/types'
+import type { ProviderView as ModelProvider } from '../../lib/api-generated'
 import { useDialogFocus } from '../../lib/dialog'
 import { toast } from '../../lib/toast-store'
 

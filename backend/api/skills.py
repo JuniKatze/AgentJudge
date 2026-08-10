@@ -5,12 +5,21 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import SkillScanRequest
+
+
+from .skills_models import (
+    DeploymentListView, RevisionApproveView, RevisionView,
+    SkillDiff, SkillListView, SkillRecord, SkillScan,
+    SkillVersionListView,
+)
 
 
 class SkillsBoundary:
@@ -151,14 +160,25 @@ class SkillsBoundary:
     def register(self, app: FastAPI, require_auth, require_admin) -> None:
         router = APIRouter(dependencies=[Depends(require_auth)])
         admin = [Depends(require_admin)]
-        router.add_api_route("/api/skills/scan", self.scan, methods=["POST"], tags=["Skills"], dependencies=admin)
-        router.add_api_route("/api/skills", self.list, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/scans/{scan_id}", self.scan_detail, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/scans/{scan_id}/diff/{other_id}", self.scan_diff, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/deployments", self.deployments, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/revisions", self.revisions, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/revisions/{skill}/approve", self.approve_revision, methods=["POST"], tags=["Skills"], dependencies=admin)
-        router.add_api_route("/api/skills/revisions/{skill}/reject", self.reject_revision, methods=["POST"], tags=["Skills"], status_code=204, dependencies=admin)
-        router.add_api_route("/api/skills/{name}/versions", self.versions, methods=["GET"], tags=["Skills"])
-        router.add_api_route("/api/skills/{name}", self.get, methods=["GET"], tags=["Skills"])
+        router.add_api_route("/api/skills/scan", self.scan, methods=["POST"], tags=["Skills"],
+                             dependencies=admin, response_model=SkillRecord)
+        router.add_api_route("/api/skills", self.list, methods=["GET"], tags=["Skills"],
+                             response_model=SkillListView)
+        router.add_api_route("/api/skills/scans/{scan_id}", self.scan_detail, methods=["GET"],
+                             tags=["Skills"], response_model=SkillScan)
+        router.add_api_route("/api/skills/scans/{scan_id}/diff/{other_id}", self.scan_diff,
+                             methods=["GET"], tags=["Skills"], response_model=SkillDiff)
+        router.add_api_route("/api/skills/deployments", self.deployments, methods=["GET"],
+                             tags=["Skills"], response_model=DeploymentListView)
+        router.add_api_route("/api/skills/revisions", self.revisions, methods=["GET"],
+                             tags=["Skills"], response_model=RevisionView)
+        router.add_api_route("/api/skills/revisions/{skill}/approve", self.approve_revision,
+                             methods=["POST"], tags=["Skills"], dependencies=admin,
+                             response_model=RevisionApproveView)
+        router.add_api_route("/api/skills/revisions/{skill}/reject", self.reject_revision,
+                             methods=["POST"], tags=["Skills"], status_code=204, dependencies=admin)
+        router.add_api_route("/api/skills/{name}/versions", self.versions, methods=["GET"],
+                             tags=["Skills"], response_model=SkillVersionListView)
+        router.add_api_route("/api/skills/{name}", self.get, methods=["GET"], tags=["Skills"],
+                             response_model=SkillRecord)
         app.include_router(router)

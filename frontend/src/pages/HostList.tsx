@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { getHosts, addHost, updateHost, deleteHost, connectHost, disconnectHost, getGroups } from '../lib/api'
-import type { Host, AgentGroup } from '../lib/types'
+import type { HostView as Host, GroupView as AgentGroup } from '../lib/api-generated'
 import PageHeader from '../components/PageHeader'
 import { HostToolbar } from '../components/hosts/toolbar'
 import { BatchActionBar } from '../components/hosts/batch-bar'
@@ -114,7 +114,8 @@ export default function HostList() {
  }
 
  const openEdit = (h: Host) => {
-  setForm({ name: h.name, address: h.address, token: h.token || '', group_id: h.group_id || '' })
+  // 连接令牌只写不读（后端从不回传），编辑时需重新录入。
+  setForm({ name: h.name, address: h.address, token: '', group_id: h.group_id || '' })
   setEditingId(h.id)
   setError('')
   setModal(true)

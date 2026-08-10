@@ -16,6 +16,7 @@ import asyncpg
 from log import get_logger
 from store.pg import get_pool, require_tables
 from . import queries_pg as Q
+from .queries_pg import AUTOMATED_DECIDERS_SET as _AUTOMATED_DECIDERS_SET
 
 _log = get_logger(__name__)
 
@@ -1124,14 +1125,28 @@ class AuditStore:
         return [dict(row) for row in rows]
 
     async def session_detail(self, session_id: str) -> dict | None:
-        """A session plus its ordered tool-call timeline."""
+        """A session plus its ordered tool-call timeline.
+
+        The session summary carries the same decision counts as the list
+        projection, so the detail page and the list page read one shape.
+        """
         pool = await get_pool()
         async with pool.acquire() as conn:
             srow = await conn.fetchrow(Q.Q_SESSION_BY_ID, session_id)
             if srow is None:
                 return None
-            calls = await conn.fetch(Q.Q_TOOL_CALLS_BY_SESSION, session_id)
-        return {"session": dict(srow), "calls": [dict(c) for c in calls]}
+            calls = [dict(c) for c in await conn.fetch(
+                Q.Q_TOOL_CALLS_BY_SESSION, session_id,
+            )]
+        session = dict(srow)
+        session["tool_total"] = len(calls)
+        session["denied"] = sum(1 for c in calls if c.get("final_action") == "deny")
+        session["allowed"] = sum(1 for c in calls if c.get("final_action") == "allow")
+        session["escalated"] = sum(
+            1 for c in calls
+            if str(c.get("decided_by") or "") not in _AUTOMATED_DECIDERS_SET
+        )
+        return {"session": session, "calls": calls}
 
     async def recent_blocks(self, limit: int = 50, host_id: str | None = None) -> list[dict]:
         """Most recently blocked/escalated tool calls (newest first)."""

@@ -4,7 +4,7 @@ import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
 import Btn from '../components/Btn'
 import { getGroups, getHosts, trialRun } from '../lib/api'
-import type { TrialLayer, TrialRunResult } from '../lib/types'
+import type { TrialLayer, TrialResultView as TrialRunResult } from '../lib/api-generated'
 import { toast } from '../lib/toast-store'
 
 const VERDICT_META: Record<string, { label: string; className: string }> = {
@@ -243,15 +243,15 @@ export default function TrialRun() {
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs leading-5 text-text-secondary md:grid-cols-3">
                   <p>主机组：{result.effective_config.group_name || '（默认/全局）'}</p>
                   <p>DLP：{result.effective_config.dlp_enabled ? '开启' : '关闭'}</p>
-                  <p>Watcher：{result.effective_config.watcher.enabled ? '启用' : '停用'}{result.effective_config.watcher.model ? ` · ${result.effective_config.watcher.model}` : ''}</p>
-                  <p>生效规则：{result.effective_config.active_rules.length} 条</p>
-                  <p>影子规则：{result.effective_config.shadow_rules.length} 条</p>
+                  <p>Watcher：{result.effective_config.watcher?.enabled ? '启用' : '停用'}{result.effective_config.watcher?.model ? ` · ${result.effective_config.watcher.model}` : ''}</p>
+                  <p>生效规则：{(result.effective_config.active_rules || []).length} 条</p>
+                  <p>影子规则：{(result.effective_config.shadow_rules || []).length} 条</p>
                 </div>
-                {result.effective_config.active_rules.length > 0 && (
+                {(result.effective_config.active_rules || []).length > 0 && (
                   <details className="mt-2">
                     <summary className="cursor-pointer text-[11px] text-text-muted hover:text-accent">查看生效规则清单</summary>
                     <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
-                      {result.effective_config.active_rules.map((rule) => (
+                      {(result.effective_config.active_rules || []).map((rule) => (
                         <p key={rule.id} className="break-all font-mono text-[11px] leading-5 text-text-secondary">
                           {rule.pattern} <span className="text-text-muted">({rule.action} · {rule.source}{rule.version != null ? ` v${rule.version}` : ''})</span>
                         </p>

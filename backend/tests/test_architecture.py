@@ -34,6 +34,11 @@ def test_core_files_stay_within_reviewable_size_budgets():
     assert _lines("supervision/policy.py") <= 350
     assert _lines("setting/service.py") <= 950
     assert _lines("audit/store.py") <= 1200
+    # 响应契约文件（前端 codegen 唯一来源）同样受可审阅预算约束。
+    assert _lines("api/audit_models.py") <= 350
+    assert _lines("api/rules_models.py") <= 300
+    assert _lines("api/skills_models.py") <= 420
+    assert _lines("api/runtime_models.py") <= 200
 
 
 def test_http_entrypoint_does_not_parse_untyped_json_bodies():

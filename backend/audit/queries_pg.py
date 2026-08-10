@@ -31,6 +31,10 @@ _AUTOMATED_DECIDERS = (
     "'honeytoken','pipeline_error','shadow','unknown'"
 )
 
+AUTOMATED_DECIDERS_SET = frozenset(
+    name.strip("'") for name in _AUTOMATED_DECIDERS.split(",") if name.strip()
+)
+
 Q_SESSION_UPSERT = """
 INSERT INTO sessions (session_id, host_id, host_name, agent_id,
        system_prompt, started_at, ended_at)

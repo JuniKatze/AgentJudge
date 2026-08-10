@@ -5,7 +5,8 @@ import Icon from '../../components/Icon'
 import QueryError from '../../components/QueryError'
 import { getConfig, listModelProviders, putSystemConfig } from '../../lib/api'
 import { toast } from '../../lib/toast-store'
-import type { DlpConfig, ModelProvider, OpsConfig, PolicyConfig, WatcherConfig } from '../../lib/types'
+import type { DlpView as DlpConfig, OpsView as OpsConfig, PolicyView as PolicyConfig, WatcherView as WatcherConfig } from '../../lib/api-generated'
+import type { ProviderView as ModelProvider } from '../../lib/api-generated'
 import { Field } from './shared'
 
 const watcherDefaults: WatcherConfig = {

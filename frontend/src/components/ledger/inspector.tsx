@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import Icon from '../Icon'
 import { object, formatTime, severity, command, group, actor, source, priorityLabel, type EventItem, type ToolEvent } from './shared'
 import { DecisionBadge, ReviewBadge, Risk } from './badges'
-import type { ReviewItem } from '../../lib/types'
+import type { LedgerReview as ReviewItem } from '../../lib/api-generated'
 import { toast } from '../../lib/toast-store'
 
 function InspectorSection({ title, children }: { title: string; children: React.ReactNode }) {

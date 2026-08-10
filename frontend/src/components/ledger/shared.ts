@@ -1,5 +1,6 @@
 import type { EventItem, ToolEvent } from '../../lib/store'
-import type { ReviewItem, ReviewPriority } from '../../lib/types'
+import type { ReviewPriority } from '../../lib/types'
+import type { LedgerReview as ReviewItem } from '../../lib/api-generated'
 
 export const SEVERITY_TEXT: Record<string, string> = { critical: '严重', high: '高危', medium: '中危', low: '低危' }
 export const PRIORITY_TEXT: Record<ReviewPriority, string> = {

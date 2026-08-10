@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react'
 import Btn from '../Btn'
 import Icon from '../Icon'
 import { useDialogFocus } from '../../lib/dialog'
-import type { ManualRuleInput, Severity } from '../../lib/types'
+import type { Severity } from '../../lib/types'
+import type { ManualRule as ManualRuleInput } from '../../lib/api-generated'
 import { actionLabel } from './constants'
 
 const emptyRule: ManualRuleInput = {
@@ -42,7 +43,7 @@ export function CreateRuleDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!form.pattern.trim() || !form.reason.trim() || !form.group_id) return
-    onCreate({ ...form, source_tool: form.source_tool.trim() || '*' })
+    onCreate({ ...form, source_tool: (form.source_tool || '').trim() || '*' })
   }
 
   return (

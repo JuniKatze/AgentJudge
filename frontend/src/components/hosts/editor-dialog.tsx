@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 import { useDialogFocus } from '../../lib/dialog'
-import type { AgentGroup } from '../../lib/types'
+import type { GroupView as AgentGroup } from '../../lib/api-generated'
 
 export type HostForm = { name: string; address: string; token: string; group_id: string }
 

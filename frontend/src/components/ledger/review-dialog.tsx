@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useDialogFocus } from '../../lib/dialog'
 import { priorityLabel } from './shared'
-import type { ReviewItem } from '../../lib/types'
+import type { LedgerReview as ReviewItem } from '../../lib/api-generated'
 
 export function ReviewDialog({ review, resolution, note, resolving, onResolution, onNote, onClose, onSubmit }: { review: ReviewItem; resolution: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule'; note: string; resolving: boolean; onResolution: (value: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule') => void; onNote: (value: string) => void; onClose: () => void; onSubmit: () => void }) {
   const dialogRef = useRef<HTMLDivElement>(null)

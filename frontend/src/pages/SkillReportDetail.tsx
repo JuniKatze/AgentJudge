@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import SkillVersionHistory from '../components/SkillVersionHistory'
 import { getSkillScan } from '../lib/api'
-import type { SkillCapability, SkillContract, SkillDicvItem } from '../lib/types'
+import type { SkillCapability, SkillContract, SkillDicvItem } from '../lib/api-generated'
 
 const RISK_ORDER: Record<string, number> = { low: 0, medium: 1, high: 2, critical: 3 }
 const RISK_META: Record<string, { label: string; className: string; bg: string }> = {
@@ -74,11 +74,17 @@ function TokenList({ values, empty }: { values: string[]; empty: string }) {
 }
 
 function CapabilityEvidence({ capability }: { capability: SkillCapability }) {
-  const evidence = capability.evidence || { file: '', line: 0, code: '' }
+  const raw = capability.evidence || {}
+  const evidence = {
+    file: typeof raw.file === 'string' ? raw.file : '',
+    line: typeof raw.line === 'number' ? raw.line : 0,
+    code: typeof raw.code === 'string' ? raw.code : '',
+  }
+  const type = capability.type || ''
   return (
     <div className="grid gap-2 py-3 md:grid-cols-[130px_minmax(0,1fr)_100px] md:items-start">
       <div>
-        <div className="text-xs font-semibold text-text">{CAPABILITY_LABELS[capability.type] || capability.type}</div>
+        <div className="text-xs font-semibold text-text">{CAPABILITY_LABELS[type] || type}</div>
         <div className="mt-1 text-[10px] text-text-muted">{capability.certainty === 'confirmed' ? '已确认' : '不确定'} · {Math.round((capability.confidence || 0) * 100)}%</div>
       </div>
       <div className="min-w-0">
@@ -91,7 +97,7 @@ function CapabilityEvidence({ capability }: { capability: SkillCapability }) {
 }
 
 function DicvRow({ item }: { item: SkillDicvItem }) {
-  const status = DICV_STATUS[item.status] || { label: item.status, className: 'text-text-secondary' }
+  const status = DICV_STATUS[item.status || ''] || { label: item.status || '', className: 'text-text-secondary' }
   return (
     <div className="grid gap-2 py-3 md:grid-cols-[120px_150px_minmax(0,1fr)] md:items-start">
       <span className="font-mono text-xs text-text">{item.capability}</span>
@@ -131,17 +137,17 @@ export default function SkillReportDetail() {
   const weightedBand = contract.risk_detail?.formula_band || formulaBand(weightedScore)
   const floorApplied = Boolean(contract.risk_detail?.floor_band)
     && (RISK_ORDER[contract.risk_detail?.floor_band || ''] || 0) > (RISK_ORDER[weightedBand] || 0)
-    || (RISK_ORDER[scan.risk] || 0) > (RISK_ORDER[weightedBand] || 0)
-  const riskMeta = RISK_META[scan.risk] || { label: scan.risk, className: 'text-text', bg: 'bg-bg-subtle' }
+    || (RISK_ORDER[scan.risk || 'low'] || 0) > (RISK_ORDER[weightedBand] || 0)
+  const riskMeta = RISK_META[scan.risk || 'low'] || { label: scan.risk || 'low', className: 'text-text', bg: 'bg-bg-subtle' }
   const hasCodeEvidence = contract.analysis?.mode
     ? contract.analysis.mode === 'code-backed'
-    : capabilities.length > 0 || scan.findings.some((finding) => finding.where && finding.where !== 'SKILL.md')
+    : capabilities.length > 0 || (scan.findings || []).some((finding) => finding.where && finding.where !== 'SKILL.md')
   const activeRiskDimensions = RISK_DIMENSIONS.filter((item) => (subscores[item.key] || 0) > 0)
 
   return (
     <div className="p-5 md:p-7" data-testid="page-skill-report-detail">
       <Link to="/governance/skills" className="mb-5 inline-flex text-xs text-text-secondary transition-colors hover:text-accent">← 返回 Skill 治理</Link>
-      <PageHeader title={scan.name} meta={`扫描 #${scan.scan_id} · 扫描器 v${scan.scanner_version}`}>
+      <PageHeader title={scan.name || ''} meta={`扫描 #${scan.scan_id} · 扫描器 v${scan.scanner_version || ''}`}>
         解释本版本为什么被定为 {riskMeta.label}，并区分文档声明、包内代码证据和运行时约束。
       </PageHeader>
 
@@ -150,7 +156,7 @@ export default function SkillReportDetail() {
           ['风险等级', riskMeta.label, riskMeta.className],
           ['分析证据', hasCodeEvidence ? '包含代码证据' : '以声明为主', hasCodeEvidence ? 'text-text' : 'text-signal-amber'],
           ['实际能力', `${capabilities.length} 条`, 'text-text'],
-          ['部署主机', `${scan.deployments.length} 台`, 'text-text'],
+          ['部署主机', `${(scan.deployments || []).length} 台`, 'text-text'],
         ].map(([label, value, tone]) => (
           <div key={label} className="bg-surface-1 px-5 py-4">
             <div className="text-[10px] tracking-wider text-text-muted">{label}</div>
@@ -193,7 +199,7 @@ export default function SkillReportDetail() {
             </div>
             {contract.risk_detail?.floor_reasons?.length ? (
               <div className="mt-3 space-y-1.5">
-                {contract.risk_detail.floor_reasons.map((reason) => <div key={reason.id} className="flex items-center justify-between gap-3 text-[11px]"><span className="text-text-secondary">{reason.label}</span><span className="shrink-0 font-medium text-signal-red">最低 {RISK_META[reason.band]?.label || reason.band}</span></div>)}
+                {contract.risk_detail.floor_reasons.map((reason) => <div key={reason.id} className="flex items-center justify-between gap-3 text-[11px]"><span className="text-text-secondary">{reason.label}</span><span className="shrink-0 font-medium text-signal-red">最低 {RISK_META[reason.band || '']?.label || reason.band || ''}</span></div>)}
               </div>
             ) : null}
           </Section>
@@ -235,8 +241,8 @@ export default function SkillReportDetail() {
             {contract.cannot.length ? <div className="divide-y divide-border border-y border-border">{contract.cannot.map((item, index) => <div key={`${item.rule}-${index}`} className="grid gap-2 py-3 text-xs md:grid-cols-[minmax(0,1fr)_90px_110px]"><span className="font-mono text-text">{item.rule}</span><span className="text-text-secondary">{item.action === 'block' ? '阻断' : '复核'}</span><span className="text-text-muted">{VERIFIABILITY[item.verifiability || ''] || item.verifiability || '未分级'}</span></div>)}</div> : <EmptyEvidence>未生成禁止规则。这表示扫描器没有从当前声明和风险面合成 Cannot 条目，不代表系统对该 Skill 不设任何全局策略。</EmptyEvidence>}
           </Section>
 
-          <Section title="静态扫描发现" note={`${scan.findings.length} 条`}>
-            {scan.findings.length ? <div className="divide-y divide-border border-y border-border">{scan.findings.map((finding, index) => <div key={`${finding.rule_id}-${index}`} className="py-4"><div className="flex items-start justify-between gap-3"><div><span className="text-sm font-semibold text-text">{finding.message}</span><span className="ml-2 font-mono text-[10px] text-text-muted">{finding.rule_id}</span></div><span className="shrink-0 text-[10px] uppercase text-signal-red">{finding.severity}</span></div><p className="mt-2 break-all font-mono text-[11px] leading-5 text-text-secondary">{finding.evidence}</p><div className="mt-1 text-[10px] text-text-muted">{finding.where}{finding.line ? `:${finding.line}` : ''}</div></div>)}</div> : <EmptyEvidence>确定性静态规则未命中危险内容。</EmptyEvidence>}
+          <Section title="静态扫描发现" note={`${(scan.findings || []).length} 条`}>
+            {(scan.findings || []).length ? <div className="divide-y divide-border border-y border-border">{(scan.findings || []).map((finding, index) => <div key={`${finding.rule_id}-${index}`} className="py-4"><div className="flex items-start justify-between gap-3"><div><span className="text-sm font-semibold text-text">{finding.message}</span><span className="ml-2 font-mono text-[10px] text-text-muted">{finding.rule_id}</span></div><span className="shrink-0 text-[10px] uppercase text-signal-red">{finding.severity}</span></div><p className="mt-2 break-all font-mono text-[11px] leading-5 text-text-secondary">{finding.evidence}</p><div className="mt-1 text-[10px] text-text-muted">{finding.where}{finding.line ? `:${finding.line}` : ''}</div></div>)}</div> : <EmptyEvidence>确定性静态规则未命中危险内容。</EmptyEvidence>}
           </Section>
 
           {(taints.length > 0 || recommendations.length > 0) && (
@@ -255,14 +261,14 @@ export default function SkillReportDetail() {
           <Section title="报告标识">
             <dl className="space-y-3 text-xs">
               <div><dt className="text-[10px] text-text-muted">内容哈希</dt><dd className="mt-1 break-all font-mono leading-5 text-text-secondary">{scan.hash}</dd></div>
-              <div><dt className="text-[10px] text-text-muted">扫描时间</dt><dd className="mt-1 text-text-secondary">{new Date(scan.scanned_at).toLocaleString('zh-CN')}</dd></div>
+              <div><dt className="text-[10px] text-text-muted">扫描时间</dt><dd className="mt-1 text-text-secondary">{new Date(scan.scanned_at || '').toLocaleString('zh-CN')}</dd></div>
               <div><dt className="text-[10px] text-text-muted">报告状态</dt><dd className="mt-1 text-text-secondary">{scan.status}</dd></div>
             </dl>
           </Section>
           <Section title="部署范围">
             <div className="divide-y divide-border border-y border-border">
-              {scan.deployments.map((deployment) => <div key={deployment.host_id} className="py-3"><div className="break-all font-mono text-xs text-text">{deployment.host_id}</div><div className="mt-1 text-[11px] text-text-secondary">{deployment.status} · {new Date(deployment.last_seen_at).toLocaleString('zh-CN')}</div></div>)}
-              {!scan.deployments.length && <div className="py-8 text-xs text-text-secondary">尚未关联部署主机</div>}
+              {(scan.deployments || []).map((deployment) => <div key={deployment.host_id} className="py-3"><div className="break-all font-mono text-xs text-text">{deployment.host_id}</div><div className="mt-1 text-[11px] text-text-secondary">{deployment.status} · {new Date(deployment.last_seen_at || '').toLocaleString('zh-CN')}</div></div>)}
+              {!(scan.deployments || []).length && <div className="py-8 text-xs text-text-secondary">尚未关联部署主机</div>}
             </div>
           </Section>
         </aside>

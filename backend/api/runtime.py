@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any, Literal
+
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
 
 from .contracts import TrialRequest
+
+
+from .runtime_models import SelfCheckView, TrialResultView
 
 
 class RuntimeBoundary:
@@ -50,10 +56,10 @@ class RuntimeBoundary:
         router = APIRouter(dependencies=[Depends(require_auth)])
         router.add_api_route(
             "/api/trial-run", self.trial_run, methods=["POST"], tags=["Trial"],
-            dependencies=[Depends(require_admin)],
+            dependencies=[Depends(require_admin)], response_model=TrialResultView,
         )
         router.add_api_route(
             "/api/system/self-check", self.self_check,
-            methods=["GET"], tags=["System"],
+            methods=["GET"], tags=["System"], response_model=SelfCheckView,
         )
         app.include_router(router)

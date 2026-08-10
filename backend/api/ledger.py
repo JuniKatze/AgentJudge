@@ -28,8 +28,24 @@ _MAX_PAGE_SIZE = 500
 _SOURCE_RANK = {"approval": 4, "tool": 3, "api": 2}
 
 
+class AgentTraceStep(BaseModel):
+    """One watcher reasoning step persisted on the review item."""
+
+    model_config = ConfigDict(extra="allow")
+
+    iteration: int = 0
+    role: str = ""
+    content: str = ""
+    detail: Any = None
+
+
 class LedgerEvent(BaseModel):
-    """Stable event fields; protocol additions remain forward-compatible."""
+    """Stable event fields; protocol additions remain forward-compatible.
+
+    The declared fields mirror what audit/store emits for both tool and api
+    events, so the generated client never has to guess through an index
+    signature which fields a real event carries.
+    """
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -52,10 +68,27 @@ class LedgerEvent(BaseModel):
     run_id: str | None = Field(default=None, alias="runId")
     provider: str | None = None
     model: str | None = None
+    # tool-event fields emitted by audit/store.recent_tool_events
+    session_source: str = Field(default="", alias="sessionSource")
+    analysis: dict[str, Any] | None = None
+    rule: dict[str, Any] | None = None
+    rule_hit: str = Field(default="", alias="ruleHit")
+    config_version: str = Field(default="", alias="configVersion")
+    rule_versions: list[Any] = Field(default_factory=list, alias="ruleVersions")
+    auto: bool | None = None
+    duration_ms: int | None = Field(default=None, alias="durationMs")
+    delivery_acknowledged: bool | None = Field(
+        default=None, alias="deliveryAcknowledged",
+    )
+    delivery_applied: bool | None = Field(default=None, alias="deliveryApplied")
+    delivery_reason: str = Field(default="", alias="deliveryReason")
+    # api-event fields
+    intent: str | None = None
+    outcome: str | None = None
 
 
 class LedgerReview(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
 
     id: int
     tool_call_id: str
@@ -67,7 +100,7 @@ class LedgerReview(BaseModel):
     reason: str
     severity: str
     confidence: float
-    agent_trace: list[Any]
+    agent_trace: list[AgentTraceStep]
     precontext: dict[str, Any]
     created_at: str
     due_at: str

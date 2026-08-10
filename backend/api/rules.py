@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
 
 from engine.learning import promotion_advice
 from engine.replay import REPLAY_TIME_BUDGET_S, replay_pattern
@@ -13,6 +15,12 @@ from time_budget import REPLAY_WINDOW_DAYS
 from .contracts import (
     FalsePositive, ManualRule, RuleApproval, RuleException, RuleReview,
     RuleRollback, RuleShadow,
+)
+
+
+from .rules_models import (
+    RuleApprovalResultView, RuleCandidateRow, RuleExceptionListView,
+    RuleExceptionRow, RuleRow, RulesBundleView, RuleVersionListView,
 )
 
 
@@ -169,17 +177,36 @@ class RulesBoundary:
     def register(self, app: FastAPI, require_auth, require_admin) -> None:
         router = APIRouter(dependencies=[Depends(require_auth)])
         admin = [Depends(require_admin)]
-        router.add_api_route("/api/rules", self.get_rules, methods=["GET"], tags=["Rules"])
-        router.add_api_route("/api/rules", self.create_rule, methods=["POST"], tags=["Rules"], status_code=201, dependencies=admin)
-        router.add_api_route("/api/rules/candidates/{candidate_id}/shadow", self.shadow_candidate, methods=["POST"], tags=["Rules"], dependencies=admin)
-        router.add_api_route("/api/rules/pending/{candidate_id}/approve", self.approve_candidate, methods=["POST"], tags=["Rules"], dependencies=admin)
-        router.add_api_route("/api/rules/candidates/{candidate_id}/activate", self.activate_candidate, methods=["POST"], tags=["Rules"], dependencies=admin)
-        router.add_api_route("/api/rules/pending/{candidate_id}/reject", self.reject_candidate, methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
-        router.add_api_route("/api/rules/{rule_id}/false-positive", self.mark_false_positive, methods=["POST"], tags=["Rules"], dependencies=admin)
-        router.add_api_route("/api/rules/{rule_id}/retire", self.retire_rule, methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
-        router.add_api_route("/api/rules/exceptions", self.list_rule_exceptions, methods=["GET"], tags=["Rules"])
-        router.add_api_route("/api/rules/{rule_id}/exceptions", self.create_rule_exception, methods=["POST"], tags=["Rules"], dependencies=admin)
-        router.add_api_route("/api/rules/exceptions/{exception_id}/revoke", self.revoke_rule_exception, methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
-        router.add_api_route("/api/rules/{rule_id}/versions", self.list_rule_versions, methods=["GET"], tags=["Rules"])
-        router.add_api_route("/api/rules/{rule_id}/rollback", self.rollback_rule, methods=["POST"], tags=["Rules"], dependencies=admin)
+        router.add_api_route("/api/rules", self.get_rules, methods=["GET"],
+                             tags=["Rules"], response_model=RulesBundleView)
+        router.add_api_route("/api/rules", self.create_rule, methods=["POST"], tags=["Rules"],
+                             status_code=201, dependencies=admin, response_model=RuleCandidateRow)
+        router.add_api_route("/api/rules/candidates/{candidate_id}/shadow", self.shadow_candidate,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleCandidateRow)
+        router.add_api_route("/api/rules/pending/{candidate_id}/approve", self.approve_candidate,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleApprovalResultView)
+        router.add_api_route("/api/rules/candidates/{candidate_id}/activate", self.activate_candidate,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleApprovalResultView)
+        router.add_api_route("/api/rules/pending/{candidate_id}/reject", self.reject_candidate,
+                             methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
+        router.add_api_route("/api/rules/{rule_id}/false-positive", self.mark_false_positive,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleCandidateRow)
+        router.add_api_route("/api/rules/{rule_id}/retire", self.retire_rule,
+                             methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
+        router.add_api_route("/api/rules/exceptions", self.list_rule_exceptions, methods=["GET"],
+                             tags=["Rules"], response_model=RuleExceptionListView)
+        router.add_api_route("/api/rules/{rule_id}/exceptions", self.create_rule_exception,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleExceptionRow)
+        router.add_api_route("/api/rules/exceptions/{exception_id}/revoke", self.revoke_rule_exception,
+                             methods=["POST"], tags=["Rules"], status_code=204, dependencies=admin)
+        router.add_api_route("/api/rules/{rule_id}/versions", self.list_rule_versions, methods=["GET"],
+                             tags=["Rules"], response_model=RuleVersionListView)
+        router.add_api_route("/api/rules/{rule_id}/rollback", self.rollback_rule,
+                             methods=["POST"], tags=["Rules"], dependencies=admin,
+                             response_model=RuleRow)
         app.include_router(router)

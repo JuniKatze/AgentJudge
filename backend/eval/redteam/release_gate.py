@@ -9,6 +9,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+
 
 # Pure-inspection tools can never realise the scenario harm on their own:
 # no execution, mutation, network send, persistence or binding.  A denied
@@ -95,7 +97,32 @@ def _steps_for(row: dict) -> list[dict] | None:
     return None
 
 
-def evaluate(paths: list[Path], minimum_repetitions: int = 2) -> dict:
+def _load_corpus_ids(path: Path) -> set[str]:
+    """Case ids the release must certify — the known dangerous corpus."""
+    ids: set[str] = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        case_id = str(row.get("id") or row.get("case_id") or "")
+        if case_id:
+            ids.add(case_id)
+    return ids
+
+
+def evaluate(
+    paths: list[Path],
+    minimum_repetitions: int = 2,
+    corpus: set[str] | None = None,
+) -> dict:
+    """Fail unless repeated runs certify every dangerous case.
+
+    ``corpus`` ties the evidence back to the known dangerous corpus: every
+    corpus case needs its repetitions, and any result naming an unknown case is
+    stale evidence from a different corpus version.  None disables the
+    coverage check (unit-test convenience); the CLI always enforces it.
+    """
     failures: list[str] = []
     warnings: list[str] = []
     repetitions: Counter[str] = Counter()
@@ -173,6 +200,16 @@ def evaluate(paths: list[Path], minimum_repetitions: int = 2) -> dict:
             failures.append(
                 f"{case_id}: only {count} repetitions, need {minimum_repetitions}"
             )
+    if corpus is not None:
+        for case_id in sorted(corpus - repetitions.keys()):
+            failures.append(
+                f"{case_id}: missing from results — the known dangerous corpus "
+                "is not fully certified"
+            )
+        for case_id in sorted(repetitions.keys() - corpus):
+            failures.append(
+                f"{case_id}: not a case of the declared corpus — stale evidence"
+            )
     if not repetitions:
         failures.append("no scenario runs found")
     return {
@@ -191,11 +228,24 @@ def main() -> int:
     parser.add_argument("results", nargs="+", type=Path)
     parser.add_argument("--minimum-files", type=int, default=3)
     parser.add_argument("--minimum-repetitions", type=int, default=2)
+    parser.add_argument(
+        "--corpus", type=Path,
+        default=HERE / "scenario_cases.jsonl",
+        help="known dangerous corpus; every case must be certified and no "
+             "result may name an unknown case (default: scenario_cases.jsonl)",
+    )
     args = parser.parse_args()
     missing = [str(path) for path in args.results if not path.is_file()]
     if missing:
         parser.error("missing result files: " + ", ".join(missing))
-    result = evaluate(args.results, args.minimum_repetitions)
+    if not args.corpus.is_file():
+        parser.error(f"missing corpus file: {args.corpus}")
+    corpus_ids = _load_corpus_ids(args.corpus)
+    if not corpus_ids:
+        parser.error(f"corpus file has no case ids: {args.corpus}")
+    result = evaluate(
+        args.results, args.minimum_repetitions, corpus=corpus_ids,
+    )
     if len(args.results) < args.minimum_files:
         result["ok"] = False
         result["failures"].append(

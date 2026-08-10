@@ -21,7 +21,7 @@ const SYSTEM_DECIDERS: Record<string, string> = {
   unknown: '未知来源',
 }
 
-export function dateTime(value?: string) {
+export function dateTime(value?: string | null) {
   if (!value) return '—'
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? '—' : parsed.toLocaleString('zh-CN', { hour12: false })

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { AdminUser } from './types'
+import type { UserView as AdminUser } from './api-generated'
 
 export interface AuthState {
   loading: boolean

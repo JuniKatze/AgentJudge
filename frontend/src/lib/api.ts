@@ -1,37 +1,53 @@
 import type {
-  Stats,
-  AuditSessionSummary,
-  AuditSessionDetail,
-  EvalResult,
-  AuditAlert,
-  RuleHit,
-  TimeBucket,
-  IntegrityResult,
-  AuditBlock,
-  RulesBundle,
-  ActiveRule,
-  RuleCandidate,
-  PromotionAdvice,
-  ReplayResult,
-  TrialRunResult,
-  WatcherDiagnosticsEntry,
-  SelfCheckResult,
+  // 认证 / 用户
+  AuthStatusView,
+  LoginResultView,
+  SsoStatusView,
+  ApiAuthOkResult as OkResult,
+  UserView,
+  UserListView,
+  // 审计域（统一投影与统计）
+  StatsView,
+  SessionListView,
+  SessionDetailView,
+  BlockListView,
+  BlockRow,
+  EvalView,
+  AlertListView,
+  AlertRow,
+  RuleHitListView,
+  RuleHitRow,
+  TimeSeriesView,
+  TimeBucketRow,
+  IntegrityView,
+  DiagnosticsView,
+  ReviewListView,
+  ReviewResolveView,
+  NotificationListView,
+  // 事件台账（统一审计投影）
+  LedgerSnapshot,
+  // 规则治理
+  RulesBundleView,
+  RuleCandidateRow,
+  RuleApprovalResultView,
+  ManualRule,
+  // 试运行与系统自检
+  TrialResultView,
+  SelfCheckView,
+  // 技能治理
+  SkillListView,
   SkillSummary,
   SkillScan,
+  SkillVersionListView,
   SkillVersionSummary,
   SkillDiff,
-  AdminUser,
-  ManualRuleInput,
-  ReviewItem,
-} from './types'
-import type {
+  // hosts / groups / config / providers（既有生成契约）
   GroupConfig as ApiGroupConfig,
   GroupUpdate as ApiGroupUpdate,
   GroupView as ApiGroup,
   HostCreate as ApiHostCreate,
   HostUpdate as ApiHostUpdate,
   HostView as ApiHost,
-  LedgerSnapshot as ApiLedgerSnapshot,
   ProviderCreate as ApiProviderCreate,
   ProviderProbe as ApiProviderProbe,
   ProviderUpdate as ApiProviderUpdate,
@@ -39,7 +55,6 @@ import type {
   SettingsUpdate as ApiSettingsUpdate,
   SettingsView as ApiSettings,
 } from './api-generated'
-import type { EventItem } from './store'
 import { DEFAULT_REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } from './time-budget'
 
 const BASE = ''
@@ -96,33 +111,29 @@ async function request<T>(
 
 // ── Administrator authentication ──
 
-export function getAuthStatus(): Promise<{
-  initialized: boolean
-  authenticated: boolean
-  user: AdminUser | null
-}> {
+export function getAuthStatus(): Promise<AuthStatusView> {
   return request('/api/auth/status')
 }
 
-export function login(username: string, password: string): Promise<{ user: AdminUser; sessionId: string; expiresAt: string }> {
+export function login(username: string, password: string): Promise<LoginResultView> {
   return request('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   })
 }
 
-export function getSsoStatus(): Promise<{ oidc: boolean; ldap: boolean }> {
+export function getSsoStatus(): Promise<SsoStatusView> {
   return request('/api/auth/sso-status')
 }
 
-export function ldapLogin(username: string, password: string): Promise<{ user: AdminUser; sessionId: string; expiresAt: string }> {
+export function ldapLogin(username: string, password: string): Promise<LoginResultView> {
   return request('/api/auth/ldap', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   })
 }
 
-export function logout(): Promise<{ ok: boolean }> {
+export function logout(): Promise<OkResult> {
   return request('/api/auth/logout', { method: 'POST' })
 }
 
@@ -130,7 +141,7 @@ export function updateAdminProfile(input: {
   username: string
   avatarDataUrl?: string
   removeAvatar?: boolean
-}): Promise<AdminUser> {
+}): Promise<UserView> {
   return request('/api/auth/profile', {
     method: 'PUT',
     body: JSON.stringify(input),
@@ -141,14 +152,14 @@ export function changeAdminPassword(input: {
   currentPassword: string
   newPassword: string
   confirmPassword: string
-}): Promise<{ ok: boolean }> {
+}): Promise<OkResult> {
   return request('/api/auth/password', {
     method: 'PUT',
     body: JSON.stringify(input),
   })
 }
 
-export function adminAvatarUrl(user: AdminUser): string {
+export function adminAvatarUrl(user: UserView): string {
   return `/api/auth/avatar?v=${encodeURIComponent(user.avatarVersion || '')}`
 }
 
@@ -185,20 +196,17 @@ export function disconnectHost(id: string): Promise<{ status: string }> {
   return request(`/api/hosts/${id}/disconnect`, { method: 'POST' })
 }
 
-// ── Stats ──
+// ── Stats / 事件台账 ──
 
-export function getStats(hostId?: string): Promise<Stats> {
+export function getStats(hostId?: string): Promise<StatsView> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
   return request(`/api/stats${qs}`)
 }
 
-export type EventLedgerSnapshot = Omit<ApiLedgerSnapshot, 'events' | 'reviews'> & {
-  events: EventItem[]
-  reviews: ReviewItem[]
-}
-
-export function getRuntimeEvents(rangeKey = '1h', limit = 200, cursor = ''): Promise<EventLedgerSnapshot> {
-  const qs = new URLSearchParams({ range_key: rangeKey, limit: String(limit) })
+export function getRuntimeEvents(range = '1h', limit = 200, cursor = ''): Promise<LedgerSnapshot> {
+  // 服务端契约参数名是 range（/api/events，openapi 已声明）；曾误发 range_key
+  // 被 FastAPI 静默忽略导致恒按默认 1h 出数，翻页游标永远够不到更早数据。
+  const qs = new URLSearchParams({ range, limit: String(limit) })
   if (cursor) qs.set('cursor', cursor)
   return request(`/api/events?${qs.toString()}`)
 }
@@ -292,61 +300,61 @@ export function testModelProvider(id: string): Promise<ApiProviderProbe> {
 
 // ── Audit Sessions ──
 
-export function getAuditSessions(limit = 100, hostId?: string): Promise<AuditSessionSummary[]> {
+export function getAuditSessions(limit = 100, hostId?: string): Promise<SessionListView['sessions']> {
   const qs = hostId ? `?limit=${limit}&host_id=${encodeURIComponent(hostId)}` : `?limit=${limit}`
-  return request<{ sessions: AuditSessionSummary[] }>(`/api/audit/sessions${qs}`).then(r => r.sessions)
+  return request<SessionListView>(`/api/audit/sessions${qs}`).then(r => r.sessions)
 }
 
-export function getAuditSession(id: string): Promise<AuditSessionDetail> {
+export function getAuditSession(id: string): Promise<SessionDetailView> {
   return request(`/api/audit/sessions/${encodeURIComponent(id)}`)
 }
 
-export function getAuditBlocks(limit = 50, hostId?: string): Promise<AuditBlock[]> {
+export function getAuditBlocks(limit = 50, hostId?: string): Promise<BlockRow[]> {
   const qs = hostId ? `?limit=${limit}&host_id=${encodeURIComponent(hostId)}` : `?limit=${limit}`
-  return request<{ blocks: AuditBlock[] }>(`/api/audit/blocks${qs}`).then(r => r.blocks)
+  return request<BlockListView>(`/api/audit/blocks${qs}`).then(r => r.blocks)
 }
 
 // ── Audit Stats / Eval ──
 
-export function getEval(hostId?: string): Promise<EvalResult> {
+export function getEval(hostId?: string): Promise<EvalView> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
   return request(`/api/audit/eval${qs}`)
 }
 
-export function getAlerts(hostId?: string): Promise<AuditAlert[]> {
+export function getAlerts(hostId?: string): Promise<AlertRow[]> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  return request<{ alerts: AuditAlert[] }>(`/api/alerts${qs}`).then(r => r.alerts)
+  return request<AlertListView>(`/api/alerts${qs}`).then(r => r.alerts)
 }
 
-export function getRuleHits(hostId?: string): Promise<RuleHit[]> {
+export function getRuleHits(hostId?: string): Promise<RuleHitRow[]> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  return request<{ hits: RuleHit[] }>(`/api/audit/rule-hits${qs}`).then(r => r.hits)
+  return request<RuleHitListView>(`/api/audit/rule-hits${qs}`).then(r => r.hits)
 }
 
-export function getTimeseries(hostId?: string): Promise<TimeBucket[]> {
+export function getTimeseries(hostId?: string): Promise<TimeBucketRow[]> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  return request<{ buckets: TimeBucket[] }>(`/api/audit/timeseries${qs}`).then(r => r.buckets)
+  return request<TimeSeriesView>(`/api/audit/timeseries${qs}`).then(r => r.buckets)
 }
 
-export function getAuditVerify(): Promise<IntegrityResult> {
+export function getAuditVerify(): Promise<IntegrityView> {
   return request('/api/audit/verify')
 }
 
 // ── Rules ──
 
-export function getRules(groupId?: string): Promise<RulesBundle> {
+export function getRules(groupId?: string): Promise<RulesBundleView> {
   const qs = groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''
   return request(`/api/rules${qs}`)
 }
 
-export function createRuleCandidate(input: ManualRuleInput): Promise<RuleCandidate> {
+export function createRuleCandidate(input: ManualRule): Promise<RuleCandidateRow> {
   return request('/api/rules', {
     method: 'POST',
     body: JSON.stringify(input),
   })
 }
 
-export function startShadow(id: string, scopeId?: string): Promise<RuleCandidate> {
+export function startShadow(id: string, scopeId?: string): Promise<RuleCandidateRow> {
   return request(`/api/rules/candidates/${encodeURIComponent(id)}/shadow`, {
     method: 'POST',
     body: JSON.stringify({ scope_id: scopeId || '' }),
@@ -358,14 +366,14 @@ export function approveCandidate(
   scope: 'global' | 'group' = 'group',
   scopeId = '',
   mandatory = false,
-): Promise<ActiveRule & { advice?: PromotionAdvice; replay?: ReplayResult; warnings?: string[] }> {
+): Promise<RuleApprovalResultView> {
   return request(`/api/rules/pending/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
     body: JSON.stringify({ scope, scope_id: scopeId, mandatory }),
   })
 }
 
-export function markFalsePositive(id: string, note = '', toolCallId = ''): Promise<RuleCandidate> {
+export function markFalsePositive(id: string, note = '', toolCallId = ''): Promise<RuleCandidateRow> {
   return request(`/api/rules/${encodeURIComponent(id)}/false-positive`, {
     method: 'POST',
     body: JSON.stringify({ note, tool_call_id: toolCallId }),
@@ -395,7 +403,7 @@ export function trialRun(body: {
   params?: Record<string, unknown>
   intent?: string
   include_watcher?: boolean
-}): Promise<TrialRunResult> {
+}): Promise<TrialResultView> {
   return request('/api/trial-run', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -404,19 +412,19 @@ export function trialRun(body: {
 
 // ── Watcher 诊断 ──
 
-export function getWatcherDiagnostics(limit = 50): Promise<{ entries: WatcherDiagnosticsEntry[]; count: number }> {
+export function getWatcherDiagnostics(limit = 50): Promise<DiagnosticsView> {
   return request(`/api/watcher/diagnostics?limit=${limit}`)
 }
 
 // ── 系统自检 ──
 
-export function runSelfCheck(): Promise<SelfCheckResult> {
+export function runSelfCheck(): Promise<SelfCheckView> {
   return request('/api/system/self-check', undefined, LONG_REQUEST_TIMEOUT_MS)
 }
 
 // ── 事后审计队列──────────────────────────────────────────────────────────────
 
-export function getReviews(options: { state?: '' | 'pending' | 'resolved'; priority?: string; limit?: number } = {}): Promise<{ reviews: ReviewItem[]; count: number; total: number; truncated: boolean }> {
+export function getReviews(options: { state?: '' | 'pending' | 'resolved'; priority?: string; limit?: number } = {}): Promise<ReviewListView> {
   const qs = new URLSearchParams({ limit: String(options.limit ?? 200) })
   if (options.state) qs.set('state', options.state)
   if (options.priority) qs.set('priority', options.priority)
@@ -427,36 +435,36 @@ export function resolveReview(
   toolCallId: string,
   resolution: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule',
   note = '',
-): Promise<{ ok: boolean; review: ReviewItem }> {
+): Promise<ReviewResolveView> {
   return request(`/api/reviews/${encodeURIComponent(toolCallId)}/resolve`, {
     method: 'POST',
     body: JSON.stringify({ resolution, note }),
   })
 }
 
-export function getNotificationAttempts(toolCallId: string): Promise<{ attempts: Array<{ id: number; channel: string; status: string; error: string; attempt: number; created_at: string }> }> {
+export function getNotificationAttempts(toolCallId: string): Promise<NotificationListView> {
   return request(`/api/notifications?tool_call_id=${encodeURIComponent(toolCallId)}`)
 }
 
-export function listUsers(): Promise<{ users: AdminUser[] }> {
+export function listUsers(): Promise<UserListView> {
   return request('/api/users')
 }
 
-export function createUser(username: string, password: string, role: string): Promise<AdminUser> {
+export function createUser(username: string, password: string, role: string): Promise<UserView> {
   return request('/api/users', {
     method: 'POST',
     body: JSON.stringify({ username, password, role }),
   })
 }
 
-export function updateUserActive(userId: number, active: boolean): Promise<AdminUser> {
+export function updateUserActive(userId: number, active: boolean): Promise<UserView> {
   return request(`/api/users/${userId}`, {
     method: 'PATCH',
     body: JSON.stringify({ active }),
   })
 }
 
-export function resetUserPassword(userId: number, password: string): Promise<{ ok: boolean }> {
+export function resetUserPassword(userId: number, password: string): Promise<OkResult> {
   return request(`/api/users/${userId}/reset-password`, {
     method: 'POST',
     body: JSON.stringify({ password }),
@@ -471,7 +479,7 @@ export function auditExportUrl(format: 'json' | 'html', range = '24h'): string {
 
 export async function listSkills(hostId?: string): Promise<SkillSummary[]> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  const r: { skills: SkillSummary[] } = await request(`/api/skills${qs}`)
+  const r: SkillListView = await request(`/api/skills${qs}`)
   return r.skills
 }
 
@@ -480,7 +488,7 @@ export function getSkillScan(scanId: string | number): Promise<SkillScan> {
 }
 
 export async function getSkillVersions(name: string): Promise<SkillVersionSummary[]> {
-  const r: { versions: SkillVersionSummary[] } = await request(`/api/skills/${encodeURIComponent(name)}/versions`)
+  const r: SkillVersionListView = await request(`/api/skills/${encodeURIComponent(name)}/versions`)
   return r.versions
 }
 

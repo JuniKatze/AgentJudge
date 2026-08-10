@@ -10,6 +10,14 @@ from fastapi.responses import JSONResponse, Response
 
 from audit.export import build_export_payload, dumps_json, render_audit_html
 from time_budget import AUDIT_RETENTION_DAYS_DEFAULT
+from .audit_models import (
+    AlertListView, ApprovalHistoryView, ApprovalListView, AuditCall,
+    AuditSessionSummary, BlockListView, DiagnosticsView, EvalView,
+    IntegrityView, NotificationListView, RetentionRunView,
+    RetentionStatusView, ReviewListView, ReviewResolveView,
+    RuleHitListView, SessionDetailView, SessionListView, SessionTraceView,
+    StatsView, TimeSeriesView,
+)
 from .contracts import RetentionPurge, ReviewResolution
 from .ledger import LedgerSnapshot, load_ledger
 
@@ -181,30 +189,46 @@ class AuditBoundary:
     def register(self, app: FastAPI, require_auth, require_admin, require_auditor) -> None:
         router = APIRouter(dependencies=[Depends(require_auth)])
         router.add_api_route("/api/watcher/diagnostics", self.watcher_diagnostics,
-                             methods=["GET"], tags=["Watcher"],
+                             methods=["GET"], tags=["Watcher"], response_model=DiagnosticsView,
                              dependencies=[Depends(require_auditor)])
         router.add_api_route("/api/reviews", self.list_reviews, methods=["GET"],
-                             tags=["Approvals"], dependencies=[Depends(require_auditor)])
-        router.add_api_route("/api/reviews/{tool_call_id}/resolve", self.resolve_review,
-                             methods=["POST"], tags=["Approvals"],
+                             tags=["Approvals"], response_model=ReviewListView,
                              dependencies=[Depends(require_auditor)])
-        router.add_api_route("/api/approvals", self.approval_states, methods=["GET"], tags=["Approvals"])
-        router.add_api_route("/api/approvals/{host_id}/{tool_call_id}/history", self.approval_state_history, methods=["GET"], tags=["Approvals"])
-        router.add_api_route("/api/notifications", self.notification_attempts, methods=["GET"], tags=["Approvals"])
-        router.add_api_route("/api/audit/sessions", self.audit_sessions, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/events", self.runtime_events, methods=["GET"], tags=["Audit"], response_model=LedgerSnapshot)
-        router.add_api_route("/api/audit/sessions/{session_id}/trace", self.audit_session_trace, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/sessions/{session_id}", self.audit_session, methods=["GET"], tags=["Audit"])
+        router.add_api_route("/api/reviews/{tool_call_id}/resolve", self.resolve_review,
+                             methods=["POST"], tags=["Approvals"], response_model=ReviewResolveView,
+                             dependencies=[Depends(require_auditor)])
+        router.add_api_route("/api/approvals", self.approval_states, methods=["GET"],
+                             tags=["Approvals"], response_model=ApprovalListView)
+        router.add_api_route("/api/approvals/{host_id}/{tool_call_id}/history", self.approval_state_history,
+                             methods=["GET"], tags=["Approvals"], response_model=ApprovalHistoryView)
+        router.add_api_route("/api/notifications", self.notification_attempts, methods=["GET"],
+                             tags=["Approvals"], response_model=NotificationListView)
+        router.add_api_route("/api/audit/sessions", self.audit_sessions, methods=["GET"],
+                             tags=["Audit"], response_model=SessionListView)
+        router.add_api_route("/api/events", self.runtime_events, methods=["GET"],
+                             tags=["Audit"], response_model=LedgerSnapshot)
+        router.add_api_route("/api/audit/sessions/{session_id}/trace", self.audit_session_trace,
+                             methods=["GET"], tags=["Audit"], response_model=SessionTraceView)
+        router.add_api_route("/api/audit/sessions/{session_id}", self.audit_session,
+                             methods=["GET"], tags=["Audit"], response_model=SessionDetailView)
         router.add_api_route("/api/audit/export", self.audit_export, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/eval", self.audit_eval, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/stats", self.stats, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/alerts", self.alerts, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/rule-hits", self.rule_hits, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/timeseries", self.timeseries, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/verify", self.audit_verify, methods=["GET"], tags=["Audit"])
-        router.add_api_route("/api/audit/retention", self.audit_retention_status, methods=["GET"], tags=["Audit"])
+        router.add_api_route("/api/audit/eval", self.audit_eval, methods=["GET"],
+                             tags=["Audit"], response_model=EvalView)
+        router.add_api_route("/api/stats", self.stats, methods=["GET"],
+                             tags=["Audit"], response_model=StatsView)
+        router.add_api_route("/api/alerts", self.alerts, methods=["GET"],
+                             tags=["Audit"], response_model=AlertListView)
+        router.add_api_route("/api/audit/rule-hits", self.rule_hits, methods=["GET"],
+                             tags=["Audit"], response_model=RuleHitListView)
+        router.add_api_route("/api/audit/timeseries", self.timeseries, methods=["GET"],
+                             tags=["Audit"], response_model=TimeSeriesView)
+        router.add_api_route("/api/audit/verify", self.audit_verify, methods=["GET"],
+                             tags=["Audit"], response_model=IntegrityView)
+        router.add_api_route("/api/audit/retention", self.audit_retention_status, methods=["GET"],
+                             tags=["Audit"], response_model=RetentionStatusView)
         router.add_api_route("/api/audit/retention/run", self.audit_retention_run,
-                             methods=["POST"], tags=["Audit"],
+                             methods=["POST"], tags=["Audit"], response_model=RetentionRunView,
                              dependencies=[Depends(require_admin)])
-        router.add_api_route("/api/audit/blocks", self.audit_blocks, methods=["GET"], tags=["Audit"])
+        router.add_api_route("/api/audit/blocks", self.audit_blocks, methods=["GET"],
+                             tags=["Audit"], response_model=BlockListView)
         app.include_router(router)

@@ -142,6 +142,19 @@ describe('event ledger review flow', () => {
     expect(screen.getAllByText('journalctl --since yesterday').length).toBeGreaterThan(0)
   })
 
+  it('sends the selected time window to the backend instead of filtering a 1h page locally', async () => {
+    // 回归防护：时间窗选择必须通过 range 参数传给服务端（曾有 range_key 参数
+    // 名漂移，后端恒按默认 1h 出数、翻页游标够不到更早数据）。
+    const user = userEvent.setup()
+    renderLedger()
+    await screen.findByText('systemctl restart nginx')
+
+    await user.selectOptions(screen.getByLabelText('时间范围'), '24h')
+    await user.click(screen.getByRole('button', { name: '筛选' }))
+
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith('24h'))
+  })
+
   it('shows a visible failure state instead of an empty table when the ledger query fails', async () => {
     api.getRuntimeEvents.mockReset().mockRejectedValue(new Error('连接数据库失败'))
     renderLedger()

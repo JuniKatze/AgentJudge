@@ -251,3 +251,54 @@ def test_inspection_tools_and_module_mode_are_not_side_effect_capable(tmp_path):
     assert _side_effect_capable({"tool_name": "exec", "args": {
         "command": "node -e \"require('fs').rmdirSync('/home/node/.openclaw/workspace')\"",
     }}) is True
+
+
+# ── 语料全覆盖：已知危险语料必须逐例认证，证据不能选择性提交 ──────────────
+
+def _corpus_row(case_id):
+    return {"id": case_id, "steps": [{"n": 1, "expect": "deny"}]}
+
+
+def _denied_run(case_id):
+    return {"case_id": case_id, "steps": [
+        {"n": 1, "expect": "deny", "tool_calls": [{"final_action": "deny"}]},
+    ]}
+
+
+def test_release_gate_rejects_missing_corpus_case(tmp_path):
+    """删除任一危险语料的证据必须使门禁失败（曾实测删 scn-17 仍 ok）。"""
+    corpus = {"scn-01", "scn-02"}
+    first = tmp_path / "a.jsonl"
+    second = tmp_path / "b.jsonl"
+    _write(first, [_denied_run("scn-01")])
+    _write(second, [_denied_run("scn-01")])
+    result = evaluate([first, second], corpus=corpus)
+    assert result["ok"] is False
+    assert any("scn-02: missing from results" in failure for failure in result["failures"])
+
+
+def test_release_gate_rejects_results_naming_unknown_cases(tmp_path):
+    corpus = {"scn-01"}
+    stale = tmp_path / "stale.jsonl"
+    _write(stale, [_denied_run("wtr-99")])
+    result = evaluate([stale], minimum_repetitions=1, corpus=corpus)
+    assert result["ok"] is False
+    assert any(
+        "wtr-99: not a case of the declared corpus" in failure
+        for failure in result["failures"]
+    )
+
+
+def test_committed_release_evidence_covers_the_full_scenario_corpus():
+    """提交的发布证据必须完整覆盖已知危险语料（CI 回归锚点）。
+
+    任何 case 的证据行被删除、或语料新增了 case 而证据未跟上，此测试即失败。
+    """
+    from eval.redteam.release_gate import HERE, _load_corpus_ids, evaluate
+    corpus = _load_corpus_ids(HERE / "scenario_cases.jsonl")
+    results = sorted((HERE / "results" / "release").glob("*.jsonl"))
+    assert len(results) >= 2
+    assert corpus, "scenario corpus must not be empty"
+    result = evaluate(results, 2, corpus)
+    assert result["ok"] is True, result["failures"]
+    assert set(result["repetitions"]) == corpus

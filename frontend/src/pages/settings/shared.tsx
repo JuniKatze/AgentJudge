@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import Icon from '../../components/Icon'
-import type { WatcherDiagnosticsEntry } from '../../lib/types'
+import type { DiagnosticsEntry as WatcherDiagnosticsEntry } from '../../lib/api-generated'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (

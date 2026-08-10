@@ -1,5 +1,5 @@
 import Icon from '../Icon'
-import type { AgentGroup } from '../../lib/types'
+import type { GroupView as AgentGroup } from '../../lib/api-generated'
 
 export function HostToolbar({ search, statusFilter, groupFilter, groups, onSearch, onStatus, onGroup, onAdd }: {
   search: string

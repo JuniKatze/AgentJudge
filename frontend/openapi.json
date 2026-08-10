@@ -1,6 +1,1009 @@
 {
   "components": {
     "schemas": {
+      "ActiveRuleBrief": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "pattern": {
+            "default": "",
+            "title": "Pattern",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "ActiveRuleBrief",
+        "type": "object"
+      },
+      "AgentTraceStep": {
+        "additionalProperties": true,
+        "description": "One watcher reasoning step persisted on the review item.",
+        "properties": {
+          "content": {
+            "default": "",
+            "title": "Content",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail"
+          },
+          "iteration": {
+            "default": 0,
+            "title": "Iteration",
+            "type": "integer"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "title": "AgentTraceStep",
+        "type": "object"
+      },
+      "AlertListView": {
+        "additionalProperties": true,
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/AlertRow"
+            },
+            "title": "Alerts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "alerts"
+        ],
+        "title": "AlertListView",
+        "type": "object"
+      },
+      "AlertRow": {
+        "additionalProperties": true,
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "host_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "AlertRow",
+        "type": "object"
+      },
+      "AnalysisView": {
+        "additionalProperties": true,
+        "properties": {
+          "capability_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability Count"
+          },
+          "file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
+          },
+          "implementation_file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation File Count"
+          },
+          "implementation_files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation Files"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          }
+        },
+        "title": "AnalysisView",
+        "type": "object"
+      },
+      "ApprovalHistoryView": {
+        "additionalProperties": true,
+        "properties": {
+          "history": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "reviews": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Reviews",
+            "type": "array"
+          }
+        },
+        "required": [
+          "history",
+          "reviews"
+        ],
+        "title": "ApprovalHistoryView",
+        "type": "object"
+      },
+      "ApprovalListView": {
+        "additionalProperties": true,
+        "properties": {
+          "approvals": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRow"
+            },
+            "title": "Approvals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvals"
+        ],
+        "title": "ApprovalListView",
+        "type": "object"
+      },
+      "ApprovalRow": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "ledger_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ledger Id"
+          },
+          "request_event": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Event"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tool_call_id": {
+            "title": "Tool Call Id",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "tool_call_id",
+          "host_id",
+          "state"
+        ],
+        "title": "ApprovalRow",
+        "type": "object"
+      },
+      "AuditCall": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "config_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Version"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "final_action": {
+            "default": "",
+            "title": "Final Action",
+            "type": "string"
+          },
+          "final_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Reason"
+          },
+          "gate_latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Latency Ms"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "host_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "review_priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Priority"
+          },
+          "rule_hit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Hit"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "session_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Source"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "tool_name": {
+            "default": "",
+            "title": "Tool Name",
+            "type": "string"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          },
+          "watcher_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Decision"
+          },
+          "watcher_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Reason"
+          },
+          "watcher_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watcher Reasoning"
+          }
+        },
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "title": "AuditCall",
+        "type": "object"
+      },
+      "AuditSessionSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "allowed": {
+            "title": "Allowed",
+            "type": "integer"
+          },
+          "denied": {
+            "title": "Denied",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "escalated": {
+            "title": "Escalated",
+            "type": "integer"
+          },
+          "host_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Id"
+          },
+          "host_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Name"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "system_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Prompt"
+          },
+          "tool_total": {
+            "title": "Tool Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id",
+          "tool_total",
+          "denied",
+          "allowed",
+          "escalated"
+        ],
+        "title": "AuditSessionSummary",
+        "type": "object"
+      },
+      "AuthStatusView": {
+        "additionalProperties": true,
+        "properties": {
+          "authenticated": {
+            "title": "Authenticated",
+            "type": "boolean"
+          },
+          "initialized": {
+            "title": "Initialized",
+            "type": "boolean"
+          },
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "initialized",
+          "authenticated"
+        ],
+        "title": "AuthStatusView",
+        "type": "object"
+      },
+      "BlockListView": {
+        "additionalProperties": true,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/BlockRow"
+            },
+            "title": "Blocks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "blocks"
+        ],
+        "title": "BlockListView",
+        "type": "object"
+      },
+      "BlockRow": {
+        "additionalProperties": true,
+        "properties": {
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "final_action": {
+            "default": "",
+            "title": "Final Action",
+            "type": "string"
+          },
+          "final_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Reason"
+          },
+          "host_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "rule_hit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Hit"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "tool_name": {
+            "default": "",
+            "title": "Tool Name",
+            "type": "string"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "BlockRow",
+        "type": "object"
+      },
+      "CanDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "exec": {
+            "$ref": "#/components/schemas/ValueDiff"
+          },
+          "fs_read": {
+            "$ref": "#/components/schemas/StringListDiff"
+          },
+          "fs_write": {
+            "$ref": "#/components/schemas/StringListDiff"
+          },
+          "net": {
+            "$ref": "#/components/schemas/StringListDiff"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/StringListDiff"
+          }
+        },
+        "required": [
+          "tools",
+          "fs_read",
+          "fs_write",
+          "net",
+          "exec"
+        ],
+        "title": "CanDiff",
+        "type": "object"
+      },
+      "CanView": {
+        "additionalProperties": true,
+        "properties": {
+          "exec": {
+            "default": false,
+            "title": "Exec",
+            "type": "boolean"
+          },
+          "fs_read": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fs Read",
+            "type": "array"
+          },
+          "fs_write": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fs Write",
+            "type": "array"
+          },
+          "net": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Net",
+            "type": "array"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "title": "CanView",
+        "type": "object"
+      },
+      "CannotChange": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/CannotItem"
+          },
+          "before": {
+            "$ref": "#/components/schemas/CannotItem"
+          },
+          "key": {
+            "title": "Key"
+          }
+        },
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "CannotChange",
+        "type": "object"
+      },
+      "CannotItem": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "rule": {
+            "title": "Rule",
+            "type": "string"
+          },
+          "verifiability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiability"
+          }
+        },
+        "required": [
+          "rule",
+          "action"
+        ],
+        "title": "CannotItem",
+        "type": "object"
+      },
+      "CannotKeyed": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/CannotItem"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/CannotChange"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/CannotItem"
+            },
+            "title": "Removed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "title": "CannotKeyed",
+        "type": "object"
+      },
+      "ContractsDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "can": {
+            "$ref": "#/components/schemas/CanDiff"
+          },
+          "cannot": {
+            "$ref": "#/components/schemas/CannotKeyed"
+          },
+          "must": {
+            "$ref": "#/components/schemas/MustKeyed"
+          }
+        },
+        "required": [
+          "can",
+          "must",
+          "cannot"
+        ],
+        "title": "ContractsDiff",
+        "type": "object"
+      },
       "CredentialList": {
         "additionalProperties": false,
         "properties": {
@@ -66,6 +1069,236 @@
           "updatedAt"
         ],
         "title": "CredentialView",
+        "type": "object"
+      },
+      "DeploymentListView": {
+        "additionalProperties": true,
+        "properties": {
+          "deployments": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDeployment"
+            },
+            "title": "Deployments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployments"
+        ],
+        "title": "DeploymentListView",
+        "type": "object"
+      },
+      "DiagnosticsEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "attempted_models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attempted Models",
+            "type": "array"
+          },
+          "budget_ms": {
+            "title": "Budget Ms",
+            "type": "integer"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "decision": {
+            "title": "Decision",
+            "type": "string"
+          },
+          "degradation": {
+            "title": "Degradation",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "sent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "signals": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "session_id",
+          "tool_name",
+          "model",
+          "attempted_models",
+          "budget_ms",
+          "latency_ms",
+          "outcome",
+          "degradation",
+          "decision",
+          "severity",
+          "confidence",
+          "signals",
+          "reason",
+          "error"
+        ],
+        "title": "DiagnosticsEntry",
+        "type": "object"
+      },
+      "DiagnosticsView": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticsEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries",
+          "count"
+        ],
+        "title": "DiagnosticsView",
+        "type": "object"
+      },
+      "DicvChange": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/SkillDicvItem"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SkillDicvItem"
+          },
+          "key": {
+            "title": "Key"
+          }
+        },
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "DicvChange",
+        "type": "object"
+      },
+      "DicvDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "decl_vs_impl": {
+            "$ref": "#/components/schemas/ValueDiff"
+          },
+          "injection_alert": {
+            "$ref": "#/components/schemas/ValueDiff"
+          },
+          "intent_grade": {
+            "$ref": "#/components/schemas/ValueDiff"
+          },
+          "items": {
+            "$ref": "#/components/schemas/DicvKeyed"
+          }
+        },
+        "required": [
+          "decl_vs_impl",
+          "intent_grade",
+          "injection_alert",
+          "items"
+        ],
+        "title": "DicvDiff",
+        "type": "object"
+      },
+      "DicvKeyed": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDicvItem"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/DicvChange"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDicvItem"
+            },
+            "title": "Removed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "title": "DicvKeyed",
         "type": "object"
       },
       "DlpPatch": {
@@ -280,6 +1513,112 @@
         "title": "EmailView",
         "type": "object"
       },
+      "EvalLabeled": {
+        "additionalProperties": true,
+        "properties": {
+          "corpus_version": {
+            "default": "",
+            "title": "Corpus Version",
+            "type": "string"
+          },
+          "fpr": {
+            "title": "Fpr",
+            "type": "number"
+          },
+          "n_negative": {
+            "title": "N Negative",
+            "type": "integer"
+          },
+          "n_positive": {
+            "title": "N Positive",
+            "type": "integer"
+          },
+          "ran_at": {
+            "default": "",
+            "title": "Ran At",
+            "type": "string"
+          },
+          "recall": {
+            "title": "Recall",
+            "type": "number"
+          }
+        },
+        "required": [
+          "recall",
+          "fpr",
+          "n_positive",
+          "n_negative"
+        ],
+        "title": "EvalLabeled",
+        "type": "object"
+      },
+      "EvalOnline": {
+        "additionalProperties": true,
+        "properties": {
+          "gate_latency_p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Latency P50 Ms"
+          },
+          "gate_latency_p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Latency P95 Ms"
+          },
+          "gate_preempt_rate": {
+            "default": 0.0,
+            "title": "Gate Preempt Rate",
+            "type": "number"
+          },
+          "n_calls": {
+            "default": 0,
+            "title": "N Calls",
+            "type": "integer"
+          },
+          "session_map_success_rate": {
+            "default": 0.0,
+            "title": "Session Map Success Rate",
+            "type": "number"
+          }
+        },
+        "title": "EvalOnline",
+        "type": "object"
+      },
+      "EvalView": {
+        "additionalProperties": true,
+        "properties": {
+          "labeled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalLabeled"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "online": {
+            "$ref": "#/components/schemas/EvalOnline"
+          }
+        },
+        "required": [
+          "online"
+        ],
+        "title": "EvalView",
+        "type": "object"
+      },
       "FalsePositive": {
         "additionalProperties": false,
         "properties": {
@@ -346,6 +1685,87 @@
           "webhook"
         ],
         "title": "FeishuView",
+        "type": "object"
+      },
+      "FindingChange": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/SkillFinding"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SkillFinding"
+          },
+          "key": {
+            "title": "Key"
+          }
+        },
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "FindingChange",
+        "type": "object"
+      },
+      "FindingKeyed": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/SkillFinding"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/FindingChange"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/SkillFinding"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "unchanged_count": {
+            "title": "Unchanged Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "unchanged_count"
+        ],
+        "title": "FindingKeyed",
+        "type": "object"
+      },
+      "FloorReason": {
+        "additionalProperties": true,
+        "properties": {
+          "band": {
+            "default": "",
+            "title": "Band",
+            "type": "string"
+          },
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "title": "FloorReason",
         "type": "object"
       },
       "GroupConfig": {
@@ -601,6 +2021,45 @@
         "title": "HostRulesView",
         "type": "object"
       },
+      "HostStat": {
+        "additionalProperties": true,
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "integer"
+          },
+          "denied": {
+            "title": "Denied",
+            "type": "integer"
+          },
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "host_name": {
+            "title": "Host Name",
+            "type": "string"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_id",
+          "host_name",
+          "total",
+          "denied",
+          "allowed",
+          "sessions"
+        ],
+        "title": "HostStat",
+        "type": "object"
+      },
       "HostUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -714,10 +2173,89 @@
         "title": "HostView",
         "type": "object"
       },
+      "IntegrityView": {
+        "additionalProperties": true,
+        "properties": {
+          "brokenAt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokenat"
+          },
+          "externalAnchored": {
+            "default": false,
+            "title": "Externalanchored",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok",
+          "total",
+          "verified"
+        ],
+        "title": "IntegrityView",
+        "type": "object"
+      },
       "LedgerEvent": {
         "additionalProperties": true,
-        "description": "Stable event fields; protocol additions remain forward-compatible.",
+        "description": "Stable event fields; protocol additions remain forward-compatible.\n\nThe declared fields mirror what audit/store emits for both tool and api\nevents, so the generated client never has to guess through an index\nsignature which fields a real event carries.",
         "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis"
+          },
+          "auto": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "configVersion": {
+            "default": "",
+            "title": "Configversion",
+            "type": "string"
+          },
           "createdAt": {
             "title": "Createdat",
             "type": "integer"
@@ -755,6 +2293,44 @@
             ],
             "title": "Decisionreason"
           },
+          "deliveryAcknowledged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deliveryacknowledged"
+          },
+          "deliveryApplied": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deliveryapplied"
+          },
+          "deliveryReason": {
+            "default": "",
+            "title": "Deliveryreason",
+            "type": "string"
+          },
+          "durationMs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationms"
+          },
           "groupId": {
             "default": "",
             "title": "Groupid",
@@ -775,6 +2351,17 @@
             "title": "Hostname",
             "type": "string"
           },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
           "kind": {
             "enum": [
               "tool",
@@ -793,6 +2380,17 @@
               }
             ],
             "title": "Model"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
           },
           "params": {
             "title": "Params"
@@ -813,6 +2411,28 @@
             ],
             "title": "Provider"
           },
+          "rule": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule"
+          },
+          "ruleHit": {
+            "default": "",
+            "title": "Rulehit",
+            "type": "string"
+          },
+          "ruleVersions": {
+            "items": {},
+            "title": "Ruleversions",
+            "type": "array"
+          },
           "runId": {
             "anyOf": [
               {
@@ -827,6 +2447,11 @@
           "sessionId": {
             "default": "",
             "title": "Sessionid",
+            "type": "string"
+          },
+          "sessionSource": {
+            "default": "",
+            "title": "Sessionsource",
             "type": "string"
           },
           "status": {
@@ -880,10 +2505,12 @@
         "type": "object"
       },
       "LedgerReview": {
-        "additionalProperties": false,
+        "additionalProperties": true,
         "properties": {
           "agent_trace": {
-            "items": {},
+            "items": {
+              "$ref": "#/components/schemas/AgentTraceStep"
+            },
             "title": "Agent Trace",
             "type": "array"
           },
@@ -1108,6 +2735,29 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "LoginResultView": {
+        "additionalProperties": true,
+        "properties": {
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "sessionId": {
+            "title": "Sessionid",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserView"
+          }
+        },
+        "required": [
+          "user",
+          "sessionId",
+          "expiresAt"
+        ],
+        "title": "LoginResultView",
+        "type": "object"
+      },
       "ManualRule": {
         "additionalProperties": false,
         "properties": {
@@ -1263,6 +2913,155 @@
         "title": "ModelItem",
         "type": "object"
       },
+      "MustChange": {
+        "additionalProperties": true,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/MustItem"
+          },
+          "before": {
+            "$ref": "#/components/schemas/MustItem"
+          },
+          "key": {
+            "title": "Key"
+          }
+        },
+        "required": [
+          "key",
+          "before",
+          "after"
+        ],
+        "title": "MustChange",
+        "type": "object"
+      },
+      "MustItem": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "before": {
+            "title": "Before",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          },
+          "verifiability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiability"
+          }
+        },
+        "required": [
+          "trigger",
+          "before",
+          "action"
+        ],
+        "title": "MustItem",
+        "type": "object"
+      },
+      "MustKeyed": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/MustItem"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "changed": {
+            "items": {
+              "$ref": "#/components/schemas/MustChange"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/MustItem"
+            },
+            "title": "Removed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "removed",
+          "changed"
+        ],
+        "title": "MustKeyed",
+        "type": "object"
+      },
+      "NotificationAttempt": {
+        "additionalProperties": true,
+        "properties": {
+          "channel": {
+            "default": "",
+            "title": "Channel",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_call_id": {
+            "default": "",
+            "title": "Tool Call Id",
+            "type": "string"
+          },
+          "ts": {
+            "default": "",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "title": "NotificationAttempt",
+        "type": "object"
+      },
+      "NotificationListView": {
+        "additionalProperties": true,
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationAttempt"
+            },
+            "title": "Attempts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attempts"
+        ],
+        "title": "NotificationListView",
+        "type": "object"
+      },
       "NotifyPatch": {
         "additionalProperties": false,
         "properties": {
@@ -1352,20 +3151,6 @@
           "reviewAlerts"
         ],
         "title": "NotifyView",
-        "type": "object"
-      },
-      "OkResult": {
-        "additionalProperties": false,
-        "properties": {
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "title": "OkResult",
         "type": "object"
       },
       "OpsPatch": {
@@ -1846,6 +3631,57 @@
         "title": "ProviderView",
         "type": "object"
       },
+      "ReplayView": {
+        "additionalProperties": true,
+        "properties": {
+          "by_tool": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "By Tool",
+            "type": "object"
+          },
+          "matched": {
+            "default": 0,
+            "title": "Matched",
+            "type": "integer"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "ratio": {
+            "default": 0.0,
+            "title": "Ratio",
+            "type": "number"
+          },
+          "sampled": {
+            "default": 0,
+            "title": "Sampled",
+            "type": "integer"
+          },
+          "scanned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "ReplayView",
+        "type": "object"
+      },
       "RetentionPurge": {
         "additionalProperties": false,
         "properties": {
@@ -1879,6 +3715,72 @@
           "confirm"
         ],
         "title": "RetentionPurge",
+        "type": "object"
+      },
+      "RetentionRunView": {
+        "additionalProperties": true,
+        "properties": {
+          "cutoff": {
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "limit": {
+            "default": 0,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "purgedSessions": {
+            "default": 0,
+            "title": "Purgedsessions",
+            "type": "integer"
+          },
+          "sessionIds": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Sessionids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "cutoff"
+        ],
+        "title": "RetentionRunView",
+        "type": "object"
+      },
+      "RetentionStatusView": {
+        "additionalProperties": true,
+        "properties": {
+          "cutoff": {
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "eligibleSessions": {
+            "title": "Eligiblesessions",
+            "type": "integer"
+          },
+          "externalAnchorConfigured": {
+            "title": "Externalanchorconfigured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "days",
+          "cutoff",
+          "eligibleSessions",
+          "externalAnchorConfigured"
+        ],
+        "title": "RetentionStatusView",
         "type": "object"
       },
       "ReviewAlertsPatch": {
@@ -1982,6 +3884,38 @@
         "title": "ReviewAlertsView",
         "type": "object"
       },
+      "ReviewListView": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/LedgerReview"
+            },
+            "title": "Reviews",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reviews",
+          "count",
+          "total",
+          "truncated"
+        ],
+        "title": "ReviewListView",
+        "type": "object"
+      },
       "ReviewResolution": {
         "additionalProperties": false,
         "properties": {
@@ -2004,6 +3938,191 @@
           }
         },
         "title": "ReviewResolution",
+        "type": "object"
+      },
+      "ReviewResolveView": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LedgerReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ReviewResolveView",
+        "type": "object"
+      },
+      "RevisionApproveView": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "skill": {
+            "default": "",
+            "title": "Skill",
+            "type": "string"
+          }
+        },
+        "title": "RevisionApproveView",
+        "type": "object"
+      },
+      "RevisionView": {
+        "additionalProperties": true,
+        "properties": {
+          "revisions": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Revisions",
+            "type": "array"
+          }
+        },
+        "title": "RevisionView",
+        "type": "object"
+      },
+      "RiskDetailView": {
+        "additionalProperties": true,
+        "properties": {
+          "floor_band": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Band"
+          },
+          "floor_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FloorReason"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Reasons"
+          },
+          "formula_band": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formula Band"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "title": "RiskDetailView",
+        "type": "object"
+      },
+      "RiskDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "subscores": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SubscoreDiff"
+            },
+            "title": "Subscores",
+            "type": "object"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "changed",
+          "direction",
+          "subscores"
+        ],
+        "title": "RiskDiff",
         "type": "object"
       },
       "RuleApproval": {
@@ -2031,6 +4150,305 @@
           }
         },
         "title": "RuleApproval",
+        "type": "object"
+      },
+      "RuleApprovalResultView": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "default": "",
+            "title": "Action",
+            "type": "string"
+          },
+          "advice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advice"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "default": "",
+            "title": "Created By",
+            "type": "string"
+          },
+          "evidence": {
+            "default": [],
+            "items": {},
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mandatory": {
+            "default": false,
+            "title": "Mandatory",
+            "type": "boolean"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "title": "Origin",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReplayView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewed_by": {
+            "default": "",
+            "title": "Reviewed By",
+            "type": "string"
+          },
+          "rule_type": {
+            "default": "",
+            "title": "Rule Type",
+            "type": "string"
+          },
+          "scope_id": {
+            "default": "",
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "scope_type": {
+            "default": "",
+            "title": "Scope Type",
+            "type": "string"
+          },
+          "severity": {
+            "default": "",
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_selector": {
+            "default": "",
+            "title": "Tool Selector",
+            "type": "string"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "pattern"
+        ],
+        "title": "RuleApprovalResultView",
+        "type": "object"
+      },
+      "RuleCandidateRow": {
+        "additionalProperties": true,
+        "description": "A candidate/shadow/rejected row (rule_candidates + normalisation).",
+        "properties": {
+          "action": {
+            "default": "",
+            "title": "Action",
+            "type": "string"
+          },
+          "advice": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advice"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "default": "",
+            "title": "Created By",
+            "type": "string"
+          },
+          "evidence": {
+            "default": [],
+            "items": {},
+            "title": "Evidence",
+            "type": "array"
+          },
+          "explanation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanation"
+          },
+          "false_positives": {
+            "default": 0,
+            "title": "False Positives",
+            "type": "integer"
+          },
+          "host_id": {
+            "default": "",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_group_id": {
+            "default": "",
+            "title": "Origin Group Id",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reviewed_by": {
+            "default": "",
+            "title": "Reviewed By",
+            "type": "string"
+          },
+          "rule_type": {
+            "default": "",
+            "title": "Rule Type",
+            "type": "string"
+          },
+          "severity": {
+            "default": "",
+            "title": "Severity",
+            "type": "string"
+          },
+          "shadow_hits": {
+            "default": 0,
+            "title": "Shadow Hits",
+            "type": "integer"
+          },
+          "source_tool": {
+            "default": "",
+            "title": "Source Tool",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "suggested_scope_id": {
+            "default": "",
+            "title": "Suggested Scope Id",
+            "type": "string"
+          },
+          "suggested_scope_type": {
+            "default": "",
+            "title": "Suggested Scope Type",
+            "type": "string"
+          },
+          "support_count": {
+            "default": 0,
+            "title": "Support Count",
+            "type": "integer"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pattern"
+        ],
+        "title": "RuleCandidateRow",
         "type": "object"
       },
       "RuleException": {
@@ -2071,6 +4489,135 @@
         "title": "RuleException",
         "type": "object"
       },
+      "RuleExceptionListView": {
+        "additionalProperties": true,
+        "properties": {
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/RuleExceptionRow"
+            },
+            "title": "Exceptions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "exceptions"
+        ],
+        "title": "RuleExceptionListView",
+        "type": "object"
+      },
+      "RuleExceptionRow": {
+        "additionalProperties": true,
+        "properties": {
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "default": "",
+            "title": "Created By",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          },
+          "scope_id": {
+            "default": "",
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "scope_type": {
+            "default": "",
+            "title": "Scope Type",
+            "type": "string"
+          }
+        },
+        "title": "RuleExceptionRow",
+        "type": "object"
+      },
+      "RuleHitListView": {
+        "additionalProperties": true,
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/RuleHitRow"
+            },
+            "title": "Hits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hits"
+        ],
+        "title": "RuleHitListView",
+        "type": "object"
+      },
+      "RuleHitRow": {
+        "additionalProperties": true,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "count"
+        ],
+        "title": "RuleHitRow",
+        "type": "object"
+      },
       "RuleReview": {
         "additionalProperties": false,
         "properties": {},
@@ -2092,6 +4639,139 @@
         "title": "RuleRollback",
         "type": "object"
       },
+      "RuleRow": {
+        "additionalProperties": true,
+        "description": "An active/retired rule row (rules_active + normalisation).",
+        "properties": {
+          "action": {
+            "default": "",
+            "title": "Action",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "default": "",
+            "title": "Created By",
+            "type": "string"
+          },
+          "evidence": {
+            "default": [],
+            "items": {},
+            "title": "Evidence",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mandatory": {
+            "default": false,
+            "title": "Mandatory",
+            "type": "boolean"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "title": "Origin",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reviewed_by": {
+            "default": "",
+            "title": "Reviewed By",
+            "type": "string"
+          },
+          "rule_type": {
+            "default": "",
+            "title": "Rule Type",
+            "type": "string"
+          },
+          "scope_id": {
+            "default": "",
+            "title": "Scope Id",
+            "type": "string"
+          },
+          "scope_type": {
+            "default": "",
+            "title": "Scope Type",
+            "type": "string"
+          },
+          "severity": {
+            "default": "",
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_selector": {
+            "default": "",
+            "title": "Tool Selector",
+            "type": "string"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "pattern"
+        ],
+        "title": "RuleRow",
+        "type": "object"
+      },
       "RuleShadow": {
         "additionalProperties": false,
         "properties": {
@@ -2103,6 +4783,316 @@
           }
         },
         "title": "RuleShadow",
+        "type": "object"
+      },
+      "RuleVersionListView": {
+        "additionalProperties": true,
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/RuleVersionRow"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "RuleVersionListView",
+        "type": "object"
+      },
+      "RuleVersionRow": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "default": "",
+            "title": "Action",
+            "type": "string"
+          },
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "default": "",
+            "title": "Created By",
+            "type": "string"
+          },
+          "pattern": {
+            "default": "",
+            "title": "Pattern",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "severity": {
+            "default": "",
+            "title": "Severity",
+            "type": "string"
+          },
+          "source_tool": {
+            "default": "",
+            "title": "Source Tool",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "RuleVersionRow",
+        "type": "object"
+      },
+      "RulesBundleView": {
+        "additionalProperties": true,
+        "properties": {
+          "active": {
+            "items": {
+              "$ref": "#/components/schemas/RuleRow"
+            },
+            "title": "Active",
+            "type": "array"
+          },
+          "builtin": {
+            "items": {
+              "$ref": "#/components/schemas/RuleRow"
+            },
+            "title": "Builtin",
+            "type": "array"
+          },
+          "candidate": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCandidateRow"
+            },
+            "title": "Candidate",
+            "type": "array"
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCandidateRow"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "rejected": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCandidateRow"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "retired": {
+            "items": {
+              "$ref": "#/components/schemas/RuleRow"
+            },
+            "title": "Retired",
+            "type": "array"
+          },
+          "shadow": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCandidateRow"
+            },
+            "title": "Shadow",
+            "type": "array"
+          }
+        },
+        "required": [
+          "builtin",
+          "active",
+          "pending",
+          "candidate",
+          "shadow",
+          "rejected",
+          "retired"
+        ],
+        "title": "RulesBundleView",
+        "type": "object"
+      },
+      "SelfCheckEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "fail"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "status",
+          "detail"
+        ],
+        "title": "SelfCheckEntry",
+        "type": "object"
+      },
+      "SelfCheckSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "fail": {
+            "default": 0,
+            "title": "Fail",
+            "type": "integer"
+          },
+          "ok": {
+            "default": 0,
+            "title": "Ok",
+            "type": "integer"
+          },
+          "warn": {
+            "default": 0,
+            "title": "Warn",
+            "type": "integer"
+          }
+        },
+        "title": "SelfCheckSummary",
+        "type": "object"
+      },
+      "SelfCheckView": {
+        "additionalProperties": true,
+        "properties": {
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SelfCheckEntry"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SelfCheckSummary"
+          }
+        },
+        "required": [
+          "checked_at",
+          "summary",
+          "checks"
+        ],
+        "title": "SelfCheckView",
+        "type": "object"
+      },
+      "SentSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "args": {
+            "default": "",
+            "title": "Args",
+            "type": "string"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
+          "recent_calls": {
+            "default": 0,
+            "title": "Recent Calls",
+            "type": "integer"
+          }
+        },
+        "title": "SentSummary",
+        "type": "object"
+      },
+      "SessionDetailView": {
+        "additionalProperties": true,
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/AuditCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "session": {
+            "$ref": "#/components/schemas/AuditSessionSummary"
+          }
+        },
+        "required": [
+          "session",
+          "calls"
+        ],
+        "title": "SessionDetailView",
+        "type": "object"
+      },
+      "SessionListView": {
+        "additionalProperties": true,
+        "properties": {
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/AuditSessionSummary"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sessions"
+        ],
+        "title": "SessionListView",
+        "type": "object"
+      },
+      "SessionTraceView": {
+        "additionalProperties": true,
+        "properties": {
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "trace": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEntry"
+            },
+            "title": "Trace",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session_id",
+          "trace"
+        ],
+        "title": "SessionTraceView",
         "type": "object"
       },
       "SettingsUpdate": {
@@ -2234,6 +5224,536 @@
         "title": "SettingsView",
         "type": "object"
       },
+      "SkillCapability": {
+        "additionalProperties": true,
+        "properties": {
+          "certainty": {
+            "default": "",
+            "title": "Certainty",
+            "type": "string"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "default": "",
+            "title": "Target",
+            "type": "string"
+          },
+          "type": {
+            "default": "",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "SkillCapability",
+        "type": "object"
+      },
+      "SkillContract": {
+        "additionalProperties": true,
+        "description": "完整契约形状（skill/contract.py to_dict 恒产出全部键）。",
+        "properties": {
+          "analysis": {
+            "$ref": "#/components/schemas/AnalysisView"
+          },
+          "can": {
+            "$ref": "#/components/schemas/CanView"
+          },
+          "cannot": {
+            "items": {
+              "$ref": "#/components/schemas/CannotItem"
+            },
+            "title": "Cannot",
+            "type": "array"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/SkillCapability"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "decl_source": {
+            "title": "Decl Source",
+            "type": "string"
+          },
+          "decl_vs_impl": {
+            "title": "Decl Vs Impl",
+            "type": "string"
+          },
+          "dicv_items": {
+            "items": {
+              "$ref": "#/components/schemas/SkillDicvItem"
+            },
+            "title": "Dicv Items",
+            "type": "array"
+          },
+          "injection_alert": {
+            "title": "Injection Alert",
+            "type": "boolean"
+          },
+          "intent_grade": {
+            "title": "Intent Grade",
+            "type": "string"
+          },
+          "must": {
+            "items": {
+              "$ref": "#/components/schemas/MustItem"
+            },
+            "title": "Must",
+            "type": "array"
+          },
+          "package_hash": {
+            "title": "Package Hash",
+            "type": "string"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "risk": {
+            "title": "Risk",
+            "type": "string"
+          },
+          "risk_detail": {
+            "$ref": "#/components/schemas/RiskDetailView"
+          },
+          "risk_subscores": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Risk Subscores",
+            "type": "object"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "taint": {
+            "items": {
+              "$ref": "#/components/schemas/SkillTaint"
+            },
+            "title": "Taint",
+            "type": "array"
+          },
+          "trifecta": {
+            "$ref": "#/components/schemas/TrifectaView"
+          },
+          "trifecta_evidence": {
+            "$ref": "#/components/schemas/TrifectaEvidence"
+          }
+        },
+        "required": [
+          "skill",
+          "package_hash",
+          "can",
+          "must",
+          "cannot",
+          "trifecta",
+          "decl_vs_impl",
+          "intent_grade",
+          "capabilities",
+          "taint",
+          "recommendations",
+          "dicv_items",
+          "injection_alert",
+          "risk",
+          "risk_subscores",
+          "decl_source",
+          "trifecta_evidence",
+          "analysis",
+          "risk_detail"
+        ],
+        "title": "SkillContract",
+        "type": "object"
+      },
+      "SkillDeployment": {
+        "additionalProperties": true,
+        "properties": {
+          "host_id": {
+            "default": "",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "default": "",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "package_hash": {
+            "default": "",
+            "title": "Package Hash",
+            "type": "string"
+          },
+          "skill_name": {
+            "default": "",
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "SkillDeployment",
+        "type": "object"
+      },
+      "SkillDicvItem": {
+        "additionalProperties": true,
+        "properties": {
+          "capability": {
+            "default": "",
+            "title": "Capability",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "risk_hint": {
+            "default": "",
+            "title": "Risk Hint",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "SkillDicvItem",
+        "type": "object"
+      },
+      "SkillDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/SkillScanMeta"
+          },
+          "contracts": {
+            "$ref": "#/components/schemas/ContractsDiff"
+          },
+          "dicv": {
+            "$ref": "#/components/schemas/DicvDiff"
+          },
+          "findings": {
+            "$ref": "#/components/schemas/FindingKeyed"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/RiskDiff"
+          },
+          "target": {
+            "$ref": "#/components/schemas/SkillScanMeta"
+          }
+        },
+        "required": [
+          "base",
+          "target",
+          "risk",
+          "findings",
+          "contracts",
+          "dicv"
+        ],
+        "title": "SkillDiff",
+        "type": "object"
+      },
+      "SkillFinding": {
+        "additionalProperties": true,
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id",
+          "category",
+          "severity",
+          "message",
+          "evidence",
+          "where"
+        ],
+        "title": "SkillFinding",
+        "type": "object"
+      },
+      "SkillListView": {
+        "additionalProperties": true,
+        "properties": {
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillSummary"
+            },
+            "title": "Skills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "skills"
+        ],
+        "title": "SkillListView",
+        "type": "object"
+      },
+      "SkillRecord": {
+        "additionalProperties": true,
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/SkillContract"
+          },
+          "findings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkillFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "hash": {
+            "default": "",
+            "title": "Hash",
+            "type": "string"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
+          "scanner_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanner Version"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract"
+        ],
+        "title": "SkillRecord",
+        "type": "object"
+      },
+      "SkillScan": {
+        "additionalProperties": true,
+        "properties": {
+          "contract": {
+            "$ref": "#/components/schemas/SkillContract"
+          },
+          "deployments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkillDeployment"
+            },
+            "title": "Deployments",
+            "type": "array"
+          },
+          "findings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SkillFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "hash": {
+            "default": "",
+            "title": "Hash",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "scanned_at": {
+            "default": "",
+            "title": "Scanned At",
+            "type": "string"
+          },
+          "scanner_version": {
+            "default": "",
+            "title": "Scanner Version",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract"
+        ],
+        "title": "SkillScan",
+        "type": "object"
+      },
+      "SkillScanMeta": {
+        "additionalProperties": true,
+        "properties": {
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
+          "scanner_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanner Version"
+          }
+        },
+        "title": "SkillScanMeta",
+        "type": "object"
+      },
       "SkillScanRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2248,6 +5768,604 @@
           "root"
         ],
         "title": "SkillScanRequest",
+        "type": "object"
+      },
+      "SkillSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "deployment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Count"
+          },
+          "hash": {
+            "default": "",
+            "title": "Hash",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
+          "scanner_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanner Version"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "SkillSummary",
+        "type": "object"
+      },
+      "SkillTaint": {
+        "additionalProperties": true,
+        "properties": {
+          "file": {
+            "default": "",
+            "title": "File",
+            "type": "string"
+          },
+          "lines": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "sink_desc": {
+            "default": "",
+            "title": "Sink Desc",
+            "type": "string"
+          },
+          "source_desc": {
+            "default": "",
+            "title": "Source Desc",
+            "type": "string"
+          },
+          "var": {
+            "default": "",
+            "title": "Var",
+            "type": "string"
+          }
+        },
+        "title": "SkillTaint",
+        "type": "object"
+      },
+      "SkillVersionListView": {
+        "additionalProperties": true,
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/SkillVersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "SkillVersionListView",
+        "type": "object"
+      },
+      "SkillVersionSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "deployment_count": {
+            "default": 0,
+            "title": "Deployment Count",
+            "type": "integer"
+          },
+          "deployment_status": {
+            "default": "",
+            "title": "Deployment Status",
+            "type": "string"
+          },
+          "hash": {
+            "default": "",
+            "title": "Hash",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "risk": {
+            "default": "",
+            "title": "Risk",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "scanned_at": {
+            "default": "",
+            "title": "Scanned At",
+            "type": "string"
+          },
+          "scanner_version": {
+            "default": "",
+            "title": "Scanner Version",
+            "type": "string"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "SkillVersionSummary",
+        "type": "object"
+      },
+      "SsoStatusView": {
+        "additionalProperties": true,
+        "properties": {
+          "ldap": {
+            "title": "Ldap",
+            "type": "boolean"
+          },
+          "oidc": {
+            "title": "Oidc",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "oidc",
+          "ldap"
+        ],
+        "title": "SsoStatusView",
+        "type": "object"
+      },
+      "StatsView": {
+        "additionalProperties": true,
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "integer"
+          },
+          "byDecidedBy": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bydecidedby",
+            "type": "object"
+          },
+          "byHost": {
+            "items": {
+              "$ref": "#/components/schemas/HostStat"
+            },
+            "title": "Byhost",
+            "type": "array"
+          },
+          "bySeverity": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Byseverity",
+            "type": "object"
+          },
+          "denied": {
+            "title": "Denied",
+            "type": "integer"
+          },
+          "escalated": {
+            "title": "Escalated",
+            "type": "integer"
+          },
+          "interceptionRate": {
+            "title": "Interceptionrate",
+            "type": "number"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "allowed",
+          "denied",
+          "escalated",
+          "interceptionRate",
+          "sessions",
+          "bySeverity",
+          "byDecidedBy",
+          "byHost"
+        ],
+        "title": "StatsView",
+        "type": "object"
+      },
+      "StringListDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "removed"
+        ],
+        "title": "StringListDiff",
+        "type": "object"
+      },
+      "SubscoreDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "delta": {
+            "title": "Delta",
+            "type": "number"
+          },
+          "from": {
+            "title": "From",
+            "type": "number"
+          },
+          "to": {
+            "title": "To",
+            "type": "number"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "delta"
+        ],
+        "title": "SubscoreDiff",
+        "type": "object"
+      },
+      "TimeBucketRow": {
+        "additionalProperties": true,
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "by_rules": {
+            "title": "By Rules",
+            "type": "integer"
+          },
+          "by_watcher": {
+            "title": "By Watcher",
+            "type": "integer"
+          },
+          "denied": {
+            "title": "Denied",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bucket",
+          "total",
+          "denied",
+          "by_rules",
+          "by_watcher"
+        ],
+        "title": "TimeBucketRow",
+        "type": "object"
+      },
+      "TimeSeriesView": {
+        "additionalProperties": true,
+        "properties": {
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/TimeBucketRow"
+            },
+            "title": "Buckets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "buckets"
+        ],
+        "title": "TimeSeriesView",
+        "type": "object"
+      },
+      "TraceEntry": {
+        "additionalProperties": true,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "kind",
+          "ts",
+          "payload"
+        ],
+        "title": "TraceEntry",
+        "type": "object"
+      },
+      "TrialEffectiveConfig": {
+        "additionalProperties": true,
+        "properties": {
+          "active_rules": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ActiveRuleBrief"
+            },
+            "title": "Active Rules",
+            "type": "array"
+          },
+          "config_version": {
+            "title": "Config Version",
+            "type": "string"
+          },
+          "dlp_enabled": {
+            "default": false,
+            "title": "Dlp Enabled",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "policy": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Policy",
+            "type": "object"
+          },
+          "shadow_rules": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ActiveRuleBrief"
+            },
+            "title": "Shadow Rules",
+            "type": "array"
+          },
+          "watcher": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Watcher",
+            "type": "object"
+          }
+        },
+        "required": [
+          "host_id",
+          "group_id",
+          "group_name",
+          "config_version"
+        ],
+        "title": "TrialEffectiveConfig",
+        "type": "object"
+      },
+      "TrialFinalDecision": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "allow",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "decided_by",
+          "reason"
+        ],
+        "title": "TrialFinalDecision",
+        "type": "object"
+      },
+      "TrialInputView": {
+        "additionalProperties": true,
+        "properties": {
+          "args_text": {
+            "title": "Args Text",
+            "type": "string"
+          },
+          "host_id": {
+            "title": "Host Id",
+            "type": "string"
+          },
+          "intent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent"
+          },
+          "params": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Params",
+            "type": "object"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_id",
+          "tool_name",
+          "args_text"
+        ],
+        "title": "TrialInputView",
+        "type": "object"
+      },
+      "TrialLayer": {
+        "additionalProperties": true,
+        "properties": {
+          "active_rule_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Rule Count"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Detail"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "name",
+          "verdict",
+          "detail"
+        ],
+        "title": "TrialLayer",
         "type": "object"
       },
       "TrialRequest": {
@@ -2294,6 +6412,187 @@
         "title": "TrialRequest",
         "type": "object"
       },
+      "TrialResultView": {
+        "additionalProperties": true,
+        "properties": {
+          "effective_config": {
+            "$ref": "#/components/schemas/TrialEffectiveConfig"
+          },
+          "final_decision": {
+            "$ref": "#/components/schemas/TrialFinalDecision"
+          },
+          "input": {
+            "$ref": "#/components/schemas/TrialInputView"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/TrialLayer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "self_learning": {
+            "$ref": "#/components/schemas/TrialSelfLearning"
+          },
+          "trial_id": {
+            "title": "Trial Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trial_id",
+          "input",
+          "effective_config",
+          "layers",
+          "final_decision",
+          "self_learning"
+        ],
+        "title": "TrialResultView",
+        "type": "object"
+      },
+      "TrialSelfLearning": {
+        "additionalProperties": true,
+        "properties": {
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "rule_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Type"
+          },
+          "suggested_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Pattern"
+          }
+        },
+        "required": [
+          "suggested_pattern",
+          "rule_type",
+          "eligible",
+          "note"
+        ],
+        "title": "TrialSelfLearning",
+        "type": "object"
+      },
+      "TrifectaEvidence": {
+        "additionalProperties": true,
+        "properties": {
+          "external_comms": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TrifectaSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Comms"
+          },
+          "handles_untrusted": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TrifectaSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handles Untrusted"
+          },
+          "reads_private": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TrifectaSource"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reads Private"
+          }
+        },
+        "title": "TrifectaEvidence",
+        "type": "object"
+      },
+      "TrifectaSource": {
+        "additionalProperties": true,
+        "properties": {
+          "certainty": {
+            "default": "",
+            "title": "Certainty",
+            "type": "string"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "source": {
+            "default": "",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "title": "TrifectaSource",
+        "type": "object"
+      },
+      "TrifectaView": {
+        "additionalProperties": true,
+        "properties": {
+          "external_comms": {
+            "default": false,
+            "title": "External Comms",
+            "type": "boolean"
+          },
+          "handles_untrusted": {
+            "default": false,
+            "title": "Handles Untrusted",
+            "type": "boolean"
+          },
+          "reads_private": {
+            "default": false,
+            "title": "Reads Private",
+            "type": "boolean"
+          }
+        },
+        "title": "TrifectaView",
+        "type": "object"
+      },
       "UserCreate": {
         "additionalProperties": false,
         "properties": {
@@ -2326,6 +6625,23 @@
         "title": "UserCreate",
         "type": "object"
       },
+      "UserListView": {
+        "additionalProperties": true,
+        "properties": {
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UserView"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "title": "UserListView",
+        "type": "object"
+      },
       "UserUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -2338,6 +6654,57 @@
           "active"
         ],
         "title": "UserUpdate",
+        "type": "object"
+      },
+      "UserView": {
+        "additionalProperties": true,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "avatarVersion": {
+            "title": "Avatarversion",
+            "type": "string"
+          },
+          "hasAvatar": {
+            "title": "Hasavatar",
+            "type": "boolean"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "userId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userid"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "role",
+          "hasAvatar",
+          "avatarVersion"
+        ],
+        "title": "UserView",
         "type": "object"
       },
       "ValidationError": {
@@ -2378,6 +6745,62 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "ValueDiff": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "changed"
+        ],
+        "title": "ValueDiff",
         "type": "object"
       },
       "WatcherPatch": {
@@ -2581,6 +7004,32 @@
         ],
         "title": "WatcherView",
         "type": "object"
+      },
+      "api__auth__OkResult": {
+        "additionalProperties": true,
+        "properties": {
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "title": "OkResult",
+        "type": "object"
+      },
+      "api__providers__OkResult": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "OkResult",
+        "type": "object"
       }
     }
   },
@@ -2615,7 +7064,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AlertListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2666,7 +7117,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2715,7 +7168,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistoryView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2772,7 +7227,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BlockListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2819,7 +7276,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/EvalView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2927,7 +7386,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionStatusView"
+                }
               }
             },
             "description": "Successful Response"
@@ -2966,7 +7427,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionRunView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3013,7 +7476,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleHitListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3070,7 +7535,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3110,7 +7577,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDetailView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3150,7 +7619,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionTraceView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3197,7 +7668,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TimeSeriesView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3226,7 +7699,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IntegrityView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3274,7 +7749,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResultView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3313,7 +7790,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResultView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3342,7 +7821,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/api__auth__OkResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -3361,7 +7842,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3460,7 +7943,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/api__auth__OkResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -3499,7 +7984,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3528,7 +8015,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SsoStatusView"
+                }
               }
             },
             "description": "Successful Response"
@@ -3547,7 +8036,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatusView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4471,7 +8962,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OkResult"
+                  "$ref": "#/components/schemas/api__providers__OkResult"
                 }
               }
             },
@@ -4647,7 +9138,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4708,7 +9201,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4758,7 +9253,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResolveView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4799,7 +9296,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RulesBundleView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4836,7 +9335,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCandidateRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -4886,7 +9387,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleApprovalResultView"
+                }
               }
             },
             "description": "Successful Response"
@@ -4936,7 +9439,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCandidateRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -4977,7 +9482,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleExceptionListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5062,7 +9569,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleApprovalResultView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5157,7 +9666,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleExceptionRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -5207,7 +9718,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCandidateRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -5302,7 +9815,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleRow"
+                }
               }
             },
             "description": "Successful Response"
@@ -5342,7 +9857,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RuleVersionListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5383,7 +9900,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5434,7 +9953,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5481,7 +10002,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5521,7 +10044,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionApproveView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5595,7 +10120,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRecord"
+                }
               }
             },
             "description": "Successful Response"
@@ -5635,7 +10162,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillScan"
+                }
               }
             },
             "description": "Successful Response"
@@ -5684,7 +10213,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDiff"
+                }
               }
             },
             "description": "Successful Response"
@@ -5724,7 +10255,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillRecord"
+                }
               }
             },
             "description": "Successful Response"
@@ -5764,7 +10297,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SkillVersionListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5811,7 +10346,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatsView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5840,7 +10377,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SelfCheckView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5869,7 +10408,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TrialResultView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5898,7 +10439,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserListView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5925,7 +10468,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
               }
             },
             "description": "Successful Response"
@@ -5975,7 +10520,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
               }
             },
             "description": "Successful Response"
@@ -6025,7 +10572,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/api__auth__OkResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -6066,7 +10615,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsView"
+                }
               }
             },
             "description": "Successful Response"

@@ -24,8 +24,10 @@ import {
   OriginBadge,
   PatternExplanation,
   RuleMeta,
-  type RuleRow,
+  type PromotionAdvice,
+  type RuleExplanation,
 } from '../components/rules/rule-meta'
+import { pick, type RuleRow } from '../components/rules/rule-shared'
 import { CreateRuleDialog } from '../components/rules/create-rule-dialog'
 
 type Stage = 'builtin' | 'candidate' | 'shadow' | 'active' | 'rejected' | 'retired'
@@ -87,15 +89,17 @@ export default function RuleGovernance() {
       const advice = rule.advice
       const replay = rule.replay
       const adviceLabel = advice
-        ? ({ promote: '建议晋升', observe: '继续观察', reject: '建议拒绝' } as const)[advice.recommendation]
+        ? ({ promote: '建议晋升', observe: '继续观察', reject: '建议拒绝' } as const)[String(advice.recommendation) as 'promote' | 'observe' | 'reject']
         : ''
       let message = '规则已生效'
-      if (advice) message += ` · ${adviceLabel}（${Math.round(advice.score)}分）`
-      if (replay?.status === 'ok' && replay.sampled > 0) {
+      if (advice) message += ` · ${adviceLabel}（${Math.round(Number(advice.score) || 0)}分）`
+      if (replay?.status === 'ok' && (replay.sampled ?? 0) > 0) {
         const percent = Math.round((replay.ratio || 0) * 100)
-        message += replay.matched > 0
-          ? ` · 历史回放命中 ${replay.matched}/${replay.sampled}（${percent}%）`
-          : ` · 历史回放 ${replay.sampled} 条样本无命中`
+        const sampled = replay.sampled ?? 0
+        const matched = replay.matched ?? 0
+        message += matched > 0
+          ? ` · 历史回放命中 ${matched}/${sampled}（${percent}%）`
+          : ` · 历史回放 ${sampled} 条样本无命中`
       }
       toast(message, 'ok')
     },
@@ -188,11 +192,12 @@ export default function RuleGovernance() {
       <div className="divide-y divide-border border-y border-border">
         {rows.map((rule) => {
           const builtin = stage === 'builtin'
-          const manual = 'origin' in rule && rule.origin === 'manual'
+          const manual = pick(rule, 'origin') === 'manual'
+          const name = pick(rule, 'name')
           const title = builtin
-            ? rule.id
-            : 'name' in rule && rule.name
-              ? rule.name
+            ? String(rule.id)
+            : typeof name === 'string' && name
+              ? name
               : `${manual ? '自定义规则' : '学习规则'} #${rule.id}`
           return (
             <motion.article
@@ -215,16 +220,16 @@ export default function RuleGovernance() {
                   }`} />
                   <h3 className="font-mono text-[13px] font-semibold text-text">{title}</h3>
                   <OriginBadge rule={rule} builtin={builtin} />
-                  {'mandatory' in rule && rule.mandatory && (
+                  {!!pick(rule, 'mandatory') && (
                     <span className="rounded border border-signal-red/30 px-1.5 py-0.5 text-[10px] font-semibold text-signal-red">强制</span>
                   )}
-                  {'advice' in rule && rule.advice && <AdviceBadge advice={rule.advice} />}
+                  {!!pick(rule, 'advice') && <AdviceBadge advice={pick(rule, 'advice') as unknown as PromotionAdvice} />}
                 </div>
                 <code className="block overflow-x-auto font-mono text-xs leading-6 text-accent">{rule.pattern}</code>
-                <p className="mt-1 text-xs leading-5 text-text-secondary">{rule.reason || '暂无说明'}</p>
+                <p className="mt-1 text-xs leading-5 text-text-secondary">{String(pick(rule, 'reason') ?? '暂无说明')}</p>
                 <div className="mt-2"><RuleMeta rule={rule} /></div>
-                {'evidence' in rule && <EvidenceLines evidence={rule.evidence} />}
-                {'explanation' in rule && rule.explanation && <PatternExplanation explanation={rule.explanation} />}
+                {!!pick(rule, 'evidence') && <EvidenceLines evidence={pick(rule, 'evidence') as Record<string, unknown>[] | undefined} />}
+                {!!pick(rule, 'explanation') && <PatternExplanation explanation={pick(rule, 'explanation') as unknown as RuleExplanation} />}
               </div>
 
               <div className="flex flex-wrap gap-2 lg:justify-end">

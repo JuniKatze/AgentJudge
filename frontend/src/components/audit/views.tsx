@@ -15,7 +15,7 @@ import {
   getStats,
   getTimeseries,
 } from '../../lib/api'
-import type { AuditCall, AuditSessionSummary } from '../../lib/types'
+import type { AuditCall, AuditSessionSummary } from '../../lib/api-generated'
 import { useAuth } from '../../lib/auth-context'
 import { SEVERITY_LABEL, actionLabel, dateTime, sourceLabel } from './shared'
 
@@ -347,10 +347,10 @@ export function OverviewView() {
         </div>
       </OverviewSection>
 
-      <OverviewSection title="间接注入告警" meta={`${alerts.length} 条`}>
+      <OverviewSection title="系统告警" meta={`${alerts.length} 条`}>
         <div className="divide-y divide-border border-y border-border">
           {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-xs font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-xs leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-[11px] text-text-muted">{dateTime(alert.ts)}</span></div>)}
-          {!alerts.length && <div className="py-8 text-center text-xs text-text-muted">没有间接注入告警</div>}
+          {!alerts.length && <div className="py-8 text-center text-xs text-text-muted">暂无系统告警</div>}
         </div>
       </OverviewSection>
     </div>

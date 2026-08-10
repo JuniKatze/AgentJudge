@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+from pathlib import Path
+
+# 可能从仓库根目录经 ops/restore-drill.sh 调用：确保 backend 包可导入。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
 REQUIRED_TABLES = (

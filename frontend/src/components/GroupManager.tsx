@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import type { AgentGroup } from '../lib/types'
+import type { GroupView as AgentGroup } from '../lib/api-generated'
 import { getGroups, createGroup, updateGroup, deleteGroup } from '../lib/api'
 import Icon from './Icon'
 

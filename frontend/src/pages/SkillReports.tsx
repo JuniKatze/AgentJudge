@@ -26,8 +26,8 @@ export default function SkillReports() {
   const isLoading = skillsQuery.isLoading
   const filtered = useMemo(
     () => skills
-      .filter((skill) => (!query || skill.name.toLowerCase().includes(query.toLowerCase())) && (!risk || skill.risk === risk))
-      .sort((a, b) => (riskOrder[b.risk] || 0) - (riskOrder[a.risk] || 0)),
+      .filter((skill) => (!query || (skill.name || '').toLowerCase().includes(query.toLowerCase())) && (!risk || skill.risk === risk))
+      .sort((a, b) => (riskOrder[b.risk || 'low'] || 0) - (riskOrder[a.risk || 'low'] || 0)),
     [skills, query, risk],
   )
 
@@ -78,7 +78,7 @@ export default function SkillReports() {
         {filtered.map((skill) => (
           <Link
             key={`${skill.name}-${skill.hash}`}
-            to={skill.scan_id ? `/governance/skills/${skill.scan_id}` : `/governance/skills?name=${encodeURIComponent(skill.name)}`}
+            to={skill.scan_id ? `/governance/skills/${skill.scan_id}` : `/governance/skills?name=${encodeURIComponent(skill.name || '')}`}
             className="group grid gap-3 py-5 transition-colors hover:bg-surface-1/40 md:grid-cols-[minmax(0,1fr)_130px_130px_150px_24px] md:items-center md:px-2"
           >
             <div className="min-w-0">
@@ -87,7 +87,7 @@ export default function SkillReports() {
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-text-muted">风险</div>
-              <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk}</div>
+              <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk || 'low'] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk || 'low'}</div>
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-text-muted">部署主机</div>

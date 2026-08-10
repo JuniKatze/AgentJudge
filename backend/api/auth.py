@@ -51,6 +51,46 @@ class PasswordReset(ContractModel):
     password: str = Field(min_length=1, max_length=4096)
 
 
+# ── Response contracts (single source for frontend codegen) ─────────────────
+
+class _Resp(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class UserView(_Resp):
+    username: str
+    role: str
+    hasAvatar: bool
+    avatarVersion: str
+    userId: int | None = None
+    active: bool | None = None
+
+
+class UserListView(_Resp):
+    users: list[UserView]
+
+
+class LoginResultView(_Resp):
+    user: UserView
+    sessionId: str
+    expiresAt: str
+
+
+class AuthStatusView(_Resp):
+    initialized: bool
+    authenticated: bool
+    user: UserView | None = None
+
+
+class SsoStatusView(_Resp):
+    oidc: bool
+    ldap: bool
+
+
+class OkResult(_Resp):
+    ok: bool = True
+
+
 def _remote_addr(request: Request) -> str:
     return request.client.host if request.client else ""
 
@@ -182,7 +222,7 @@ class AuthBoundary:
             prefix="/api", tags=["Auth"], dependencies=[Depends(self.require_auth)],
         )
 
-        @public.get("/status")
+        @public.get("/status", response_model=AuthStatusView)
         async def status(request: Request):
             session = await self.request_session(request)
             return {
@@ -194,7 +234,7 @@ class AuthBoundary:
                 ),
             }
 
-        @public.post("/login")
+        @public.post("/login", response_model=LoginResultView)
         async def login(body: LoginRequest, request: Request):
             remote = _remote_addr(request)
             if self._login_is_blocked(remote):
@@ -221,7 +261,7 @@ class AuthBoundary:
             self._set_session_cookie(response, request, token)
             return response
 
-        @public.post("/logout")
+        @public.post("/logout", response_model=OkResult)
         async def logout(request: Request):
             token = request.cookies.get(self.session_cookie_name, "")
             session = (
@@ -238,7 +278,7 @@ class AuthBoundary:
             self._clear_session_cookie(response)
             return response
 
-        @public.get("/sso-status")
+        @public.get("/sso-status", response_model=SsoStatusView)
         async def sso_status():
             from setting.sso import ldap_enabled, oidc_enabled
             return {"oidc": oidc_enabled(), "ldap": ldap_enabled()}
@@ -290,7 +330,7 @@ class AuthBoundary:
             self._set_session_cookie(response, request, token)
             return response
 
-        @public.post("/ldap")
+        @public.post("/ldap", response_model=LoginResultView)
         async def ldap_login(body: LoginRequest, request: Request):
             from setting.sso import authenticate_ldap
             remote = _remote_addr(request)
@@ -311,14 +351,14 @@ class AuthBoundary:
             self._set_session_cookie(response, request, token)
             return response
 
-        @protected.get("/auth/me")
+        @protected.get("/auth/me", response_model=UserView)
         async def me(request: Request):
             return {
                 key: value for key, value in request.state.admin.items()
                 if key != "tokenHash"
             }
 
-        @protected.put("/auth/profile")
+        @protected.put("/auth/profile", response_model=UserView)
         async def update_profile(body: ProfileUpdate, request: Request):
             avatar_data = None
             avatar_mime = ""
@@ -340,7 +380,7 @@ class AuthBoundary:
             )
             return user
 
-        @protected.put("/auth/password")
+        @protected.put("/auth/password", response_model=OkResult)
         async def change_password(body: PasswordUpdate, request: Request):
             if body.newPassword != body.confirmPassword:
                 raise HTTPException(status_code=400, detail="两次输入的新密码不一致")
@@ -373,12 +413,14 @@ class AuthBoundary:
                 headers={"Cache-Control": "private, max-age=3600", "ETag": f'"{version}"'},
             )
 
-        @protected.get("/users", dependencies=[Depends(self.require_admin)])
+        @protected.get("/users", dependencies=[Depends(self.require_admin)],
+                       response_model=UserListView)
         async def list_users():
             return {"users": await self._state.auth_store.list_users()}
 
         @protected.post(
             "/users", status_code=201, dependencies=[Depends(self.require_admin)],
+            response_model=UserView,
         )
         async def create_user(body: UserCreate, request: Request):
             try:
@@ -398,6 +440,7 @@ class AuthBoundary:
 
         @protected.patch(
             "/users/{user_id}", dependencies=[Depends(self.require_admin)],
+            response_model=UserView,
         )
         async def update_user(user_id: int, body: UserUpdate):
             try:
@@ -413,7 +456,7 @@ class AuthBoundary:
 
         @protected.post(
             "/users/{user_id}/reset-password",
-            dependencies=[Depends(self.require_admin)],
+            dependencies=[Depends(self.require_admin)], response_model=OkResult,
         )
         async def reset_password(user_id: int, body: PasswordReset, request: Request):
             try:

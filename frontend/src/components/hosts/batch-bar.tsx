@@ -1,4 +1,4 @@
-import type { AgentGroup } from '../../lib/types'
+import type { GroupView as AgentGroup } from '../../lib/api-generated'
 
 export function BatchActionBar({ count, busy, groups, onConnect, onDisconnect, onDelete, onGroup }: {
   count: number

@@ -5,7 +5,7 @@ import Btn from '../components/Btn'
 import Icon from '../components/Icon'
 import { getWatcherDiagnostics, runSelfCheck } from '../lib/api'
 import { useDash } from '../lib/dash-context'
-import type { SelfCheckResult } from '../lib/types'
+import type { SelfCheckView as SelfCheckResult } from '../lib/api-generated'
 import { toast } from '../lib/toast-store'
 import { DiagnosticsList } from './settings/shared'
 

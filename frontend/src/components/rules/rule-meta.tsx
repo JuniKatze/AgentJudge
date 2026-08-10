@@ -1,14 +1,27 @@
 import { useState } from 'react'
-import type {
-  ActiveRule,
-  BuiltinRule,
-  PromotionAdvice,
-  RuleCandidate,
-  RuleExplanation,
-} from '../../lib/types'
+import type { Severity } from '../../lib/types'
 import { severityLabel, actionLabel } from './constants'
+import { pick, type RuleRow } from './rule-shared'
 
-export type RuleRow = BuiltinRule | RuleCandidate | ActiveRule
+export type { RuleRow } from './rule-shared'
+
+// 候选行 advice/explanation 是生成契约里的自由 dict；这里给出页面视图模型，
+// 只描述本组件消费的字段，不复制整份 API 响应类型。
+export interface PromotionAdvice {
+  recommendation: 'promote' | 'observe' | 'reject'
+  score: number
+  reasons: string[]
+}
+
+export interface RuleExplanation {
+  summary: string
+  targets: string[]
+  matched_shape: string
+  risk_factors: string[]
+  warnings: string[]
+  evidence_notes: string[]
+  advice: { recommendation: string; label: string; score: number }
+}
 
 const adviceMeta: Record<PromotionAdvice['recommendation'], { label: string; className: string }> = {
   promote: { label: '建议晋升', className: 'border-signal-green/40 text-signal-green' },
@@ -91,24 +104,32 @@ export function PatternExplanation({ explanation }: { explanation: RuleExplanati
 }
 
 export function RuleMeta({ rule }: { rule: RuleRow }) {
-  const tool = 'tool_selector' in rule && rule.tool_selector
-    ? rule.tool_selector
-    : 'source_tool' in rule && rule.source_tool
-      ? rule.source_tool
+  const tool = typeof pick(rule, 'tool_selector') === 'string'
+    ? String(pick(rule, 'tool_selector'))
+    : typeof pick(rule, 'source_tool') === 'string'
+      ? String(pick(rule, 'source_tool'))
       : '*'
-  const severity = rule.severity || 'high'
-  const action = rule.action || 'deny'
+  const severity = (rule.severity || 'high') as Severity
+  const action = (rule.action || 'deny') as 'deny' | 'inspect'
+  const scopeType = pick(rule, 'scope_type')
+  const scopeId = pick(rule, 'scope_id')
+  const originGroup = pick(rule, 'origin_group_id')
+  const origin = pick(rule, 'origin')
+  const confidence = pick(rule, 'confidence')
+  const shadowHits = pick(rule, 'shadow_hits')
+  const falsePositives = pick(rule, 'false_positives')
+  const supportCount = pick(rule, 'support_count')
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text-secondary">
       <span>工具 {tool === '*' ? '全部' : tool}</span>
       <span>风险 {severityLabel[severity]}</span>
       <span>处置 {actionLabel[action]}</span>
-      {'scope_type' in rule && rule.scope_type && <span>范围 {rule.scope_type}{rule.scope_id ? ` · ${rule.scope_id.slice(0, 8)}` : ''}</span>}
-      {'origin_group_id' in rule && rule.origin_group_id && <span>来源组 {rule.origin_group_id.slice(0, 8)}</span>}
-      {'confidence' in rule && rule.origin !== 'manual' && <span>置信度 {Number(rule.confidence || 0).toFixed(2)}</span>}
-      {'shadow_hits' in rule && <span>影子命中 {rule.shadow_hits || 0}</span>}
-      {'false_positives' in rule && <span>误报 {rule.false_positives || 0}</span>}
-      {'support_count' in rule && Number(rule.support_count) > 1 && <span>支持 ×{rule.support_count}</span>}
+      {!!scopeType && <span>范围 {String(scopeType)}{scopeId ? ` · ${String(scopeId).slice(0, 8)}` : ''}</span>}
+      {!!originGroup && <span>来源组 {String(originGroup).slice(0, 8)}</span>}
+      {origin !== 'manual' && confidence != null && <span>置信度 {Number(confidence).toFixed(2)}</span>}
+      {shadowHits != null && <span>影子命中 {Number(shadowHits)}</span>}
+      {falsePositives != null && <span>误报 {Number(falsePositives)}</span>}
+      {supportCount != null && Number(supportCount) > 1 && <span>支持 ×{Number(supportCount)}</span>}
     </div>
   )
 }
@@ -117,11 +138,13 @@ export function OriginBadge({ rule, builtin }: { rule: RuleRow; builtin: boolean
   if (builtin) {
     return <span className="rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">系统内置</span>
   }
-  if ('origin' in rule && rule.origin === 'manual') {
+  const origin = pick(rule, 'origin')
+  const createdBy = pick(rule, 'created_by')
+  if (origin === 'manual') {
     return (
       <span
         className="rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-text-secondary"
-        title={rule.created_by ? `创建人：${rule.created_by}` : undefined}
+        title={createdBy ? `创建人：${String(createdBy)}` : undefined}
       >手动创建</span>
     )
   }

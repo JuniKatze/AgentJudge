@@ -178,3 +178,47 @@ async def test_reconcile_does_not_overwrite_backend_authoritative_decision():
     assert row["outcome"] == "deny", "Backend 权威 deny 不能被 Pointer allow 覆盖"
     assert row["delivery_status"] == "conflict"
     assert row["decision_id"] == "backend-deny"
+
+
+async def test_reconcile_fails_closed_when_pointer_has_no_valid_approval():
+    """Backend 重启后 Pointer 快照找不到任何有效审批 → fail-closed 自动拒绝。
+
+    没有审批不是"等一等再放行"：持久化行必须落到 failed/deny，绝不继承
+    Pointer 侧缺失状态作为授权。
+    """
+    store = ApprovalStateStore()
+    await store.init()
+    await store.transition(
+        "host-fc", "call-fc", "received",
+        context={"session_id": "session-fc", "_t0": 1.0},
+        request_event={"type": "approval_request", "toolCallId": "call-fc"},
+    )
+    pipeline = ApprovalPipeline(
+        _Hub(), _Unused(), _Cluster(), _Unused(), _Unused(), approval_store=store,
+    )
+    await pipeline.reconcile_pointer_state("host-fc", {"pending": [], "terminal": []})
+    row = await store.get("host-fc", "call-fc")
+    assert row["state"] == "failed"
+    assert row["outcome"] == "deny"
+    assert "fail-closed" in row["reason"]
+    assert row["delivery_status"] == "missing_at_pointer"
+
+
+async def test_reconcile_denies_orphan_pending_unknown_to_backend():
+    """Pointer 存在 Backend 无持久上下文的未登记审批 → fail-closed 拒绝。
+
+    孤儿审批不得被继承成有效授权；若落库则只能是 deny 终态。
+    """
+    store = ApprovalStateStore()
+    await store.init()
+    pipeline = ApprovalPipeline(
+        _Hub(), _Unused(), _Cluster(), _Unused(), _Unused(), approval_store=store,
+    )
+    await pipeline.reconcile_pointer_state("host-orphan", {
+        "pending": [{"toolCallId": "orphan-call", "state": "evaluating"}],
+        "terminal": [],
+    })
+    row = await store.get("host-orphan", "orphan-call")
+    assert row is not None and row["state"] == "closed"
+    assert row["outcome"] == "deny"
+    assert "未登记审批" in row["reason"]

@@ -1,6 +1,6 @@
 import StatusDot from '../StatusDot'
 import Icon from '../Icon'
-import type { Host } from '../../lib/types'
+import type { HostView as Host } from '../../lib/api-generated'
 
 export function HostTable({ loading, filtered, emptyText, selectedIds, getGroupName, onToggle, onToggleAll, onConnect, onDisconnect, onEdit, onDelete }: {
   loading: boolean

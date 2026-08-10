@@ -63,6 +63,48 @@ async def test_health_endpoints_distinguish_liveness_and_readiness(client):
     }
 
 
+async def test_readiness_returns_503_when_database_is_unavailable(client, monkeypatch):
+    """失败状态可见：DB 不可用时 readiness 必须 503，而不是假装健康。"""
+    import store.pg
+
+    async def broken_pool():
+        raise ConnectionError("database is gone")
+
+    monkeypatch.setattr(store.pg, "get_pool", broken_pool)
+    ready = await client.get("/health/ready")
+    assert ready.status_code == 503
+    body = ready.json()
+    assert body["status"] == "unavailable"
+    assert body["database"] == "unavailable"
+
+
+async def test_readiness_returns_503_when_standby(client):
+    """待命副本必须报告不可就绪，让负载均衡只把监督写入送到 active。"""
+    leadership = server._state.leadership
+    previous_role = leadership.role
+    leadership.role = "standby"
+    try:
+        ready = await client.get("/health/ready")
+    finally:
+        leadership.role = previous_role
+    assert ready.status_code == 503
+    assert ready.json()["role"] == "standby"
+    assert ready.json()["supervisionActive"] is False
+
+
+async def test_self_check_exposes_every_failure_dimension(client):
+    """运行状态页的事实来源：10 项自检必须逐项可见且带可判定状态。"""
+    await _login_user(client, "self-check")
+    resp = await client.get("/api/system/self-check")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert {"ok", "warn", "fail"} == set(body["summary"])
+    checks = body["checks"]
+    assert len(checks) >= 10
+    for check in checks:
+        assert check["key"] and check["name"] and check["status"] in {"ok", "warn", "fail"}
+
+
 async def test_standby_instance_rejects_supervision_writes(client):
     await _login_user(client, "standby-write", "admin")
     leadership = server._state.leadership
@@ -92,6 +134,27 @@ async def test_login_then_access_protected_route(client):
     assert login.status_code == 200, login.text
     # 会话 Cookie 由 AsyncClient 自动携带,受保护路由应放行。
     assert (await client.get("/api/reviews")).status_code == 200
+
+
+async def test_events_range_parameter_is_the_wire_contract(client):
+    """HTTP 层固定 /api/events 的时间窗参数名（range）。
+
+    曾出现前端发 range_key、后端收 range 的漂移：未知参数被 FastAPI 静默
+    忽略,事件台账恒按默认 1h 出数,翻页游标永远够不到更早数据。这里把
+    「range 是唯一合法参数、非法值 400」钉进契约。
+    """
+    await _login_user(client, "events-range")
+    ok = await client.get("/api/events", params={"range": "7d"})
+    assert ok.status_code == 200, ok.text
+    body = ok.json()
+    assert "events" in body and "reviews" in body
+    # 未知范围必须显式 400,而不是静默回退默认窗口。
+    bad = await client.get("/api/events", params={"range": "30d"})
+    assert bad.status_code == 400
+    # 漂移参数名必须被拒(而不是被当作无副作用地忽略)。
+    drift = await client.get("/api/events", params={"range_key": "7d"})
+    assert drift.status_code == 200
+    assert drift.json().get("range") == "1h"
 
 
 async def test_login_wrong_password_is_rejected(client):

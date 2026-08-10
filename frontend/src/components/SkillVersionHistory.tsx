@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getSkillScanDiff, getSkillVersions } from '../lib/api'
-import type { SkillDiff, SkillDicvItem, SkillFinding, SkillScan } from '../lib/types'
+import type { SkillDiff, SkillDicvItem, SkillFinding, SkillScan } from '../lib/api-generated'
 import QueryError from './QueryError'
 
 const RISK_META: Record<string, { label: string; className: string }> = {
@@ -191,7 +191,7 @@ function DicvDiff({ dicv }: { dicv: SkillDiff['dicv'] }) {
   const empty = !verdicts.length && !dicv.injection_alert.changed
     && !items.added.length && !items.removed.length && !items.changed.length
   if (empty) return <div className="text-xs text-text-muted">声明与实现对照（DICV）结论一致。</div>
-  const itemLabel = (item: SkillDicvItem) => `${item.capability}：${dicvStatusLabel(item.status)}`
+  const itemLabel = (item: SkillDicvItem) => `${item.capability}：${dicvStatusLabel(item.status || '')}`
   return (
     <div className="space-y-3">
       {verdicts.length > 0 && (
@@ -220,7 +220,7 @@ function DicvDiff({ dicv }: { dicv: SkillDiff['dicv'] }) {
             <div key={`c-${index}`} className="flex items-center gap-3 py-2.5 text-xs">
               <ToneBadge tone="changed" />
               <span className="font-mono text-text">{change.after.capability}</span>
-              <span className="text-[10px] text-text-muted">{dicvStatusLabel(change.before.status)} → {dicvStatusLabel(change.after.status)}</span>
+              <span className="text-[10px] text-text-muted">{dicvStatusLabel(change.before.status || '')} → {dicvStatusLabel(change.after.status || '')}</span>
             </div>
           ))}
         </div>
@@ -234,7 +234,7 @@ function DiffView({ diff }: { diff: SkillDiff }) {
     up: { label: '风险上升', className: 'bg-danger-light text-signal-red' },
     down: { label: '风险下降', className: 'bg-success-light text-signal-green' },
     same: { label: '等级不变', className: 'bg-bg-subtle text-text-muted' },
-  }[diff.risk.direction]
+  }[diff.risk.direction] ?? { label: '等级不变', className: 'bg-bg-subtle text-text-muted' }
   const changedSubscores = Object.entries(diff.risk.subscores).filter(([, value]) => value.delta !== 0)
   return (
     <div className="mb-6 space-y-6 rounded-xl border border-border-accent bg-primary-pale/40 p-5" data-testid="skill-version-diff">
@@ -245,7 +245,7 @@ function DiffView({ diff }: { diff: SkillDiff }) {
           对比目标 <span className="font-mono text-text">#{diff.target.scan_id}</span>
         </span>
         <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${directionMeta.className}`}>{directionMeta.label}</span>
-        <span className="text-xs"><RiskLabel risk={diff.risk.from} /><span className="mx-1 text-text-muted">→</span><RiskLabel risk={diff.risk.to} /></span>
+        <span className="text-xs"><RiskLabel risk={String(diff.risk.from)} /><span className="mx-1 text-text-muted">→</span><RiskLabel risk={String(diff.risk.to)} /></span>
       </div>
 
       {changedSubscores.length > 0 && (
@@ -291,7 +291,7 @@ function DiffView({ diff }: { diff: SkillDiff }) {
 export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
   const { data: versions = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['skill-versions', scan.name],
-    queryFn: () => getSkillVersions(scan.name),
+    queryFn: () => getSkillVersions(scan.name || ''),
   })
   const otherVersions = useMemo(() => versions.filter((v) => v.scan_id !== scan.scan_id), [versions, scan.scan_id])
   const [baseId, setBaseId] = useState('')
@@ -312,7 +312,7 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
 
   const versionLabel = (scanId: number) => {
     const v = versions.find((item) => item.scan_id === scanId)
-    return v ? `#${v.scan_id} · ${shortHash(v.hash)} · ${v.risk}` : ''
+    return v ? `#${v.scan_id} · ${shortHash(v.hash || '')} · ${v.risk || 'low'}` : ''
   }
 
   return (
@@ -327,7 +327,7 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
               className="rounded-lg border border-border bg-surface-1 px-2 py-1.5 font-mono text-[11px]"
             >
               {versions.filter((v) => String(v.scan_id) !== effectiveTarget).map((v) => (
-                <option key={v.scan_id} value={String(v.scan_id)}>#{v.scan_id} · {shortHash(v.hash)} · {v.risk}</option>
+                <option key={v.scan_id} value={String(v.scan_id)}>#{v.scan_id} · {shortHash(v.hash || '')} · {v.risk || 'low'}</option>
               ))}
             </select>
           </label>
@@ -339,11 +339,11 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
               className="rounded-lg border border-border bg-surface-1 px-2 py-1.5 font-mono text-[11px]"
             >
               {versions.filter((v) => String(v.scan_id) !== effectiveBase).map((v) => (
-                <option key={v.scan_id} value={String(v.scan_id)}>#{v.scan_id} · {shortHash(v.hash)} · {v.risk}</option>
+                <option key={v.scan_id} value={String(v.scan_id)}>#{v.scan_id} · {shortHash(v.hash || '')} · {v.risk || 'low'}</option>
               ))}
             </select>
           </label>
-          {canCompare && diff && <span className="text-[10px] text-text-muted">{versionLabel(diff.base.scan_id)} → {versionLabel(diff.target.scan_id)}</span>}
+          {canCompare && diff && <span className="text-[10px] text-text-muted">{versionLabel(diff.base.scan_id ?? 0)} → {versionLabel(diff.target.scan_id ?? 0)}</span>}
         </div>
       )}
 
@@ -358,12 +358,12 @@ export default function SkillVersionHistory({ scan }: { scan: SkillScan }) {
               to={`/governance/skills/${version.scan_id}`}
               className="font-mono text-xs text-text hover:text-accent"
             >
-              #{version.scan_id} · {shortHash(version.hash)}
+              #{version.scan_id} · {shortHash(version.hash || '')}
             </Link>
-            <span className="text-xs"><RiskLabel risk={version.risk} /></span>
-            <span className="text-[11px] text-text-muted">{DEPLOYMENT_STATUS[version.deployment_status] || version.deployment_status} · {version.deployment_count} 台主机</span>
+            <span className="text-xs"><RiskLabel risk={version.risk || 'low'} /></span>
+            <span className="text-[11px] text-text-muted">{DEPLOYMENT_STATUS[version.deployment_status || 'none'] || version.deployment_status || '未部署'} · {version.deployment_count ?? 0} 台主机</span>
             <span className="text-[11px] text-text-muted">扫描器 v{version.scanner_version}</span>
-            <span className="text-[11px] text-text-secondary">{new Date(version.scanned_at).toLocaleString('zh-CN')}</span>
+            <span className="text-[11px] text-text-secondary">{new Date(version.scanned_at || '').toLocaleString('zh-CN')}</span>
             {version.scan_id === scan.scan_id && <span className="rounded bg-primary-pale px-1.5 py-0.5 text-[10px] font-medium text-primary">当前报告</span>}
           </div>
         ))}

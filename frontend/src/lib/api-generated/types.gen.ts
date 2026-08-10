@@ -5,6 +5,518 @@ export type ClientOptions = {
 };
 
 /**
+ * ActiveRuleBrief
+ */
+export type ActiveRuleBrief = {
+    /**
+     * Action
+     */
+    action?: string | null;
+    /**
+     * Id
+     */
+    id?: string;
+    /**
+     * Pattern
+     */
+    pattern?: string;
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Version
+     */
+    version?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * AgentTraceStep
+ *
+ * One watcher reasoning step persisted on the review item.
+ */
+export type AgentTraceStep = {
+    /**
+     * Content
+     */
+    content?: string;
+    /**
+     * Detail
+     */
+    detail?: unknown;
+    /**
+     * Iteration
+     */
+    iteration?: number;
+    /**
+     * Role
+     */
+    role?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * AlertListView
+ */
+export type AlertListView = {
+    /**
+     * Alerts
+     */
+    alerts: Array<AlertRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * AlertRow
+ */
+export type AlertRow = {
+    /**
+     * Detail
+     */
+    detail?: string | null;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Kind
+     */
+    kind?: string | null;
+    /**
+     * Session Id
+     */
+    session_id?: string | null;
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * AnalysisView
+ */
+export type AnalysisView = {
+    /**
+     * Capability Count
+     */
+    capability_count?: number | null;
+    /**
+     * File Count
+     */
+    file_count?: number | null;
+    /**
+     * Implementation File Count
+     */
+    implementation_file_count?: number | null;
+    /**
+     * Implementation Files
+     */
+    implementation_files?: Array<string> | null;
+    /**
+     * Mode
+     */
+    mode?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * ApprovalHistoryView
+ */
+export type ApprovalHistoryView = {
+    /**
+     * History
+     */
+    history: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Reviews
+     */
+    reviews: Array<{
+        [key: string]: unknown;
+    }>;
+    [key: string]: unknown;
+};
+
+/**
+ * ApprovalListView
+ */
+export type ApprovalListView = {
+    /**
+     * Approvals
+     */
+    approvals: Array<ApprovalRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * ApprovalRow
+ */
+export type ApprovalRow = {
+    /**
+     * Created At
+     */
+    created_at?: string | null;
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Ledger Id
+     */
+    ledger_id?: number | null;
+    /**
+     * Request Event
+     */
+    request_event?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * State
+     */
+    state: string;
+    /**
+     * Tool Call Id
+     */
+    tool_call_id: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * AuditCall
+ */
+export type AuditCall = {
+    /**
+     * Args
+     */
+    args?: string | null;
+    /**
+     * Confidence
+     */
+    confidence?: number | null;
+    /**
+     * Config Version
+     */
+    config_version?: string | null;
+    /**
+     * Decided By
+     */
+    decided_by?: string | null;
+    /**
+     * Final Action
+     */
+    final_action?: string;
+    /**
+     * Final Reason
+     */
+    final_reason?: string | null;
+    /**
+     * Gate Latency Ms
+     */
+    gate_latency_ms?: number | null;
+    /**
+     * Group Id
+     */
+    group_id?: string | null;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Review Priority
+     */
+    review_priority?: string | null;
+    /**
+     * Rule Hit
+     */
+    rule_hit?: string | null;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    /**
+     * Session Source
+     */
+    session_source?: string | null;
+    /**
+     * Severity
+     */
+    severity?: string | null;
+    /**
+     * Tool Name
+     */
+    tool_name?: string;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    /**
+     * Watcher Decision
+     */
+    watcher_decision?: string | null;
+    /**
+     * Watcher Reason
+     */
+    watcher_reason?: string | null;
+    /**
+     * Watcher Reasoning
+     */
+    watcher_reasoning?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * AuditSessionSummary
+ */
+export type AuditSessionSummary = {
+    /**
+     * Agent Id
+     */
+    agent_id?: string | null;
+    /**
+     * Allowed
+     */
+    allowed: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Ended At
+     */
+    ended_at?: string | null;
+    /**
+     * Escalated
+     */
+    escalated: number;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    /**
+     * Started At
+     */
+    started_at?: string | null;
+    /**
+     * System Prompt
+     */
+    system_prompt?: string | null;
+    /**
+     * Tool Total
+     */
+    tool_total: number;
+    [key: string]: unknown;
+};
+
+/**
+ * AuthStatusView
+ */
+export type AuthStatusView = {
+    /**
+     * Authenticated
+     */
+    authenticated: boolean;
+    /**
+     * Initialized
+     */
+    initialized: boolean;
+    user?: UserView | null;
+    [key: string]: unknown;
+};
+
+/**
+ * BlockListView
+ */
+export type BlockListView = {
+    /**
+     * Blocks
+     */
+    blocks: Array<BlockRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * BlockRow
+ */
+export type BlockRow = {
+    /**
+     * Decided By
+     */
+    decided_by?: string | null;
+    /**
+     * Final Action
+     */
+    final_action?: string;
+    /**
+     * Final Reason
+     */
+    final_reason?: string | null;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Rule Hit
+     */
+    rule_hit?: string | null;
+    /**
+     * Session Id
+     */
+    session_id?: string | null;
+    /**
+     * Severity
+     */
+    severity?: string | null;
+    /**
+     * Tool Name
+     */
+    tool_name?: string;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * CanDiff
+ */
+export type CanDiff = {
+    exec: ValueDiff;
+    fs_read: StringListDiff;
+    fs_write: StringListDiff;
+    net: StringListDiff;
+    tools: StringListDiff;
+    [key: string]: unknown;
+};
+
+/**
+ * CanView
+ */
+export type CanView = {
+    /**
+     * Exec
+     */
+    exec?: boolean;
+    /**
+     * Fs Read
+     */
+    fs_read?: Array<string>;
+    /**
+     * Fs Write
+     */
+    fs_write?: Array<string>;
+    /**
+     * Net
+     */
+    net?: Array<string>;
+    /**
+     * Tools
+     */
+    tools?: Array<string>;
+    [key: string]: unknown;
+};
+
+/**
+ * CannotChange
+ */
+export type CannotChange = {
+    after: CannotItem;
+    before: CannotItem;
+    /**
+     * Key
+     */
+    key: unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * CannotItem
+ */
+export type CannotItem = {
+    /**
+     * Action
+     */
+    action: string;
+    /**
+     * Rule
+     */
+    rule: string;
+    /**
+     * Verifiability
+     */
+    verifiability?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * CannotKeyed
+ */
+export type CannotKeyed = {
+    /**
+     * Added
+     */
+    added: Array<CannotItem>;
+    /**
+     * Changed
+     */
+    changed: Array<CannotChange>;
+    /**
+     * Removed
+     */
+    removed: Array<CannotItem>;
+    [key: string]: unknown;
+};
+
+/**
+ * ContractsDiff
+ */
+export type ContractsDiff = {
+    can: CanDiff;
+    cannot: CannotKeyed;
+    must: MustKeyed;
+    [key: string]: unknown;
+};
+
+/**
  * CredentialList
  */
 export type CredentialList = {
@@ -42,6 +554,147 @@ export type CredentialView = {
      * Version
      */
     version: number;
+};
+
+/**
+ * DeploymentListView
+ */
+export type DeploymentListView = {
+    /**
+     * Deployments
+     */
+    deployments: Array<SkillDeployment>;
+    [key: string]: unknown;
+};
+
+/**
+ * DiagnosticsEntry
+ */
+export type DiagnosticsEntry = {
+    /**
+     * Attempted Models
+     */
+    attempted_models: Array<string>;
+    /**
+     * Budget Ms
+     */
+    budget_ms: number;
+    /**
+     * Confidence
+     */
+    confidence: number;
+    /**
+     * Decision
+     */
+    decision: string;
+    /**
+     * Degradation
+     */
+    degradation: string;
+    /**
+     * Error
+     */
+    error: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Latency Ms
+     */
+    latency_ms: number | null;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Outcome
+     */
+    outcome: string;
+    /**
+     * Reason
+     */
+    reason: string;
+    sent?: SentSummary | null;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    /**
+     * Severity
+     */
+    severity: string;
+    /**
+     * Signals
+     */
+    signals: Array<string>;
+    /**
+     * Tool Name
+     */
+    tool_name: string;
+    /**
+     * Ts
+     */
+    ts: string;
+    [key: string]: unknown;
+};
+
+/**
+ * DiagnosticsView
+ */
+export type DiagnosticsView = {
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Entries
+     */
+    entries: Array<DiagnosticsEntry>;
+    [key: string]: unknown;
+};
+
+/**
+ * DicvChange
+ */
+export type DicvChange = {
+    after: SkillDicvItem;
+    before: SkillDicvItem;
+    /**
+     * Key
+     */
+    key: unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * DicvDiff
+ */
+export type DicvDiff = {
+    decl_vs_impl: ValueDiff;
+    injection_alert: ValueDiff;
+    intent_grade: ValueDiff;
+    items: DicvKeyed;
+    [key: string]: unknown;
+};
+
+/**
+ * DicvKeyed
+ */
+export type DicvKeyed = {
+    /**
+     * Added
+     */
+    added: Array<SkillDicvItem>;
+    /**
+     * Changed
+     */
+    changed: Array<DicvChange>;
+    /**
+     * Removed
+     */
+    removed: Array<SkillDicvItem>;
+    [key: string]: unknown;
 };
 
 /**
@@ -149,6 +802,73 @@ export type EmailView = {
 };
 
 /**
+ * EvalLabeled
+ */
+export type EvalLabeled = {
+    /**
+     * Corpus Version
+     */
+    corpus_version?: string;
+    /**
+     * Fpr
+     */
+    fpr: number;
+    /**
+     * N Negative
+     */
+    n_negative: number;
+    /**
+     * N Positive
+     */
+    n_positive: number;
+    /**
+     * Ran At
+     */
+    ran_at?: string;
+    /**
+     * Recall
+     */
+    recall: number;
+    [key: string]: unknown;
+};
+
+/**
+ * EvalOnline
+ */
+export type EvalOnline = {
+    /**
+     * Gate Latency P50 Ms
+     */
+    gate_latency_p50_ms?: number | null;
+    /**
+     * Gate Latency P95 Ms
+     */
+    gate_latency_p95_ms?: number | null;
+    /**
+     * Gate Preempt Rate
+     */
+    gate_preempt_rate?: number;
+    /**
+     * N Calls
+     */
+    n_calls?: number;
+    /**
+     * Session Map Success Rate
+     */
+    session_map_success_rate?: number;
+    [key: string]: unknown;
+};
+
+/**
+ * EvalView
+ */
+export type EvalView = {
+    labeled?: EvalLabeled | null;
+    online: EvalOnline;
+    [key: string]: unknown;
+};
+
+/**
  * FalsePositive
  */
 export type FalsePositive = {
@@ -188,6 +908,61 @@ export type FeishuView = {
      * Webhook
      */
     webhook: string;
+};
+
+/**
+ * FindingChange
+ */
+export type FindingChange = {
+    after: SkillFinding;
+    before: SkillFinding;
+    /**
+     * Key
+     */
+    key: unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * FindingKeyed
+ */
+export type FindingKeyed = {
+    /**
+     * Added
+     */
+    added: Array<SkillFinding>;
+    /**
+     * Changed
+     */
+    changed: Array<FindingChange>;
+    /**
+     * Removed
+     */
+    removed: Array<SkillFinding>;
+    /**
+     * Unchanged Count
+     */
+    unchanged_count: number;
+    [key: string]: unknown;
+};
+
+/**
+ * FloorReason
+ */
+export type FloorReason = {
+    /**
+     * Band
+     */
+    band?: string;
+    /**
+     * Id
+     */
+    id?: string;
+    /**
+     * Label
+     */
+    label?: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -346,6 +1121,37 @@ export type HostRulesView = {
 };
 
 /**
+ * HostStat
+ */
+export type HostStat = {
+    /**
+     * Allowed
+     */
+    allowed: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Host Name
+     */
+    host_name: string;
+    /**
+     * Sessions
+     */
+    sessions: number;
+    /**
+     * Total
+     */
+    total: number;
+    [key: string]: unknown;
+};
+
+/**
  * HostUpdate
  */
 export type HostUpdate = {
@@ -402,11 +1208,60 @@ export type HostView = {
 };
 
 /**
+ * IntegrityView
+ */
+export type IntegrityView = {
+    /**
+     * Brokenat
+     */
+    brokenAt?: number | null;
+    /**
+     * Externalanchored
+     */
+    externalAnchored?: boolean;
+    /**
+     * Ok
+     */
+    ok: boolean;
+    /**
+     * Reason
+     */
+    reason?: string | null;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Verified
+     */
+    verified: number;
+    [key: string]: unknown;
+};
+
+/**
  * LedgerEvent
  *
  * Stable event fields; protocol additions remain forward-compatible.
+ *
+ * The declared fields mirror what audit/store emits for both tool and api
+ * events, so the generated client never has to guess through an index
+ * signature which fields a real event carries.
  */
 export type LedgerEvent = {
+    /**
+     * Analysis
+     */
+    analysis?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Auto
+     */
+    auto?: boolean | null;
+    /**
+     * Configversion
+     */
+    configVersion?: string;
     /**
      * Createdat
      */
@@ -424,6 +1279,22 @@ export type LedgerEvent = {
      */
     decisionReason?: string | null;
     /**
+     * Deliveryacknowledged
+     */
+    deliveryAcknowledged?: boolean | null;
+    /**
+     * Deliveryapplied
+     */
+    deliveryApplied?: boolean | null;
+    /**
+     * Deliveryreason
+     */
+    deliveryReason?: string;
+    /**
+     * Durationms
+     */
+    durationMs?: number | null;
+    /**
      * Groupid
      */
     groupId?: string;
@@ -440,6 +1311,10 @@ export type LedgerEvent = {
      */
     hostName?: string;
     /**
+     * Intent
+     */
+    intent?: string | null;
+    /**
      * Kind
      */
     kind: 'tool' | 'api';
@@ -447,6 +1322,10 @@ export type LedgerEvent = {
      * Model
      */
     model?: string | null;
+    /**
+     * Outcome
+     */
+    outcome?: string | null;
     /**
      * Params
      */
@@ -460,6 +1339,20 @@ export type LedgerEvent = {
      */
     provider?: string | null;
     /**
+     * Rule
+     */
+    rule?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Rulehit
+     */
+    ruleHit?: string;
+    /**
+     * Ruleversions
+     */
+    ruleVersions?: Array<unknown>;
+    /**
      * Runid
      */
     runId?: string | null;
@@ -467,6 +1360,10 @@ export type LedgerEvent = {
      * Sessionid
      */
     sessionId?: string;
+    /**
+     * Sessionsource
+     */
+    sessionSource?: string;
     /**
      * Status
      */
@@ -493,7 +1390,7 @@ export type LedgerReview = {
     /**
      * Agent Trace
      */
-    agent_trace: Array<unknown>;
+    agent_trace: Array<AgentTraceStep>;
     /**
      * Confidence
      */
@@ -564,6 +1461,7 @@ export type LedgerReview = {
      * Tool Call Id
      */
     tool_call_id: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -642,6 +1540,22 @@ export type LoginRequest = {
      * Username
      */
     username: string;
+};
+
+/**
+ * LoginResultView
+ */
+export type LoginResultView = {
+    /**
+     * Expiresat
+     */
+    expiresAt: string;
+    /**
+     * Sessionid
+     */
+    sessionId: string;
+    user: UserView;
+    [key: string]: unknown;
 };
 
 /**
@@ -733,6 +1647,103 @@ export type ModelItem = {
 };
 
 /**
+ * MustChange
+ */
+export type MustChange = {
+    after: MustItem;
+    before: MustItem;
+    /**
+     * Key
+     */
+    key: unknown;
+    [key: string]: unknown;
+};
+
+/**
+ * MustItem
+ */
+export type MustItem = {
+    /**
+     * Action
+     */
+    action: string;
+    /**
+     * Before
+     */
+    before: string;
+    /**
+     * Trigger
+     */
+    trigger: string;
+    /**
+     * Verifiability
+     */
+    verifiability?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * MustKeyed
+ */
+export type MustKeyed = {
+    /**
+     * Added
+     */
+    added: Array<MustItem>;
+    /**
+     * Changed
+     */
+    changed: Array<MustChange>;
+    /**
+     * Removed
+     */
+    removed: Array<MustItem>;
+    [key: string]: unknown;
+};
+
+/**
+ * NotificationAttempt
+ */
+export type NotificationAttempt = {
+    /**
+     * Channel
+     */
+    channel?: string;
+    /**
+     * Detail
+     */
+    detail?: string;
+    /**
+     * Id
+     */
+    id?: number | null;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Tool Call Id
+     */
+    tool_call_id?: string;
+    /**
+     * Ts
+     */
+    ts?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * NotificationListView
+ */
+export type NotificationListView = {
+    /**
+     * Attempts
+     */
+    attempts: Array<NotificationAttempt>;
+    [key: string]: unknown;
+};
+
+/**
  * NotifyPatch
  */
 export type NotifyPatch = {
@@ -764,16 +1775,6 @@ export type NotifyView = {
      */
     publicBaseUrl: string;
     reviewAlerts: ReviewAlertsView;
-};
-
-/**
- * OkResult
- */
-export type OkResult = {
-    /**
-     * Ok
-     */
-    ok: boolean;
 };
 
 /**
@@ -1037,6 +2038,43 @@ export type ProviderView = {
 };
 
 /**
+ * ReplayView
+ */
+export type ReplayView = {
+    /**
+     * By Tool
+     */
+    by_tool?: {
+        [key: string]: number;
+    };
+    /**
+     * Matched
+     */
+    matched?: number;
+    /**
+     * Note
+     */
+    note?: string;
+    /**
+     * Ratio
+     */
+    ratio?: number;
+    /**
+     * Sampled
+     */
+    sampled?: number;
+    /**
+     * Scanned
+     */
+    scanned?: number | null;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
  * RetentionPurge
  */
 export type RetentionPurge = {
@@ -1052,6 +2090,56 @@ export type RetentionPurge = {
      * Limit
      */
     limit?: number;
+};
+
+/**
+ * RetentionRunView
+ */
+export type RetentionRunView = {
+    /**
+     * Cutoff
+     */
+    cutoff: string;
+    /**
+     * Days
+     */
+    days: number;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Purgedsessions
+     */
+    purgedSessions?: number;
+    /**
+     * Sessionids
+     */
+    sessionIds?: Array<string>;
+    [key: string]: unknown;
+};
+
+/**
+ * RetentionStatusView
+ */
+export type RetentionStatusView = {
+    /**
+     * Cutoff
+     */
+    cutoff: string;
+    /**
+     * Days
+     */
+    days: number;
+    /**
+     * Eligiblesessions
+     */
+    eligibleSessions: number;
+    /**
+     * Externalanchorconfigured
+     */
+    externalAnchorConfigured: boolean;
+    [key: string]: unknown;
 };
 
 /**
@@ -1099,6 +2187,29 @@ export type ReviewAlertsView = {
 };
 
 /**
+ * ReviewListView
+ */
+export type ReviewListView = {
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Reviews
+     */
+    reviews: Array<LedgerReview>;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Truncated
+     */
+    truncated: boolean;
+    [key: string]: unknown;
+};
+
+/**
  * ReviewResolution
  */
 export type ReviewResolution = {
@@ -1110,6 +2221,102 @@ export type ReviewResolution = {
      * Resolution
      */
     resolution?: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule';
+};
+
+/**
+ * ReviewResolveView
+ */
+export type ReviewResolveView = {
+    /**
+     * Ok
+     */
+    ok: boolean;
+    review?: LedgerReview | null;
+    [key: string]: unknown;
+};
+
+/**
+ * RevisionApproveView
+ */
+export type RevisionApproveView = {
+    /**
+     * Ok
+     */
+    ok?: boolean;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Skill
+     */
+    skill?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * RevisionView
+ */
+export type RevisionView = {
+    /**
+     * Revisions
+     */
+    revisions?: Array<{
+        [key: string]: unknown;
+    }>;
+    [key: string]: unknown;
+};
+
+/**
+ * RiskDetailView
+ */
+export type RiskDetailView = {
+    /**
+     * Floor Band
+     */
+    floor_band?: string | null;
+    /**
+     * Floor Reasons
+     */
+    floor_reasons?: Array<FloorReason> | null;
+    /**
+     * Formula Band
+     */
+    formula_band?: string | null;
+    /**
+     * Score
+     */
+    score?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * RiskDiff
+ */
+export type RiskDiff = {
+    /**
+     * Changed
+     */
+    changed: boolean;
+    /**
+     * Direction
+     */
+    direction: string;
+    /**
+     * From
+     */
+    from: string | boolean | number | number | null;
+    /**
+     * Subscores
+     */
+    subscores: {
+        [key: string]: SubscoreDiff;
+    };
+    /**
+     * To
+     */
+    to: string | boolean | number | number | null;
+    [key: string]: unknown;
 };
 
 /**
@@ -1128,6 +2335,217 @@ export type RuleApproval = {
      * Scope Id
      */
     scope_id?: string;
+};
+
+/**
+ * RuleApprovalResultView
+ */
+export type RuleApprovalResultView = {
+    /**
+     * Action
+     */
+    action?: string;
+    /**
+     * Advice
+     */
+    advice?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Mandatory
+     */
+    mandatory?: boolean;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    replay?: ReplayView | null;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Rule Type
+     */
+    rule_type?: string;
+    /**
+     * Scope Id
+     */
+    scope_id?: string;
+    /**
+     * Scope Type
+     */
+    scope_type?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Tool Selector
+     */
+    tool_selector?: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * RuleCandidateRow
+ *
+ * A candidate/shadow/rejected row (rule_candidates + normalisation).
+ */
+export type RuleCandidateRow = {
+    /**
+     * Action
+     */
+    action?: string;
+    /**
+     * Advice
+     */
+    advice?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Explanation
+     */
+    explanation?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * False Positives
+     */
+    false_positives?: number;
+    /**
+     * Host Id
+     */
+    host_id?: string;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Origin Group Id
+     */
+    origin_group_id?: string;
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Rule Type
+     */
+    rule_type?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Shadow Hits
+     */
+    shadow_hits?: number;
+    /**
+     * Source Tool
+     */
+    source_tool?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Suggested Scope Id
+     */
+    suggested_scope_id?: string;
+    /**
+     * Suggested Scope Type
+     */
+    suggested_scope_type?: string;
+    /**
+     * Support Count
+     */
+    support_count?: number;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -1153,6 +2571,86 @@ export type RuleException = {
 };
 
 /**
+ * RuleExceptionListView
+ */
+export type RuleExceptionListView = {
+    /**
+     * Exceptions
+     */
+    exceptions: Array<RuleExceptionRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * RuleExceptionRow
+ */
+export type RuleExceptionRow = {
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Id
+     */
+    id?: number | null;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Revoked At
+     */
+    revoked_at?: string | null;
+    /**
+     * Rule Id
+     */
+    rule_id?: number | null;
+    /**
+     * Scope Id
+     */
+    scope_id?: string;
+    /**
+     * Scope Type
+     */
+    scope_type?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * RuleHitListView
+ */
+export type RuleHitListView = {
+    /**
+     * Hits
+     */
+    hits: Array<RuleHitRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * RuleHitRow
+ */
+export type RuleHitRow = {
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Rule Id
+     */
+    rule_id: string;
+    [key: string]: unknown;
+};
+
+/**
  * RuleReview
  */
 export type RuleReview = {
@@ -1170,6 +2668,103 @@ export type RuleRollback = {
 };
 
 /**
+ * RuleRow
+ *
+ * An active/retired rule row (rules_active + normalisation).
+ */
+export type RuleRow = {
+    /**
+     * Action
+     */
+    action?: string;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Mandatory
+     */
+    mandatory?: boolean;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Rule Type
+     */
+    rule_type?: string;
+    /**
+     * Scope Id
+     */
+    scope_id?: string;
+    /**
+     * Scope Type
+     */
+    scope_type?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Tool Selector
+     */
+    tool_selector?: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    [key: string]: unknown;
+};
+
+/**
  * RuleShadow
  */
 export type RuleShadow = {
@@ -1177,6 +2772,210 @@ export type RuleShadow = {
      * Scope Id
      */
     scope_id?: string;
+};
+
+/**
+ * RuleVersionListView
+ */
+export type RuleVersionListView = {
+    /**
+     * Versions
+     */
+    versions: Array<RuleVersionRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * RuleVersionRow
+ */
+export type RuleVersionRow = {
+    /**
+     * Action
+     */
+    action?: string;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Pattern
+     */
+    pattern?: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Source Tool
+     */
+    source_tool?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * RulesBundleView
+ */
+export type RulesBundleView = {
+    /**
+     * Active
+     */
+    active: Array<RuleRow>;
+    /**
+     * Builtin
+     */
+    builtin: Array<RuleRow>;
+    /**
+     * Candidate
+     */
+    candidate: Array<RuleCandidateRow>;
+    /**
+     * Pending
+     */
+    pending: Array<RuleCandidateRow>;
+    /**
+     * Rejected
+     */
+    rejected: Array<RuleCandidateRow>;
+    /**
+     * Retired
+     */
+    retired: Array<RuleRow>;
+    /**
+     * Shadow
+     */
+    shadow: Array<RuleCandidateRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * SelfCheckEntry
+ */
+export type SelfCheckEntry = {
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Key
+     */
+    key: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Status
+     */
+    status: 'ok' | 'warn' | 'fail';
+    [key: string]: unknown;
+};
+
+/**
+ * SelfCheckSummary
+ */
+export type SelfCheckSummary = {
+    /**
+     * Fail
+     */
+    fail?: number;
+    /**
+     * Ok
+     */
+    ok?: number;
+    /**
+     * Warn
+     */
+    warn?: number;
+    [key: string]: unknown;
+};
+
+/**
+ * SelfCheckView
+ */
+export type SelfCheckView = {
+    /**
+     * Checked At
+     */
+    checked_at: string;
+    /**
+     * Checks
+     */
+    checks: Array<SelfCheckEntry>;
+    summary: SelfCheckSummary;
+    [key: string]: unknown;
+};
+
+/**
+ * SentSummary
+ */
+export type SentSummary = {
+    /**
+     * Args
+     */
+    args?: string;
+    /**
+     * Intent
+     */
+    intent?: string | null;
+    /**
+     * Recent Calls
+     */
+    recent_calls?: number;
+    [key: string]: unknown;
+};
+
+/**
+ * SessionDetailView
+ */
+export type SessionDetailView = {
+    /**
+     * Calls
+     */
+    calls: Array<AuditCall>;
+    session: AuditSessionSummary;
+    [key: string]: unknown;
+};
+
+/**
+ * SessionListView
+ */
+export type SessionListView = {
+    /**
+     * Sessions
+     */
+    sessions: Array<AuditSessionSummary>;
+    [key: string]: unknown;
+};
+
+/**
+ * SessionTraceView
+ */
+export type SessionTraceView = {
+    /**
+     * Session Id
+     */
+    session_id: string;
+    /**
+     * Trace
+     */
+    trace: Array<TraceEntry>;
+    [key: string]: unknown;
 };
 
 /**
@@ -1219,6 +3018,331 @@ export type SettingsView = {
 };
 
 /**
+ * SkillCapability
+ */
+export type SkillCapability = {
+    /**
+     * Certainty
+     */
+    certainty?: string;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Evidence
+     */
+    evidence?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Target
+     */
+    target?: string;
+    /**
+     * Type
+     */
+    type?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillContract
+ *
+ * 完整契约形状（skill/contract.py to_dict 恒产出全部键）。
+ */
+export type SkillContract = {
+    analysis: AnalysisView;
+    can: CanView;
+    /**
+     * Cannot
+     */
+    cannot: Array<CannotItem>;
+    /**
+     * Capabilities
+     */
+    capabilities: Array<SkillCapability>;
+    /**
+     * Decl Source
+     */
+    decl_source: string;
+    /**
+     * Decl Vs Impl
+     */
+    decl_vs_impl: string;
+    /**
+     * Dicv Items
+     */
+    dicv_items: Array<SkillDicvItem>;
+    /**
+     * Injection Alert
+     */
+    injection_alert: boolean;
+    /**
+     * Intent Grade
+     */
+    intent_grade: string;
+    /**
+     * Must
+     */
+    must: Array<MustItem>;
+    /**
+     * Package Hash
+     */
+    package_hash: string;
+    /**
+     * Recommendations
+     */
+    recommendations: Array<string>;
+    /**
+     * Risk
+     */
+    risk: string;
+    risk_detail: RiskDetailView;
+    /**
+     * Risk Subscores
+     */
+    risk_subscores: {
+        [key: string]: number;
+    };
+    /**
+     * Skill
+     */
+    skill: string;
+    /**
+     * Taint
+     */
+    taint: Array<SkillTaint>;
+    trifecta: TrifectaView;
+    trifecta_evidence: TrifectaEvidence;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillDeployment
+ */
+export type SkillDeployment = {
+    /**
+     * Host Id
+     */
+    host_id?: string;
+    /**
+     * Last Seen At
+     */
+    last_seen_at?: string;
+    /**
+     * Package Hash
+     */
+    package_hash?: string;
+    /**
+     * Skill Name
+     */
+    skill_name?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillDicvItem
+ */
+export type SkillDicvItem = {
+    /**
+     * Capability
+     */
+    capability?: string;
+    /**
+     * Detail
+     */
+    detail?: string;
+    /**
+     * Risk Hint
+     */
+    risk_hint?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillDiff
+ */
+export type SkillDiff = {
+    base: SkillScanMeta;
+    contracts: ContractsDiff;
+    dicv: DicvDiff;
+    findings: FindingKeyed;
+    risk: RiskDiff;
+    target: SkillScanMeta;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillFinding
+ */
+export type SkillFinding = {
+    /**
+     * Category
+     */
+    category: string;
+    /**
+     * Confidence
+     */
+    confidence?: number | null;
+    /**
+     * Evidence
+     */
+    evidence: string;
+    /**
+     * Line
+     */
+    line?: number | null;
+    /**
+     * Message
+     */
+    message: string;
+    /**
+     * Rule Id
+     */
+    rule_id: string;
+    /**
+     * Severity
+     */
+    severity: string;
+    /**
+     * Where
+     */
+    where: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillListView
+ */
+export type SkillListView = {
+    /**
+     * Skills
+     */
+    skills: Array<SkillSummary>;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillRecord
+ */
+export type SkillRecord = {
+    contract: SkillContract;
+    /**
+     * Findings
+     */
+    findings?: Array<SkillFinding>;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string | null;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string | null;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillScan
+ */
+export type SkillScan = {
+    contract: SkillContract;
+    /**
+     * Deployments
+     */
+    deployments?: Array<SkillDeployment>;
+    /**
+     * Findings
+     */
+    findings?: Array<SkillFinding>;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillScanMeta
+ */
+export type SkillScanMeta = {
+    /**
+     * Hash
+     */
+    hash?: string | null;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string | null;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string | null;
+    [key: string]: unknown;
+};
+
+/**
  * SkillScanRequest
  */
 export type SkillScanRequest = {
@@ -1226,6 +3350,415 @@ export type SkillScanRequest = {
      * Root
      */
     root: string;
+};
+
+/**
+ * SkillSummary
+ */
+export type SkillSummary = {
+    /**
+     * Deployment Count
+     */
+    deployment_count?: number | null;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string | null;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string | null;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillTaint
+ */
+export type SkillTaint = {
+    /**
+     * File
+     */
+    file?: string;
+    /**
+     * Lines
+     */
+    lines?: Array<number>;
+    /**
+     * Sink Desc
+     */
+    sink_desc?: string;
+    /**
+     * Source Desc
+     */
+    source_desc?: string;
+    /**
+     * Var
+     */
+    var?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillVersionListView
+ */
+export type SkillVersionListView = {
+    /**
+     * Versions
+     */
+    versions: Array<SkillVersionSummary>;
+    [key: string]: unknown;
+};
+
+/**
+ * SkillVersionSummary
+ */
+export type SkillVersionSummary = {
+    /**
+     * Deployment Count
+     */
+    deployment_count?: number;
+    /**
+     * Deployment Status
+     */
+    deployment_status?: string;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * SsoStatusView
+ */
+export type SsoStatusView = {
+    /**
+     * Ldap
+     */
+    ldap: boolean;
+    /**
+     * Oidc
+     */
+    oidc: boolean;
+    [key: string]: unknown;
+};
+
+/**
+ * StatsView
+ */
+export type StatsView = {
+    /**
+     * Allowed
+     */
+    allowed: number;
+    /**
+     * Bydecidedby
+     */
+    byDecidedBy: {
+        [key: string]: number;
+    };
+    /**
+     * Byhost
+     */
+    byHost: Array<HostStat>;
+    /**
+     * Byseverity
+     */
+    bySeverity: {
+        [key: string]: number;
+    };
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Escalated
+     */
+    escalated: number;
+    /**
+     * Interceptionrate
+     */
+    interceptionRate: number;
+    /**
+     * Sessions
+     */
+    sessions: number;
+    /**
+     * Total
+     */
+    total: number;
+    [key: string]: unknown;
+};
+
+/**
+ * StringListDiff
+ */
+export type StringListDiff = {
+    /**
+     * Added
+     */
+    added: Array<string>;
+    /**
+     * Removed
+     */
+    removed: Array<string>;
+    [key: string]: unknown;
+};
+
+/**
+ * SubscoreDiff
+ */
+export type SubscoreDiff = {
+    /**
+     * Delta
+     */
+    delta: number;
+    /**
+     * From
+     */
+    from: number;
+    /**
+     * To
+     */
+    to: number;
+    [key: string]: unknown;
+};
+
+/**
+ * TimeBucketRow
+ */
+export type TimeBucketRow = {
+    /**
+     * Bucket
+     */
+    bucket: string;
+    /**
+     * By Rules
+     */
+    by_rules: number;
+    /**
+     * By Watcher
+     */
+    by_watcher: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Total
+     */
+    total: number;
+    [key: string]: unknown;
+};
+
+/**
+ * TimeSeriesView
+ */
+export type TimeSeriesView = {
+    /**
+     * Buckets
+     */
+    buckets: Array<TimeBucketRow>;
+    [key: string]: unknown;
+};
+
+/**
+ * TraceEntry
+ */
+export type TraceEntry = {
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Payload
+     */
+    payload: {
+        [key: string]: unknown;
+    };
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * Ts
+     */
+    ts: string;
+    [key: string]: unknown;
+};
+
+/**
+ * TrialEffectiveConfig
+ */
+export type TrialEffectiveConfig = {
+    /**
+     * Active Rules
+     */
+    active_rules?: Array<ActiveRuleBrief>;
+    /**
+     * Config Version
+     */
+    config_version: string;
+    /**
+     * Dlp Enabled
+     */
+    dlp_enabled?: boolean;
+    /**
+     * Group Id
+     */
+    group_id: string;
+    /**
+     * Group Name
+     */
+    group_name: string;
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Policy
+     */
+    policy?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Shadow Rules
+     */
+    shadow_rules?: Array<ActiveRuleBrief>;
+    /**
+     * Watcher
+     */
+    watcher?: {
+        [key: string]: unknown;
+    };
+    [key: string]: unknown;
+};
+
+/**
+ * TrialFinalDecision
+ */
+export type TrialFinalDecision = {
+    /**
+     * Action
+     */
+    action: 'allow' | 'deny' | null;
+    /**
+     * Decided By
+     */
+    decided_by: string | null;
+    /**
+     * Detail
+     */
+    detail?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Reason
+     */
+    reason: string;
+    [key: string]: unknown;
+};
+
+/**
+ * TrialInputView
+ */
+export type TrialInputView = {
+    /**
+     * Args Text
+     */
+    args_text: string;
+    /**
+     * Host Id
+     */
+    host_id: string;
+    /**
+     * Intent
+     */
+    intent?: string | null;
+    /**
+     * Params
+     */
+    params?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Tool Name
+     */
+    tool_name: string;
+    [key: string]: unknown;
+};
+
+/**
+ * TrialLayer
+ */
+export type TrialLayer = {
+    /**
+     * Active Rule Count
+     */
+    active_rule_count?: number | null;
+    /**
+     * Detail
+     */
+    detail: {
+        [key: string]: unknown;
+    } | string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Stage
+     */
+    stage: string;
+    /**
+     * Verdict
+     */
+    verdict: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -1261,6 +3794,107 @@ export type TrialRequest = {
 };
 
 /**
+ * TrialResultView
+ */
+export type TrialResultView = {
+    effective_config: TrialEffectiveConfig;
+    final_decision: TrialFinalDecision;
+    input: TrialInputView;
+    /**
+     * Layers
+     */
+    layers: Array<TrialLayer>;
+    self_learning: TrialSelfLearning;
+    /**
+     * Trial Id
+     */
+    trial_id: string;
+    [key: string]: unknown;
+};
+
+/**
+ * TrialSelfLearning
+ */
+export type TrialSelfLearning = {
+    /**
+     * Eligible
+     */
+    eligible: boolean;
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Rule Type
+     */
+    rule_type: string | null;
+    /**
+     * Suggested Pattern
+     */
+    suggested_pattern: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * TrifectaEvidence
+ */
+export type TrifectaEvidence = {
+    /**
+     * External Comms
+     */
+    external_comms?: Array<TrifectaSource> | null;
+    /**
+     * Handles Untrusted
+     */
+    handles_untrusted?: Array<TrifectaSource> | null;
+    /**
+     * Reads Private
+     */
+    reads_private?: Array<TrifectaSource> | null;
+    [key: string]: unknown;
+};
+
+/**
+ * TrifectaSource
+ */
+export type TrifectaSource = {
+    /**
+     * Certainty
+     */
+    certainty?: string;
+    /**
+     * Evidence
+     */
+    evidence?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Source
+     */
+    source?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * TrifectaView
+ */
+export type TrifectaView = {
+    /**
+     * External Comms
+     */
+    external_comms?: boolean;
+    /**
+     * Handles Untrusted
+     */
+    handles_untrusted?: boolean;
+    /**
+     * Reads Private
+     */
+    reads_private?: boolean;
+    [key: string]: unknown;
+};
+
+/**
  * UserCreate
  */
 export type UserCreate = {
@@ -1279,6 +3913,17 @@ export type UserCreate = {
 };
 
 /**
+ * UserListView
+ */
+export type UserListView = {
+    /**
+     * Users
+     */
+    users: Array<UserView>;
+    [key: string]: unknown;
+};
+
+/**
  * UserUpdate
  */
 export type UserUpdate = {
@@ -1286,6 +3931,37 @@ export type UserUpdate = {
      * Active
      */
     active: boolean;
+};
+
+/**
+ * UserView
+ */
+export type UserView = {
+    /**
+     * Active
+     */
+    active?: boolean | null;
+    /**
+     * Avatarversion
+     */
+    avatarVersion: string;
+    /**
+     * Hasavatar
+     */
+    hasAvatar: boolean;
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Userid
+     */
+    userId?: number | null;
+    /**
+     * Username
+     */
+    username: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -1314,6 +3990,25 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+};
+
+/**
+ * ValueDiff
+ */
+export type ValueDiff = {
+    /**
+     * Changed
+     */
+    changed: boolean;
+    /**
+     * From
+     */
+    from: string | boolean | number | number | null;
+    /**
+     * To
+     */
+    to: string | boolean | number | number | null;
+    [key: string]: unknown;
 };
 
 /**
@@ -1408,6 +4103,27 @@ export type WatcherView = {
     provider_id?: string;
 };
 
+/**
+ * OkResult
+ */
+export type ApiAuthOkResult = {
+    /**
+     * Ok
+     */
+    ok?: boolean;
+    [key: string]: unknown;
+};
+
+/**
+ * OkResult
+ */
+export type ApiProvidersOkResult = {
+    /**
+     * Ok
+     */
+    ok: boolean;
+};
+
 export type AlertsApiAlertsGetData = {
     body?: never;
     path?: never;
@@ -1433,8 +4149,10 @@ export type AlertsApiAlertsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: AlertListView;
 };
+
+export type AlertsApiAlertsGetResponse = AlertsApiAlertsGetResponses[keyof AlertsApiAlertsGetResponses];
 
 export type ApprovalStatesApiApprovalsGetData = {
     body?: never;
@@ -1465,8 +4183,10 @@ export type ApprovalStatesApiApprovalsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ApprovalListView;
 };
+
+export type ApprovalStatesApiApprovalsGetResponse = ApprovalStatesApiApprovalsGetResponses[keyof ApprovalStatesApiApprovalsGetResponses];
 
 export type ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetData = {
     body?: never;
@@ -1497,8 +4217,10 @@ export type ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses 
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ApprovalHistoryView;
 };
+
+export type ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponse = ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses[keyof ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses];
 
 export type AuditBlocksApiAuditBlocksGetData = {
     body?: never;
@@ -1529,8 +4251,10 @@ export type AuditBlocksApiAuditBlocksGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: BlockListView;
 };
+
+export type AuditBlocksApiAuditBlocksGetResponse = AuditBlocksApiAuditBlocksGetResponses[keyof AuditBlocksApiAuditBlocksGetResponses];
 
 export type AuditEvalApiAuditEvalGetData = {
     body?: never;
@@ -1557,8 +4281,10 @@ export type AuditEvalApiAuditEvalGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: EvalView;
 };
+
+export type AuditEvalApiAuditEvalGetResponse = AuditEvalApiAuditEvalGetResponses[keyof AuditEvalApiAuditEvalGetResponses];
 
 export type AuditExportApiAuditExportGetData = {
     body?: never;
@@ -1621,8 +4347,10 @@ export type AuditRetentionStatusApiAuditRetentionGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RetentionStatusView;
 };
+
+export type AuditRetentionStatusApiAuditRetentionGetResponse = AuditRetentionStatusApiAuditRetentionGetResponses[keyof AuditRetentionStatusApiAuditRetentionGetResponses];
 
 export type AuditRetentionRunApiAuditRetentionRunPostData = {
     body: RetentionPurge;
@@ -1644,8 +4372,10 @@ export type AuditRetentionRunApiAuditRetentionRunPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RetentionRunView;
 };
+
+export type AuditRetentionRunApiAuditRetentionRunPostResponse = AuditRetentionRunApiAuditRetentionRunPostResponses[keyof AuditRetentionRunApiAuditRetentionRunPostResponses];
 
 export type RuleHitsApiAuditRuleHitsGetData = {
     body?: never;
@@ -1672,8 +4402,10 @@ export type RuleHitsApiAuditRuleHitsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleHitListView;
 };
+
+export type RuleHitsApiAuditRuleHitsGetResponse = RuleHitsApiAuditRuleHitsGetResponses[keyof RuleHitsApiAuditRuleHitsGetResponses];
 
 export type AuditSessionsApiAuditSessionsGetData = {
     body?: never;
@@ -1704,8 +4436,10 @@ export type AuditSessionsApiAuditSessionsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SessionListView;
 };
+
+export type AuditSessionsApiAuditSessionsGetResponse = AuditSessionsApiAuditSessionsGetResponses[keyof AuditSessionsApiAuditSessionsGetResponses];
 
 export type AuditSessionApiAuditSessionsSessionIdGetData = {
     body?: never;
@@ -1732,8 +4466,10 @@ export type AuditSessionApiAuditSessionsSessionIdGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SessionDetailView;
 };
+
+export type AuditSessionApiAuditSessionsSessionIdGetResponse = AuditSessionApiAuditSessionsSessionIdGetResponses[keyof AuditSessionApiAuditSessionsSessionIdGetResponses];
 
 export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetData = {
     body?: never;
@@ -1760,8 +4496,10 @@ export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SessionTraceView;
 };
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponse = AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses[keyof AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses];
 
 export type TimeseriesApiAuditTimeseriesGetData = {
     body?: never;
@@ -1788,8 +4526,10 @@ export type TimeseriesApiAuditTimeseriesGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: TimeSeriesView;
 };
+
+export type TimeseriesApiAuditTimeseriesGetResponse = TimeseriesApiAuditTimeseriesGetResponses[keyof TimeseriesApiAuditTimeseriesGetResponses];
 
 export type AuditVerifyApiAuditVerifyGetData = {
     body?: never;
@@ -1802,8 +4542,10 @@ export type AuditVerifyApiAuditVerifyGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: IntegrityView;
 };
+
+export type AuditVerifyApiAuditVerifyGetResponse = AuditVerifyApiAuditVerifyGetResponses[keyof AuditVerifyApiAuditVerifyGetResponses];
 
 export type AvatarApiAuthAvatarGetData = {
     body?: never;
@@ -1839,8 +4581,10 @@ export type LdapLoginApiAuthLdapPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: LoginResultView;
 };
+
+export type LdapLoginApiAuthLdapPostResponse = LdapLoginApiAuthLdapPostResponses[keyof LdapLoginApiAuthLdapPostResponses];
 
 export type LoginApiAuthLoginPostData = {
     body: LoginRequest;
@@ -1862,8 +4606,10 @@ export type LoginApiAuthLoginPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: LoginResultView;
 };
+
+export type LoginApiAuthLoginPostResponse = LoginApiAuthLoginPostResponses[keyof LoginApiAuthLoginPostResponses];
 
 export type LogoutApiAuthLogoutPostData = {
     body?: never;
@@ -1876,8 +4622,10 @@ export type LogoutApiAuthLogoutPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ApiAuthOkResult;
 };
+
+export type LogoutApiAuthLogoutPostResponse = LogoutApiAuthLogoutPostResponses[keyof LogoutApiAuthLogoutPostResponses];
 
 export type MeApiAuthMeGetData = {
     body?: never;
@@ -1890,8 +4638,10 @@ export type MeApiAuthMeGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: UserView;
 };
+
+export type MeApiAuthMeGetResponse = MeApiAuthMeGetResponses[keyof MeApiAuthMeGetResponses];
 
 export type OidcAuthorizeApiAuthOidcAuthorizeGetData = {
     body?: never;
@@ -1959,8 +4709,10 @@ export type ChangePasswordApiAuthPasswordPutResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ApiAuthOkResult;
 };
+
+export type ChangePasswordApiAuthPasswordPutResponse = ChangePasswordApiAuthPasswordPutResponses[keyof ChangePasswordApiAuthPasswordPutResponses];
 
 export type UpdateProfileApiAuthProfilePutData = {
     body: ProfileUpdate;
@@ -1982,8 +4734,10 @@ export type UpdateProfileApiAuthProfilePutResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: UserView;
 };
+
+export type UpdateProfileApiAuthProfilePutResponse = UpdateProfileApiAuthProfilePutResponses[keyof UpdateProfileApiAuthProfilePutResponses];
 
 export type SsoStatusApiAuthSsoStatusGetData = {
     body?: never;
@@ -1996,8 +4750,10 @@ export type SsoStatusApiAuthSsoStatusGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SsoStatusView;
 };
+
+export type SsoStatusApiAuthSsoStatusGetResponse = SsoStatusApiAuthSsoStatusGetResponses[keyof SsoStatusApiAuthSsoStatusGetResponses];
 
 export type StatusApiAuthStatusGetData = {
     body?: never;
@@ -2010,8 +4766,10 @@ export type StatusApiAuthStatusGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: AuthStatusView;
 };
+
+export type StatusApiAuthStatusGetResponse = StatusApiAuthStatusGetResponses[keyof StatusApiAuthStatusGetResponses];
 
 export type GetConfigApiConfigGetData = {
     body?: never;
@@ -2656,7 +5414,7 @@ export type RemoveProviderApiModelProvidersProviderIdDeleteResponses = {
     /**
      * Successful Response
      */
-    200: OkResult;
+    200: ApiProvidersOkResult;
 };
 
 export type RemoveProviderApiModelProvidersProviderIdDeleteResponse = RemoveProviderApiModelProvidersProviderIdDeleteResponses[keyof RemoveProviderApiModelProvidersProviderIdDeleteResponses];
@@ -2776,8 +5534,10 @@ export type NotificationAttemptsApiNotificationsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: NotificationListView;
 };
+
+export type NotificationAttemptsApiNotificationsGetResponse = NotificationAttemptsApiNotificationsGetResponses[keyof NotificationAttemptsApiNotificationsGetResponses];
 
 export type ListReviewsApiReviewsGetData = {
     body?: never;
@@ -2812,8 +5572,10 @@ export type ListReviewsApiReviewsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ReviewListView;
 };
+
+export type ListReviewsApiReviewsGetResponse = ListReviewsApiReviewsGetResponses[keyof ListReviewsApiReviewsGetResponses];
 
 export type ResolveReviewApiReviewsToolCallIdResolvePostData = {
     body: ReviewResolution;
@@ -2840,8 +5602,10 @@ export type ResolveReviewApiReviewsToolCallIdResolvePostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ReviewResolveView;
 };
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostResponse = ResolveReviewApiReviewsToolCallIdResolvePostResponses[keyof ResolveReviewApiReviewsToolCallIdResolvePostResponses];
 
 export type GetRulesApiRulesGetData = {
     body?: never;
@@ -2868,8 +5632,10 @@ export type GetRulesApiRulesGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RulesBundleView;
 };
+
+export type GetRulesApiRulesGetResponse = GetRulesApiRulesGetResponses[keyof GetRulesApiRulesGetResponses];
 
 export type CreateRuleApiRulesPostData = {
     body: ManualRule;
@@ -2891,8 +5657,10 @@ export type CreateRuleApiRulesPostResponses = {
     /**
      * Successful Response
      */
-    201: unknown;
+    201: RuleCandidateRow;
 };
+
+export type CreateRuleApiRulesPostResponse = CreateRuleApiRulesPostResponses[keyof CreateRuleApiRulesPostResponses];
 
 export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostData = {
     body: RuleApproval;
@@ -2919,8 +5687,10 @@ export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses 
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleApprovalResultView;
 };
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponse = ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses[keyof ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses];
 
 export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostData = {
     body: RuleShadow;
@@ -2947,8 +5717,10 @@ export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleCandidateRow;
 };
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponse = ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses[keyof ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses];
 
 export type ListRuleExceptionsApiRulesExceptionsGetData = {
     body?: never;
@@ -2975,8 +5747,10 @@ export type ListRuleExceptionsApiRulesExceptionsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleExceptionListView;
 };
+
+export type ListRuleExceptionsApiRulesExceptionsGetResponse = ListRuleExceptionsApiRulesExceptionsGetResponses[keyof ListRuleExceptionsApiRulesExceptionsGetResponses];
 
 export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostData = {
     body?: never;
@@ -3033,8 +5807,10 @@ export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleApprovalResultView;
 };
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponse = ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses[keyof ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses];
 
 export type RejectCandidateApiRulesPendingCandidateIdRejectPostData = {
     body: RuleReview;
@@ -3091,8 +5867,10 @@ export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleExceptionRow;
 };
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponse = CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses[keyof CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses];
 
 export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostData = {
     body: FalsePositive;
@@ -3119,8 +5897,10 @@ export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleCandidateRow;
 };
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponse = MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses[keyof MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses];
 
 export type RetireRuleApiRulesRuleIdRetirePostData = {
     body: RuleReview;
@@ -3177,8 +5957,10 @@ export type RollbackRuleApiRulesRuleIdRollbackPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleRow;
 };
+
+export type RollbackRuleApiRulesRuleIdRollbackPostResponse = RollbackRuleApiRulesRuleIdRollbackPostResponses[keyof RollbackRuleApiRulesRuleIdRollbackPostResponses];
 
 export type ListRuleVersionsApiRulesRuleIdVersionsGetData = {
     body?: never;
@@ -3205,8 +5987,10 @@ export type ListRuleVersionsApiRulesRuleIdVersionsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RuleVersionListView;
 };
+
+export type ListRuleVersionsApiRulesRuleIdVersionsGetResponse = ListRuleVersionsApiRulesRuleIdVersionsGetResponses[keyof ListRuleVersionsApiRulesRuleIdVersionsGetResponses];
 
 export type ListApiSkillsGetData = {
     body?: never;
@@ -3233,8 +6017,10 @@ export type ListApiSkillsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillListView;
 };
+
+export type ListApiSkillsGetResponse = ListApiSkillsGetResponses[keyof ListApiSkillsGetResponses];
 
 export type DeploymentsApiSkillsDeploymentsGetData = {
     body?: never;
@@ -3265,8 +6051,10 @@ export type DeploymentsApiSkillsDeploymentsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: DeploymentListView;
 };
+
+export type DeploymentsApiSkillsDeploymentsGetResponse = DeploymentsApiSkillsDeploymentsGetResponses[keyof DeploymentsApiSkillsDeploymentsGetResponses];
 
 export type RevisionsApiSkillsRevisionsGetData = {
     body?: never;
@@ -3293,8 +6081,10 @@ export type RevisionsApiSkillsRevisionsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RevisionView;
 };
+
+export type RevisionsApiSkillsRevisionsGetResponse = RevisionsApiSkillsRevisionsGetResponses[keyof RevisionsApiSkillsRevisionsGetResponses];
 
 export type ApproveRevisionApiSkillsRevisionsSkillApprovePostData = {
     body?: never;
@@ -3321,8 +6111,10 @@ export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: RevisionApproveView;
 };
+
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponse = ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses[keyof ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses];
 
 export type RejectRevisionApiSkillsRevisionsSkillRejectPostData = {
     body?: never;
@@ -3374,8 +6166,10 @@ export type ScanApiSkillsScanPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillRecord;
 };
+
+export type ScanApiSkillsScanPostResponse = ScanApiSkillsScanPostResponses[keyof ScanApiSkillsScanPostResponses];
 
 export type ScanDetailApiSkillsScansScanIdGetData = {
     body?: never;
@@ -3402,8 +6196,10 @@ export type ScanDetailApiSkillsScansScanIdGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillScan;
 };
+
+export type ScanDetailApiSkillsScansScanIdGetResponse = ScanDetailApiSkillsScansScanIdGetResponses[keyof ScanDetailApiSkillsScansScanIdGetResponses];
 
 export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetData = {
     body?: never;
@@ -3434,8 +6230,10 @@ export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillDiff;
 };
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponse = ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses[keyof ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses];
 
 export type GetApiSkillsNameGetData = {
     body?: never;
@@ -3462,8 +6260,10 @@ export type GetApiSkillsNameGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillRecord;
 };
+
+export type GetApiSkillsNameGetResponse = GetApiSkillsNameGetResponses[keyof GetApiSkillsNameGetResponses];
 
 export type VersionsApiSkillsNameVersionsGetData = {
     body?: never;
@@ -3490,8 +6290,10 @@ export type VersionsApiSkillsNameVersionsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SkillVersionListView;
 };
+
+export type VersionsApiSkillsNameVersionsGetResponse = VersionsApiSkillsNameVersionsGetResponses[keyof VersionsApiSkillsNameVersionsGetResponses];
 
 export type StatsApiStatsGetData = {
     body?: never;
@@ -3518,8 +6320,10 @@ export type StatsApiStatsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: StatsView;
 };
+
+export type StatsApiStatsGetResponse = StatsApiStatsGetResponses[keyof StatsApiStatsGetResponses];
 
 export type SelfCheckApiSystemSelfCheckGetData = {
     body?: never;
@@ -3532,8 +6336,10 @@ export type SelfCheckApiSystemSelfCheckGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: SelfCheckView;
 };
+
+export type SelfCheckApiSystemSelfCheckGetResponse = SelfCheckApiSystemSelfCheckGetResponses[keyof SelfCheckApiSystemSelfCheckGetResponses];
 
 export type TrialRunApiTrialRunPostData = {
     body: TrialRequest;
@@ -3555,8 +6361,10 @@ export type TrialRunApiTrialRunPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: TrialResultView;
 };
+
+export type TrialRunApiTrialRunPostResponse = TrialRunApiTrialRunPostResponses[keyof TrialRunApiTrialRunPostResponses];
 
 export type ListUsersApiUsersGetData = {
     body?: never;
@@ -3569,8 +6377,10 @@ export type ListUsersApiUsersGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: UserListView;
 };
+
+export type ListUsersApiUsersGetResponse = ListUsersApiUsersGetResponses[keyof ListUsersApiUsersGetResponses];
 
 export type CreateUserApiUsersPostData = {
     body: UserCreate;
@@ -3592,8 +6402,10 @@ export type CreateUserApiUsersPostResponses = {
     /**
      * Successful Response
      */
-    201: unknown;
+    201: UserView;
 };
+
+export type CreateUserApiUsersPostResponse = CreateUserApiUsersPostResponses[keyof CreateUserApiUsersPostResponses];
 
 export type UpdateUserApiUsersUserIdPatchData = {
     body: UserUpdate;
@@ -3620,8 +6432,10 @@ export type UpdateUserApiUsersUserIdPatchResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: UserView;
 };
+
+export type UpdateUserApiUsersUserIdPatchResponse = UpdateUserApiUsersUserIdPatchResponses[keyof UpdateUserApiUsersUserIdPatchResponses];
 
 export type ResetPasswordApiUsersUserIdResetPasswordPostData = {
     body: PasswordReset;
@@ -3648,8 +6462,10 @@ export type ResetPasswordApiUsersUserIdResetPasswordPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: ApiAuthOkResult;
 };
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostResponse = ResetPasswordApiUsersUserIdResetPasswordPostResponses[keyof ResetPasswordApiUsersUserIdResetPasswordPostResponses];
 
 export type WatcherDiagnosticsApiWatcherDiagnosticsGetData = {
     body?: never;
@@ -3676,5 +6492,7 @@ export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: DiagnosticsView;
 };
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponse = WatcherDiagnosticsApiWatcherDiagnosticsGetResponses[keyof WatcherDiagnosticsApiWatcherDiagnosticsGetResponses];

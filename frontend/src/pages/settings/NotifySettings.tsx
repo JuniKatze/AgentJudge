@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Btn from '../../components/Btn'
 import QueryError from '../../components/QueryError'
 import { getConfig, putSystemConfig } from '../../lib/api'
-import type { NotifyConfig } from '../../lib/types'
+import type { NotifyView as NotifyConfig } from '../../lib/api-generated'
 import { Field } from './shared'
 
 const notifyDefaults: NotifyConfig = {

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { EventItem, ToolEvent } from './shared'
-import type { ReviewItem } from '../../lib/types'
+import type { LedgerReview as ReviewItem } from '../../lib/api-generated'
 import { SEVERITY_TEXT } from './shared'
 
 export function Risk({ level }: { level: string }) {

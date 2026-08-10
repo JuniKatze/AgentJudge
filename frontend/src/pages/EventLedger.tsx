@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from 'react'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
-import { getRuntimeEvents, resolveReview, type EventLedgerSnapshot } from '../lib/api'
+import { getRuntimeEvents, resolveReview } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { useDash } from '../lib/dash-context'
 import type { EventItem } from '../lib/store'
-import type { ReviewItem } from '../lib/types'
+import type { LedgerSnapshot as EventLedgerSnapshot, LedgerReview as ReviewItem } from '../lib/api-generated'
 import { APPROVAL_TICK_MS } from '../lib/time-budget'
 import { toast } from '../lib/toast-store'
 import { eventKey, formatTime, group, reviewState, severity, command, source, actor } from '../components/ledger/shared'
@@ -87,7 +87,12 @@ export default function EventLedger() {
     ;[
       ...(ledgerData?.events || []),
       ...extraPages.flatMap((page) => page.events),
-    ].forEach((item) => byKey.set(eventKey(item), item))
+    ].forEach((item) => {
+      // LedgerEvent 是后端生成的契约类型，EventItem 是页面的合并视图模型
+      //（字段为 LedgerEvent 的超集）；运行期 JSON 形状一致，此处仅做收窄。
+      const row = item as EventItem
+      byKey.set(eventKey(row), row)
+    })
     if (extraPages.length === 0) {
       state.items.forEach((item) => {
         const previous = byKey.get(eventKey(item))

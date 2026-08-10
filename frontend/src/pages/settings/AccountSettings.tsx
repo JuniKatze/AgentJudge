@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { adminAvatarUrl, changeAdminPassword, createUser, listUsers, resetUserPassword, updateAdminProfile, updateUserActive } from '../../lib/api'
 import { useAuth } from '../../lib/auth-context'
-import type { AdminUser } from '../../lib/types'
+import type { UserView as AdminUser } from '../../lib/api-generated'
 import { PasswordField } from './shared'
 import { useDialogFocus } from '../../lib/dialog'
 
