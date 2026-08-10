@@ -98,10 +98,10 @@ jobs:
       - run: uv run pytest -q tests/test_migrations.py -p no:cacheprovider
         working-directory: backend
       - run: mkdir -p /tmp/backups && ops/backup.sh /tmp/backups
-      - run: psql -h 127.0.0.1 -U agentjudge -d postgres \
-              -c "CREATE DATABASE agentjudge_restore_test"
-      - run: ops/restore-drill.sh /tmp/backups/agentjudge-*.dump \
-              'postgresql://agentjudge@127.0.0.1:5432/agentjudge_restore_test'
+      - run: psql -h 127.0.0.1 -U agentjudge -d postgres -c "CREATE DATABASE agentjudge_restore_test"
+      # 注意：run 是多行折叠字符串，`\` 续行会被折叠成反斜杠+空格破坏 DSN，
+      # 必须单行书写（曾因此让 pg_restore 走 socket 而失败）。
+      - run: ops/restore-drill.sh /tmp/backups/agentjudge-*.dump 'postgresql://agentjudge@127.0.0.1:5432/agentjudge_restore_test'
 
   # 部署产物证明：镜像必须能从通过门禁的代码构建，并在新库上就绪。
   deploy-image:
