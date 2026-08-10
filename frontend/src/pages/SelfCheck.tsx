@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Btn from '../components/Btn'
 import Icon from '../components/Icon'
-import { runSelfCheck } from '../lib/api'
-import type { SelfCheckResult } from '../lib/types'
+import { getWatcherDiagnostics, runSelfCheck } from '../lib/api'
+import { useDash } from '../lib/dash-context'
+import type { SelfCheckView as SelfCheckResult } from '../lib/api-generated'
 import { toast } from '../lib/toast-store'
+import { DiagnosticsList } from './settings/shared'
 
 const STATUS_META: Record<string, { label: string; className: string; icon: 'check' | 'warning' | 'close' }> = {
   ok: { label: '正常', className: 'bg-success-light text-signal-green', icon: 'check' },
@@ -13,15 +16,25 @@ const STATUS_META: Record<string, { label: string; className: string; icon: 'che
 }
 
 export default function SelfCheck() {
+  const { connected, protocolError } = useDash()
   const [result, setResult] = useState<SelfCheckResult | null>(null)
   const [running, setRunning] = useState(false)
+  const [checkError, setCheckError] = useState('')
+  const { data: diagnostics, isError: diagnosticsError, refetch: refetchDiagnostics } = useQuery({
+    queryKey: ['watcher-diagnostics'],
+    queryFn: () => getWatcherDiagnostics(20),
+    refetchInterval: 15_000,
+  })
 
   const run = async () => {
     setRunning(true)
+    setCheckError('')
     try {
       setResult(await runSelfCheck())
     } catch (error) {
-      toast(error instanceof Error ? error.message : '自检失败', 'error')
+      const message = error instanceof Error ? error.message : '自检失败'
+      setCheckError(message)
+      toast(message, 'error')
     } finally {
       setRunning(false)
     }
@@ -34,31 +47,48 @@ export default function SelfCheck() {
 
   return (
     <div className="p-5 md:p-7" data-testid="page-self-check">
-      <PageHeader title="系统自检" meta={result ? `最近检查：${result.checked_at.replace('T', ' ').slice(0, 19)}` : undefined}>
-        集中检查 PostgreSQL、时间偏移、Watcher、Pointer、协议版本、审批积压、未确认裁决与审计完整性。
+      <PageHeader title="运行状态" meta={result ? `最近检查：${result.checked_at.replace('T', ' ').slice(0, 19)}` : undefined}>
+        查看实时监管通道、Watcher 诊断和关键依赖自检；异常项会说明原因，不用反复打开独立校验页。
       </PageHeader>
 
-      <div className="mb-5 flex items-center gap-3">
-        <Btn variant="solid" icon="refresh" onClick={() => void run()} disabled={running}>
+      <div className="mb-5 grid overflow-hidden rounded-lg border border-border sm:grid-cols-3">
+        <StatusMetric label="实时监管通道" value={protocolError ? '协议异常' : connected ? '已连接' : '重连中'} ok={connected && !protocolError} />
+        <StatusMetric label="Watcher 诊断接口" value={diagnosticsError ? '读取失败' : '正常'} ok={!diagnosticsError} />
+        <StatusMetric label="最近 Watcher 调用" value={`${diagnostics?.count || 0} 条`} ok={!diagnosticsError} />
+      </div>
+
+      <section className="mb-8">
+        <div className="mb-3 flex items-end justify-between gap-3">
+          <div><h2 className="text-sm font-semibold text-text">Watcher 调用诊断</h2><p className="mt-1 text-xs text-text-muted">展示模型选择、预算、延迟、脱敏字段和降级原因；没有调用记录不代表异常。</p></div>
+          <button type="button" onClick={() => void refetchDiagnostics()} className="rounded-md border border-border px-3 py-2 text-xs text-text-secondary hover:border-primary hover:text-primary">刷新诊断</button>
+        </div>
+        {diagnosticsError
+          ? <div className="rounded-md border border-danger/30 bg-danger-light px-4 py-5 text-xs text-danger">诊断数据读取失败。请先检查登录权限和后端连接，再重新刷新。</div>
+          : <DiagnosticsList entries={diagnostics?.entries || []} />}
+      </section>
+
+      <section>
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <div className="mr-auto"><h2 className="text-sm font-semibold text-text">系统自检</h2><p className="mt-1 text-xs text-text-muted">主动检查 PostgreSQL、时间偏移、Pointer、协议版本、复核积压与审计完整性。</p></div>
+          <Btn variant="solid" icon="refresh" onClick={() => void run()} disabled={running}>
           {running ? '检查中…' : '重新自检'}
-        </Btn>
-        {result && (
-          <div className="flex items-center gap-2 text-xs">
+          </Btn>
+          {result && <div className="flex items-center gap-2 text-xs">
             {(['ok', 'warn', 'fail'] as const).map((status) => (
               <span key={status} className={`rounded px-2 py-1 font-semibold ${STATUS_META[status].className}`}>
                 {STATUS_META[status].label} {result.summary[status]}
               </span>
             ))}
-          </div>
-        )}
-      </div>
+          </div>}
+        </div>
 
-      {!result && (
+        {checkError && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-md border border-danger/30 bg-danger-light px-4 py-3 text-xs text-danger"><span>系统自检失败：{checkError}</span><button type="button" onClick={() => void run()} className="font-semibold text-primary hover:underline">重试</button></div>}
+        {!result && !checkError && (
         <div className="flex min-h-[200px] items-center justify-center rounded-lg border border-dashed border-border text-sm text-text-muted">
           正在运行自检…
         </div>
-      )}
-      {result && (
+        )}
+        {result && (
         <div className="grid gap-3 sm:grid-cols-2">
           {result.checks.map((check) => {
             const meta = STATUS_META[check.status]
@@ -76,7 +106,12 @@ export default function SelfCheck() {
             )
           })}
         </div>
-      )}
+        )}
+      </section>
     </div>
   )
+}
+
+function StatusMetric({ label, value, ok }: { label: string; value: string; ok: boolean }) {
+  return <div className="border-t border-border px-4 py-4 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0"><div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${ok ? 'bg-success' : 'bg-danger'}`} /><span className={`text-sm font-semibold ${ok ? 'text-text' : 'text-danger'}`}>{value}</span></div><div className="mt-2 text-[11px] text-text-muted">{label}</div></div>
 }

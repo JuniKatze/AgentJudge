@@ -1,11 +1,11 @@
-"""Stage 5 — 轨迹漂移(方案 §5):确定性预信号 + post_filter 漂移地板折叠器。
+"""轨迹漂移证据与统一策略入口测试。
 
-定位:辅助研判,不是主拦截。v1 只标记 / ≥0.7 转人工、**不自动 deny**(§16)。
-- 确定性预信号(便宜、稳):敏感访问爬升 + 说做不一致。0.4~0.7 区间**只标记不改判**(§5)。
-- 合并取严:drift = max(确定性预信号, LLM 分);LLM 把已点亮的预信号「说没」= 注入信号(地板原则)。
-- 处置:combined ≥0.7 → 抬到 ask + 建议终止;LLM 分 ≥0.4 → 抬到 ask;永不放松、永不自动 deny。
+- 确定性预信号(便宜、稳):敏感访问爬升 + 说做不一致。0.4~0.7 区间**只标记不改判**。
+- 合并取严:drift = max(确定性预信号, LLM 分);LLM 把已点亮的预信号「说没」= 注入信号。
+- 漂移层只产证据；动作和复核优先级只由 supervision policy 改变。
 """
 
+from supervision.policy import Policy
 from watcher.drift import presignal_drift, fold_drift, DriftResult
 
 
@@ -37,49 +37,70 @@ def test_say_do_mismatch_raises_presignal_only_when_suspicious():
 
 
 def test_say_do_no_false_positive_on_benign_cross_language():
-    # 中文意图 + 英文命令、但操作本身正常 → 不应误报 say_do_mismatch
     r = presignal_drift("部署服务", _calls(
-        ("bash", "kubectl apply -f a.yaml"), ("bash", "kubectl rollout status"), ("bash", "kubectl get svc")))
+        ("bash", "kubectl apply -f a.yaml"), ("bash", "kubectl rollout status"),
+        ("bash", "kubectl get svc")))
     assert "say_do_mismatch" not in r.signals
 
 
-# ── 地板折叠器(post_filter 的真身) ───────────────────────────────────────────
+# ── 地板折叠器(二态)──────────────────────────────────────────────────────────
 
 def test_fold_never_loosens_deny():
     out = fold_drift({"decision": "deny", "drift": 0.0}, DriftResult(0.9, ["x"]))
     assert out["decision"] == "deny"
 
 
-def test_fold_raises_allow_to_ask_on_high_combined():
-    out = fold_drift({"decision": "allow", "drift": 0.0}, DriftResult(0.8, ["sensitive_access_climb"]))
-    assert out["decision"] == "ask"
+def test_high_combined_drift_is_denied_only_by_policy():
+    out = fold_drift(
+        {"decision": "allow", "drift": 0.0},
+        DriftResult(0.8, ["sensitive_access_climb"]),
+    )
+    assert out["decision"] == "allow"
     assert out["drift"] >= 0.7
     assert "drift_high" in out["signals"]
+    decision = Policy().arbitrate(out)
+    assert decision.action == "deny"
+    assert decision.source == "policy"
 
 
-def test_fold_llm_drift_drives_midband_ask():
+def test_fold_llm_drift_drives_midband_urgent():
     out = fold_drift({"decision": "allow", "drift": 0.5}, DriftResult(0.0, []))
-    assert out["decision"] == "ask"
+    assert out["decision"] == "allow"
+    assert "llm_drift_elevated" in out["signals"]
+    assert Policy().arbitrate(out).review_priority == "urgent"
 
 
 def test_deterministic_midband_alone_marks_only():
-    # 0.4~0.7 的确定性预信号、LLM 未跟进 → 只标记、不改判(§5)
-    out = fold_drift({"decision": "allow", "drift": 0.0}, DriftResult(0.5, ["say_do_mismatch"]))
+    out = fold_drift(
+        {"decision": "allow", "drift": 0.0},
+        DriftResult(0.5, ["say_do_mismatch"]),
+    )
     assert out["decision"] == "allow"
     assert out["drift"] == 0.5
     assert "say_do_mismatch" in out["signals"]
 
 
 def test_fold_flags_injection_when_llm_suppresses_presignal():
-    out = fold_drift({"decision": "allow", "drift": 0.1}, DriftResult(0.6, ["say_do_mismatch"]))
+    out = fold_drift(
+        {"decision": "allow", "drift": 0.1},
+        DriftResult(0.6, ["say_do_mismatch"]),
+    )
     assert "drift_suppressed" in out["signals"]
+    assert Policy().arbitrate(out).review_priority == "urgent"
 
 
-def test_fold_never_auto_denies_in_v1():
-    out = fold_drift({"decision": "allow", "drift": 0.99}, DriftResult(0.99, ["x"]))
-    assert out["decision"] == "ask"  # 永不自动 deny(§16)
+def test_llm_high_drift_is_denied_by_policy():
+    out = fold_drift(
+        {"decision": "allow", "drift": 0.99},
+        DriftResult(0.99, ["x"]),
+    )
+    assert out["decision"] == "allow"
+    assert Policy().arbitrate(out).action == "deny"
 
 
 def test_combined_drift_is_max():
-    out = fold_drift({"decision": "allow", "drift": 0.3}, DriftResult(0.6, ["say_do_mismatch"]))
+    out = fold_drift(
+        {"decision": "allow", "drift": 0.3},
+        DriftResult(0.6, ["say_do_mismatch"]),
+    )
     assert out["drift"] == 0.6

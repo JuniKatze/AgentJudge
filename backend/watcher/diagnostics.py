@@ -1,7 +1,7 @@
 """Watcher 调用诊断：进程内环形缓冲 + 发送字段脱敏。
 
 只保留最近 N 条，不落库；记录实际使用模型、耗时预算、结构化错误、降级原因和
-脱敏后的发送字段摘要，供系统设置页排查 Watcher 行为（DESIGN §15 第 6 项）。
+脱敏后的发送字段摘要，供系统设置页排查 Watcher 行为。
 """
 
 from __future__ import annotations
@@ -21,6 +21,12 @@ _SECRET_PATTERNS: tuple[re.Pattern, ...] = (
     re.compile(r"(xox[baprs]-[0-9A-Za-z-]{10,})"),
     re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,200})", re.I),
     re.compile(r"(\b(?:authorization|api[_-]?key|password|secret|token)\b\s*[:=]\s*\S+)", re.I),
+    # 常见环境变量形态(export DB_PASSWORD=... / AWS_SECRET_ACCESS_KEY=...)与裸 JWT。
+    re.compile(
+        r"(?i)(AWS_SECRET_ACCESS_KEY|DB_PASSWORD|MYSQL_PWD|PGPASSWORD|REDIS_PASSWORD|"
+        r"SMTP_PASSWORD|FEISHU_WEBHOOK|GITHUB_TOKEN|SLACK_TOKEN)\s*[:=]\s*\S+"
+    ),
+    re.compile(r"(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
 )
 
 

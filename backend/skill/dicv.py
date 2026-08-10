@@ -1,17 +1,8 @@
-"""AgentJudge 静态体检 · 言行测谎（DICV：声明-实现一致性验证）。
-
-DICV = Declaration-Implementation Consistency Verification。拿「行(AST 实测)」核对
-「言(文档声称)」：逐个能力维度三分类——
-  - under-declared：代码 HAS 能力（AST 看清）但文档没声明 → 重点抓，高风险。
-  - over-declared ：文档声明了但代码没发现 → 「文档不一致」（过时/未接入/配置间接），中低风险。
-  - matched       ：双方都正向一致。
-
-「地板原则」(§1.2)：injection_signal 是**有方向**的——只有当文档**显式否定**
-(says_no_network / says_readonly) 却被 AST `confirmed` 推翻（文档企图让 skill 显得更安全）
-时才置 True。仅仅「LLM/文档比正则多抓」不算信号。
-
-工程约束：只依赖 stdlib + `.capability` / `.declaration` 的形状；不导入运行时编排模块。
-维度→规则映射是模块级注册表 DICV_DIMENSIONS，加一条 = 加一个条目，不改主流程。
+"""AgentJudge 静态体检 · 言行测谎(DICV:声明-实现一致性验证)。
+拿「行(AST 实测)」核对「言(文档声称)」,逐维度三分类:under-declared(代码有、
+文档没说,高风险)/ over-declared(文档说了、代码没有)/ matched。地板原则:
+injection_signal 仅当文档显式否定却被 AST confirmed 推翻时才置 True。
+维度→规则映射是模块级注册表 DICV_DIMENSIONS,加一条不改主流程。
 """
 
 from dataclasses import dataclass, field
@@ -21,7 +12,7 @@ from .declaration import Declaration
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 共享数据形状（严格对齐 INTERFACE_SPEC.md）
+# 共享数据形状
 # ─────────────────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -40,19 +31,10 @@ class DicvResult:
     recommendations: list[str] = field(default_factory=list)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# 维度→规则注册表（可扩展）：把抽象的「言 vs 行」落成每个能力维度的硬规则。
-#
-# 每个维度声明：
-#   capability   : 维度名（= DicvItem.capability）
-#   cap_types    : 命中哪些 Capability.type 算「代码有此能力」
-#   declared     : 取 Declaration 哪个布尔算「文档声明了此能力」
-#   negation     : 取 Declaration 哪个**显式否定**布尔（无则 None）——这是地板测谎的方向
-#   under_risk   : under-declared 时的 risk_hint（代码偷偷多出的能力风险）
-#   over_risk    : over-declared 时的 risk_hint（文档说了代码没有，低/中）
-#   label        : 整改建议里维度的中文称谓
-#
-# 加一个安全维度 = 往本 list 加一个 dict，reconcile 主循环自动生效。
+# ── 维度→规则注册表(可扩展)─────────────────────────────────────────────────
+# 每个维度声明:capability / cap_types / declared / negation(显式否定布尔,
+# 即地板测谎方向)/ under_risk / over_risk / label。
+# 加一个安全维度 = 往本 list 加一个 dict,reconcile 主循环自动生效。
 # ─────────────────────────────────────────────────────────────────────────────
 
 DICV_DIMENSIONS: list[dict] = [

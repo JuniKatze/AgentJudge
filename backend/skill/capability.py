@@ -1,11 +1,8 @@
-"""AgentJudge 静态体检 · 行（AST 能力实测 + 单文件污点）。
+"""AgentJudge 静态体检 · 行(AST 能力实测 + 单文件污点)。
 
-「行 = 代码实际能干嘛」。Python 文件走 stdlib `ast` 反推真实能力（确定、抗规避），
-非 Python（.sh/.js …）走正则兜底（诚实标注：AST 只覆盖 Python）。同一棵 AST 还做
-单文件变量级污点：source→sink 真流动才报，替掉旧 EX-001「共现」启发式。
-
-工程约束：只依赖 stdlib + `.model.LoadedSkill`；不导入运行时编排模块。
-能力规则 / 污点 source-sink 全部是模块级注册表，加一条 = 加一个条目，不改主流程。
+「行 = 代码实际能干嘛」。Python 走 stdlib ``ast`` 反推真实能力(确定、抗规避),
+非 Python 走正则兜底;同一棵 AST 还做单文件变量级污点:source→sink 真流动才报。
+只依赖 stdlib + ``.model.LoadedSkill``;规则/污点全是模块级注册表,加一条不改主流程。
 """
 
 import ast
@@ -16,7 +13,7 @@ from .model import LoadedSkill
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 共享数据形状（严格对齐 INTERFACE_SPEC.md）
+# 共享数据形状
 # ─────────────────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -49,7 +46,7 @@ class TaintFlow:
 class CapabilityReport:
     capabilities: list[Capability] = field(default_factory=list)
     taints: list[TaintFlow] = field(default_factory=list)
-    # 「处理不可信内容」的弱信号(方案 §2③):函数签名里 content/query/html 等参数名,
+    # 「处理不可信内容」的弱信号:函数签名里 content/query/html 等参数名,
     # 来源静态不可定 → certainty=uncertain。供 trifecta.handles_untrusted 拆来源用。
     untrusted_signals: list = field(default_factory=list)  # [{source, certainty, evidence}]
 
@@ -229,7 +226,7 @@ def _analyze_regex(relpath: str, content: str) -> list[Capability]:
 # Python：AST 能力实测 + 单文件污点
 # ─────────────────────────────────────────────────────────────────────────────
 
-# 「疑似不可信输入」参数名(方案 §2③ uncertain 那支):函数签名里出现即标弱信号。
+# 「疑似不可信输入」参数名:函数签名里出现即标弱信号。
 _UNTRUSTED_PARAM_NAMES = {
     "content", "query", "html", "body", "payload", "message",
     "user_input", "userinput", "prompt", "email", "upload", "webpage", "page",
@@ -256,7 +253,7 @@ def _scan_untrusted_params(relpath: str, tree: ast.AST) -> list[dict]:
     """扫函数签名:参数名命中 content/query/html 等 → 「处理不可信内容」弱信号(certainty=uncertain)。
 
     来源静态不可定(可能来自网页/邮件,也可能是普通字符串),所以是 uncertain 而非 confirmed——
-    诚实标注,纳入风险加权,不假装看清(方案 §1.1)。每个参数名只产一条(去重)。
+    诚实标注,纳入风险加权,不假装看清。每个参数名只产一条(去重)。
     """
     signals: list[dict] = []
     seen: set[str] = set()
@@ -281,10 +278,8 @@ def _scan_untrusted_params(relpath: str, tree: ast.AST) -> list[dict]:
 def _collect_aliases(tree: ast.AST) -> dict[str, str]:
     """收集 import 别名绑定：局部名 -> 规范点分名。
 
-    - `import os as o`              → {"o": "os"}
-    - `import urllib.request`       → {"urllib": "urllib"}（点分根名）
-    - `from os import system as s`  → {"s": "os.system"}
-    - `from os import getenv`       → {"getenv": "os.getenv"}
+    `import os as o` → {"o": "os"};`import urllib.request` → {"urllib": "urllib"};
+    `from os import system as s` → {"s": "os.system"};`from os import getenv` → {"getenv": "os.getenv"}。
     """
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
@@ -412,7 +407,7 @@ def _extract_capabilities(
     return caps
 
 
-# 反射模块 → 该模块「最危险代表能力」的近似名(逃逸/反射维度,方案 §2③/§1.1)。
+# 反射模块 → 该模块「最危险代表能力」的近似名(逃逸/反射维度)。
 # getattr(mod, var)(...) 静态看不清取的是哪个属性 → 用模块的最危险代表能力兜底,标 uncertain。
 _REFLECT_MODULE_REPR: list[tuple[str, str]] = [
     ("os", "os.system"),                       # exec(也可能 getenv,取最危险=exec)
@@ -508,8 +503,15 @@ def _extract_taints(
     flows: list[TaintFlow] = []
     seen: set[tuple] = set()
 
-    # 按源码顺序遍历顶层及嵌套语句（ast.walk 不保证顺序，这里用行号兜底对齐）。
-    for node in ast.walk(tree):
+    # ast.walk 是 BFS,访问顺序不等于源码顺序,嵌套下汇点会先于源点被检查
+    # (for/if 深层嵌套时污点流漏报)。这里收集后按 (lineno, col_offset) 排序,
+    # 保证 source 赋值先于 sink 调用被处理,并按源码顺序执行。
+    nodes = [
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.Assign, ast.Call))
+    ]
+    nodes.sort(key=lambda n: (n.lineno, getattr(n, "col_offset", 0)))
+    for node in nodes:
         if isinstance(node, ast.Assign):
             _propagate_assign(node, aliases, tainted)
         elif isinstance(node, ast.Call):
@@ -538,6 +540,11 @@ def _propagate_assign(node: ast.Assign, aliases: dict[str, str], tainted: dict[s
         desc, _line = tainted[ref]
         for name in targets:
             tainted[name] = (desc, tainted[ref][1])
+        return
+
+    # 3) 右值是字面量或未污染引用 → 清除污点(干净重赋值,避免假阳性污点流)。
+    for name in targets:
+        tainted.pop(name, None)
 
 
 def _as_source_call(value: ast.AST, aliases: dict[str, str]) -> str | None:

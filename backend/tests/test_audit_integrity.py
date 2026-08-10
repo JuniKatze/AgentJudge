@@ -2,6 +2,8 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from audit.store import AuditStore
 from store.pg import get_pool
 
@@ -42,7 +44,7 @@ async def test_hmac_detects_tamper():
 
 
 async def test_all_hmac_wiped_fails():
-    """(审计 D1)整链 hmac 被清空 → 不能当 legacy 放过,必须判失败。"""
+    """整链 HMAC 被清空时必须判失败，不能把缺失完整性证据当作可接受前缀。"""
     s = await _mk()
     for i in range(3):
         await _rec(s, i)
@@ -54,7 +56,7 @@ async def test_all_hmac_wiped_fails():
 
 
 async def test_tail_truncation_detected():
-    """(审计 D2)删掉尾部行(截断)→ 剩余前缀虽合法,但锚点 count/tip 对不上 → 失败。"""
+    """删掉尾部行后，即使剩余前缀合法，锚点 count/tip 不一致也必须失败。"""
     s = await _mk()
     for i in range(4):
         await _rec(s, i)
@@ -67,7 +69,7 @@ async def test_tail_truncation_detected():
 
 
 async def test_tip_anchor_forgery_detected():
-    """(审计 D2)伪造 sidecar(无 key 无法算对 mac)→ 锚点篡改被发现。"""
+    """没有密钥时无法伪造有效的 sidecar MAC，锚点篡改必须被发现。"""
     s = await _mk()
     for i in range(3):
         await _rec(s, i)
@@ -143,6 +145,14 @@ async def test_external_anchor_failure_rolls_back_audit_row(tmp_path, monkeypatc
 
 
 async def test_retention_requires_anchor_and_leaves_verified_tombstone(tmp_path, monkeypatch):
+    # 锚点是启动强制前提（conftest 已注入测试锚点）：未配置且未显式豁免时
+    # init 即拒绝，杜绝"无锚点悄悄运行"的部署形态。
+    monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", raising=False)
+    monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", raising=False)
+    with pytest.raises(RuntimeError, match="audit anchor is required"):
+        await _mk()
+    # 豁免开关允许无锚点启动，但保留清理仍然被拒（既有防线不变）。
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "1")
     plain = await _mk()
     try:
         await plain.purge_before(datetime.now(timezone.utc), "admin")

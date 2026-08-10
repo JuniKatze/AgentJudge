@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import Btn from '../../components/Btn'
+import QueryError from '../../components/QueryError'
 import { getConfig, putSystemConfig } from '../../lib/api'
-import type { NotifyConfig } from '../../lib/types'
+import type { NotifyView as NotifyConfig } from '../../lib/api-generated'
 import { Field } from './shared'
 
 const notifyDefaults: NotifyConfig = {
@@ -10,13 +11,15 @@ const notifyDefaults: NotifyConfig = {
   publicBaseUrl: '',
   email: { enabled: false, smtpHost: '', smtpPort: 465, username: '', password: '', useTls: true, from: '', to: [] },
   feishu: { enabled: false, webhook: '' },
+  reviewAlerts: { enabled: false, immediatePriorities: ['critical'], digestIntervalSeconds: 300, maxDigestItems: 20 },
 }
 
 export default function NotifySettings() {
   const queryClient = useQueryClient()
-  const { data } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
+  const { data, isError, refetch } = useQuery({ queryKey: ['system-config'], queryFn: getConfig })
   const [notify, setNotify] = useState<NotifyConfig>(notifyDefaults)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
+  const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     if (!data) return
@@ -24,18 +27,27 @@ export default function NotifySettings() {
   }, [data])
 
   const save = async () => {
-    await putSystemConfig({ notify })
-    setNotice('通知配置已保存')
-    await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+    if (!data || saving) return
+    setSaving(true)
+    try {
+      await putSystemConfig({ version: data.version, notify })
+      setNotice({ text: '通知配置已保存', error: false })
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : '通知配置保存失败', error: true })
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['system-config'] })
+      setSaving(false)
+    }
   }
 
   return (
     <div className="space-y-10">
+      {isError && <QueryError message="通知配置加载失败，已停止保存以免覆盖真实配置。" retry={() => void refetch()} />}
       <section>
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-text">通知与集成</h3>
-            <p className="mt-1 text-xs text-text-muted">待审批事件发生时通过邮件/飞书推送，并附带一次性签名审批链接（不登录即可对该事件裁决）。</p>
+            <p className="mt-1 text-xs text-text-muted">产生新的待复核事件时通过邮件或飞书提醒审计员；通知只含台账链接，不含处置操作。</p>
           </div>
           <label className="flex shrink-0 items-center gap-2 text-xs text-text-secondary">
             <input type="checkbox" checked={notify.enabled} onChange={(event) => setNotify({ ...notify, enabled: event.target.checked })} />
@@ -43,7 +55,7 @@ export default function NotifySettings() {
           </label>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <Field label="对外访问地址（用于审批链接）">
+          <Field label="对外访问地址（用于复核链接）">
             <input value={notify.publicBaseUrl} onChange={(event) => setNotify({ ...notify, publicBaseUrl: event.target.value })} className="field" placeholder="https://agentjudge.example.com" />
           </Field>
           <Field label="邮件收件人（逗号分隔）">
@@ -93,11 +105,51 @@ export default function NotifySettings() {
             飞书通知
           </label>
         </div>
+        <div className="mt-6 rounded-md border border-border bg-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div>
+              <div className="text-xs font-semibold text-text">复核提醒</div>
+              <div className="mt-0.5 text-[11px] text-text-muted">critical 默认即时推送；urgent/routine 默认聚合为摘要，避免刷屏。</div>
+            </div>
+            <label className="flex shrink-0 items-center gap-1.5 text-xs text-text-secondary">
+              <input type="checkbox" checked={notify.reviewAlerts.enabled} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, enabled: event.target.checked } })} />
+              启用复核提醒
+            </label>
+          </div>
+          <div className="grid gap-4 md:grid-cols-3">
+            <div>
+              <span className="mb-1.5 block text-[10px] text-text-muted">即时推送优先级</span>
+              <div className="flex gap-4 text-xs text-text-secondary">
+                {(['critical', 'urgent'] as const).map((priority) => (
+                  <label key={priority} className="flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={notify.reviewAlerts.immediatePriorities.includes(priority)}
+                      onChange={(event) => {
+                        const next = event.target.checked
+                          ? [...notify.reviewAlerts.immediatePriorities, priority]
+                          : notify.reviewAlerts.immediatePriorities.filter((item) => item !== priority)
+                        setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, immediatePriorities: next.length ? next : ['critical'] } })
+                      }}
+                    />
+                    {priority === 'critical' ? 'critical 立即' : 'urgent 立即'}
+                  </label>
+                ))}
+              </div>
+            </div>
+            <Field label="摘要间隔（分钟）">
+              <input type="number" min={1} max={1440} value={Math.round(notify.reviewAlerts.digestIntervalSeconds / 60)} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, digestIntervalSeconds: Math.max(60, Math.min(86400, Number(event.target.value) * 60)) } })} className="field" />
+            </Field>
+            <Field label="单封摘要上限（条）">
+              <input type="number" min={1} max={100} value={notify.reviewAlerts.maxDigestItems} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, maxDigestItems: Math.max(1, Math.min(100, Number(event.target.value))) } })} className="field" />
+            </Field>
+          </div>
+        </div>
       </section>
 
       <div className="flex items-center border-t border-border pt-5">
-        <Btn variant="solid" onClick={save}>保存通知配置</Btn>
-        {notice && <span className="ml-3 text-xs text-text-muted">{notice}</span>}
+        <Btn variant="solid" onClick={save} disabled={saving}>{saving ? '保存中…' : '保存通知配置'}</Btn>
+        {notice.text && <span className={`ml-3 text-xs ${notice.error ? 'text-danger' : 'text-text-muted'}`}>{notice.text}</span>}
       </div>
     </div>
   )

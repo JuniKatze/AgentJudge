@@ -1,4 +1,4 @@
-"""§9-0 端到端回归:真·pipeline → 审计库 → trace(),不在 store 层打桩。
+"""端到端回归:真·pipeline → 审计库 → trace(),不在 store 层打桩。
 
 此前 test_audit_trace.py 只在 AuditStore 层直接调 note_*/trace,无法守护"生产写路径
 (pipeline.handle_message 一路写 model_run / tool_call / dataflow_edge 带 session_source)"
@@ -13,6 +13,7 @@ from pathlib import Path
 import engine as _eng
 from audit.store import AuditStore
 from supervision.dataflow import DataFlowGuard
+from supervision.decision import FinalDecision
 from engine.honeytokens import HoneytokenRegistry
 from supervision.pipeline import ApprovalPipeline
 from engine.evaluator import RulesEngine
@@ -37,12 +38,9 @@ class _AllowWatcher:
     async def evaluate(self, **_k): return {"decision": "allow", "severity": "low", "confidence": 0.9}
 
 
-class _Allow:
-    action = "allow"; adjusted = False; reason = "ok"; source = "watcher"
-
-
 class _AllowPolicy:
-    def arbitrate(self, _r, cfg=None): return _Allow()
+    def arbitrate(self, _r, cfg=None, *, context=None):
+        return FinalDecision("allow", "ok", "watcher", severity="low", confidence=0.9)
 
 
 async def _send(pipe, host, msg: dict):

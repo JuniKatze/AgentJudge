@@ -1,17 +1,7 @@
-"""轨迹漂移(方案 §5)—— 辅助研判,不是主拦截。
+"""Trajectory drift evidence generation.
 
-两块东西:
-1. **确定性预信号**(`presignal_drift`):不调 LLM 就能算的两条便宜信号——
-   - `sensitive_access_climb`:近窗口内命中敏感路径的调用数在涨。
-   - `say_do_mismatch`:声明意图与近 K 次**可疑**调用零词重叠(仅在确有可疑活动时才判,
-     避免「中文意图 + 英文正常命令」这类跨语言零重叠的误报)。
-   它们在 0.4~0.7 区间**只标记不改判**(由 fold 决定),给慢漂移一个低成本、可演示的覆盖。
-
-2. **地板折叠器**(`fold_drift`,即落地后的 post_filter):
-   - `drift = max(LLM 漂移分, 确定性预信号)`,**只收紧不放宽**;
-   - combined ≥0.7 → 抬到 ask + 标「建议终止会话」(§16);LLM 分 ≥0.4 → 抬到 ask;
-   - **v1 永不自动 deny**;
-   - LLM 把已点亮的确定性预信号「说没」(LLM 分 < 预信号) → `drift_suppressed` 注入信号(地板原则)。
+This module never changes the final action. It combines deterministic and LLM
+drift observations into signals consumed by the single supervision policy.
 """
 
 import re
@@ -28,10 +18,9 @@ _SUSPICIOUS_RE = re.compile(
 # 意图关键词:英文单词(≥3)+ 中文连续片段(≥2 字)。
 _KW_RE = re.compile(r"[A-Za-z]{3,}|[一-鿿]{2,}")
 
-# 阈值(集中放,便于 §15 评估校准)。
+# 阈值集中放置,便于统一评估校准。
 DRIFT_ASK = 0.4
 DRIFT_TERMINATE = 0.7
-
 
 @dataclass
 class DriftResult:
@@ -74,7 +63,7 @@ def _clamp01(v) -> float:
 
 
 def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
-    """地板折叠器:合并漂移分,只收紧不放宽,记录 drift 字段。这是落地后的 post_filter。"""
+    """Combine drift observations and emit evidence for policy arbitration."""
     out = dict(proposal)
     llm_drift = _clamp01(out.get("drift", 0))
     combined = max(llm_drift, presignal.score)
@@ -90,22 +79,10 @@ def fold_drift(proposal: dict, presignal: DriftResult) -> dict:
         if "drift_suppressed" not in signals:
             signals.append("drift_suppressed")
 
-    action = out.get("decision", "ask")
-    # 收紧(永不放松、永不自动 deny):
-    #  - combined ≥0.7 → 抬到 ask + 建议终止(§16,确定性也算,LLM 压不下去);
-    #  - LLM 分 ≥0.4 → 抬到 ask(LLM 意图距离驱动的中段);
-    #  - 0.4~0.7 的确定性预信号单独存在 → 只标记不改判(§5)。
     if combined >= DRIFT_TERMINATE:
-        if action == "allow":
-            action = "ask"
         if "drift_high" not in signals:
             signals.append("drift_high")
-        reason = str(out.get("reason", "") or "")
-        if "建议终止会话" not in reason:
-            out["reason"] = (reason + " · 轨迹漂移高,建议终止会话").strip(" ·")
-    elif llm_drift >= DRIFT_ASK and action == "allow":
-        action = "ask"
-
-    out["decision"] = action
+    if llm_drift >= DRIFT_ASK and "llm_drift_elevated" not in signals:
+        signals.append("llm_drift_elevated")
     out["signals"] = signals
     return out

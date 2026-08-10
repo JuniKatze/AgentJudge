@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import regex
 
-MATCH_TIMEOUT_SECONDS = 0.02
+from time_budget import REGEX_MATCH_TIMEOUT_S
+
+MATCH_TIMEOUT_SECONDS = REGEX_MATCH_TIMEOUT_S
 
 
 class RegexMatchTimeout(RuntimeError):

@@ -26,7 +26,7 @@ function approvalApi() {
 test("approval hook denies immediately when no Backend is connected", async () => {
   resetState();
   const harness = approvalApi();
-  registerApprovalHook(harness.api, { approvalTimeoutMs: 50 });
+  registerApprovalHook(harness.api, { decisionTimeoutMs: 50 });
   const result = await harness.getHook()({
     toolCallId: "offline-call", toolName: "exec", params: { command: "ls" },
     context: { sessionId: "session-1" },
@@ -44,13 +44,13 @@ test("approval hook timeout records a terminal deny and clears pending state", a
     send(payload) { messages.push(JSON.parse(payload)); },
   });
   const harness = approvalApi();
-  registerApprovalHook(harness.api, { approvalTimeoutMs: 25 });
+  registerApprovalHook(harness.api, { decisionTimeoutMs: 25 });
   const result = await harness.getHook()({
     toolCallId: "timeout-call", toolName: "exec", params: { command: "date" },
     context: { sessionId: "session-2" },
   });
   assert.equal(result.block, true);
-  assert.match(result.blockReason, /审批超时/);
+  assert.match(result.blockReason, /监督裁决超时/);
   assert.equal(pending.has("timeout-call"), false);
   assert.equal(terminalDecisions.get("timeout-call").decision, "deny");
   assert.equal(messages.some((message) => message.type === "approval_request"), true);

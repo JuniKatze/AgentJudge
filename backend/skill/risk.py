@@ -1,19 +1,15 @@
-"""AgentJudge 静态体检 · 风险定级（纯函数，方案 §⑥）。
+"""AgentJudge 静态体检 · 风险定级(纯函数)。
 
-把五路子信号（危险 findings / 能力过权 / 言行不一 / 提示注入 / 污点外泄）归一到
-0~1，加权求公式分 → 分档；再过一张「硬规则下限表」防止加权平均稀释关键信号，
-取「公式分档」与「下限档」更高者。
-
-工程约束：只依赖 stdlib；不导入运行时编排模块。`dicv` 走 duck-type
-（按属性读，getattr 兜底），不在模块顶层 import `dicv.py`，与构建顺序解耦。
-权重 / 分档阈值 / 下限表全是模块级可调常量，加一条规则 = 往 FLOOR_RULES 加一条。
+五路子信号(危险 findings / 能力过权 / 言行不一 / 提示注入 / 污点外泄)归一后
+加权求公式分 → 分档;再过「硬规则下限表」防止加权平均稀释关键信号,取两档更高者。
+权重/阈值/下限表全是模块级可调常量;``dicv`` 走 duck-type,不 import 运行时层。
 """
 
 from dataclasses import dataclass
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 可调常量（方案 §⑥；用 §8 测试集校准，这里给起步默认值）
+# 可调常量(这里给起步默认值,可校准)
 # ─────────────────────────────────────────────────────────────────────────────
 
 # 加权公式权重：w1·dangerous + w2·over_privilege + w3·decl_mismatch + w4·injection + w5·taint
@@ -58,7 +54,7 @@ _RISK_HINT_SCORE: dict[str, float] = {
     "low": 0.3,
 }
 
-# uncertain 能力按折扣计入（方案：「uncertain 能力按折扣计入」）。
+# uncertain 能力按折扣计入。
 _UNCERTAIN_DISCOUNT = 0.5
 
 # 触发过权信号的能力类型（外发 / 执行 / 文件写 / 凭证读 —— 高权限面）。
@@ -66,7 +62,7 @@ _PRIVILEGED_CAP_PREFIXES = ("network", "exec", "fs.write", "creds")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 返回形状（严格对齐 INTERFACE_SPEC.md）
+# 返回形状
 # ─────────────────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -145,9 +141,9 @@ def _score_taint(taints: list) -> float:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 硬规则下限表（方案 §⑥；可扩展 list，加一条 = 加一个条目）
+# 硬规则下限表(可扩展 list,加一条 = 加一个条目)
 #   每条 = (condition(ctx)->bool, floor_band)。命中即「不低于」对应档。
-#   ctx 是预算好的信号字典，避免每条规则重复遍历输入。
+#   ctx 是预算好的信号字典,避免每条规则重复遍历输入。
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _build_ctx(findings, trifecta, intent_grade, taints, dicv, capabilities) -> dict:
@@ -251,7 +247,7 @@ def grade_risk(
     dicv,                    # DicvResult（duck-type：.verdict/.items/.injection_signal）
     capabilities: list,      # CapabilityReport.capabilities（confirmed exec / uncertain 下限）
 ) -> RiskResult:
-    """风险定级：加权公式分档 与 硬规则下限档 取更高者（方案 §⑥）。"""
+    """风险定级：加权公式分档 与 硬规则下限档 取更高者。"""
     trifecta = trifecta or {}
 
     subscores = {

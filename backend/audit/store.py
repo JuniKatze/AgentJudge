@@ -1,19 +1,5 @@
-"""PostgreSQL-backed audit log + statistics.
-
-Async replacement for the SQLite AuditStore (``audit/store.py``), sharing the
-same public interface. Uses ``asyncpg`` via ``await get_pool()`` from
-``agentjudge.store.pg`` for DB access.
-
-Key differences from the SQLite version:
-
-- All methods are ``async`` — no ``asyncio.to_thread`` wrapping needed.
-- HMAC chain is **per-session** (``session_seq`` column), not a single
-  global chain. Each session maintains its own tamper-evident log.
-- Tip anchors live in the ``audit_tips`` database table rather than a
-  sidecar file.
-- No threading lock — PostgreSQL handles concurrency natively.
-- ``init()`` is ``async``, creates all tables, and loads the HMAC key.
-"""
+"""PostgreSQL-backed audit log + statistics: per-session tamper-evident HMAC
+chain with tip anchors in the ``audit_tips`` table, async via ``store.pg``."""
 
 import asyncio
 import hashlib
@@ -28,14 +14,13 @@ from contextlib import asynccontextmanager
 import asyncpg
 
 from log import get_logger
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from . import queries_pg as Q
+from .queries_pg import AUTOMATED_DECIDERS_SET as _AUTOMATED_DECIDERS_SET
 
 _log = get_logger(__name__)
 
 # Load DDL schema from sibling file.
-_SCHEMA_SQL = (Path(__file__).parent / "schema.sql").read_text()
-
 # Deterministic gates — counted for preempt rate numerator and latency percentiles.
 _DETERMINISTIC_GATES = ("rules", "scanner", "honeytoken", "contract", "dataflow")
 # Reliable session sources — counted for mapping success rate numerator.
@@ -49,6 +34,9 @@ _TOOL_COLS_V1 = (
 _TOOL_COLS_V2 = _TOOL_COLS_V1 + (
     "tool_call_id", "session_source", "gate_latency_ms", "group_id",
     "config_version", "rule_versions",
+)
+_TOOL_COLS_V3 = _TOOL_COLS_V2 + (
+    "review_priority", "agent_trace",
 )
 
 # 4 类事件的时序排序键:同一时刻 model_run < tool_call < decision < dataflow_edge。
@@ -85,6 +73,15 @@ def _percentile(sorted_vals: list, q: float) -> int | None:
     return int(sorted_vals[idx])
 
 
+def _timestamp_or_none(value: object) -> datetime | None:
+    """Parse audit protocol timestamps without rejecting legacy opaque values."""
+    try:
+        parsed = datetime.fromisoformat(str(value or "").replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
 class AuditStore:
     """PostgreSQL-backed audit store — async analogue of the SQLite AuditStore."""
 
@@ -94,6 +91,11 @@ class AuditStore:
         # The runtime is deliberately single-owner today.  This lock also
         # preserves commit/anchor order for concurrent sessions in one process.
         self._anchor_lock = asyncio.Lock()
+
+    @property
+    def external_anchor_configured(self) -> bool:
+        """Whether whole-database deletion is independently detectable."""
+        return self._anchor_file is not None
 
     @asynccontextmanager
     async def _anchor_guard(self):
@@ -145,11 +147,16 @@ class AuditStore:
 
     @staticmethod
     def _hmac_values(source, version: int) -> tuple:
-        columns = _TOOL_COLS_V2 if version >= 2 else _TOOL_COLS_V1
+        if version >= 3:
+            columns = _TOOL_COLS_V3
+        elif version >= 2:
+            columns = _TOOL_COLS_V2
+        else:
+            columns = _TOOL_COLS_V1
         values = []
         for column in columns:
             value = source.get(column)
-            if column == "rule_versions":
+            if column in ("rule_versions", "agent_trace"):
                 if isinstance(value, str):
                     try:
                         value = json.loads(value)
@@ -160,6 +167,16 @@ class AuditStore:
                                        separators=(",", ":"))
             values.append(value)
         return tuple(values)
+
+    @staticmethod
+    def _load_jsonb(value):
+        """asyncpg 可能把 jsonb 返回为字符串,统一解析为 list。"""
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return []
+        return value if isinstance(value, list) else []
 
     # ── Tip anchor helpers (per-session, in DB) ─────────────────────────────
 
@@ -259,10 +276,8 @@ class AuditStore:
     # ── Lifecycle ───────────────────────────────────────────────────────────
 
     async def init(self) -> None:
-        """Create tables and load the HMAC key. Must be awaited once at startup."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA_SQL)
+        """Load integrity material after schema migrations have completed."""
+        await require_tables("sessions", "tool_calls", "audit_tips")
         self._hmac_key = self._load_key()
         configured_anchor = os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_FILE", "").strip()
         if configured_anchor:
@@ -272,6 +287,15 @@ class AuditStore:
             if not anchor.parent.is_dir():
                 raise RuntimeError(f"external audit anchor parent does not exist: {anchor.parent}")
             self._anchor_file = anchor
+        elif os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "") != "1":
+            # 外部锚点是审计链的独立事实源：没有它只能发现同库篡改，无法
+            # 证明"整段会话和库内 tip 一起删除"。与 retention 的既有要求
+            # 一致（无锚点禁止清理），未配置时拒绝启动，除非显式豁免。
+            raise RuntimeError(
+                "external audit anchor is required: set AGENTJUDGE_AUDIT_ANCHOR_FILE "
+                "(e.g. /var/lib/agentjudge/audit-anchor); to run without one, "
+                "set AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL=1"
+            )
 
     async def close(self) -> None:
         """No-op for PG — the pool is managed externally via ``close_pool()``."""
@@ -325,14 +349,16 @@ class AuditStore:
                     )
                     session_seq = await self._get_next_session_seq(conn, session_id)
                     prev_hmac = await self._get_last_session_hmac(conn, session_id)
-                    hmac_version = 2
-                    # Hash the exact values that will be persisted. Several v2
+                    hmac_version = 3
+                    # Hash the exact values that will be persisted. Several
                     # columns are defaulted by the insert, so normalize them first.
                     hmac_source = dict(rec)
                     hmac_source.setdefault("tool_call_id", "")
                     hmac_source.setdefault("group_id", "")
                     hmac_source.setdefault("config_version", "")
                     hmac_source.setdefault("rule_versions", [])
+                    hmac_source.setdefault("review_priority", "")
+                    hmac_source.setdefault("agent_trace", [])
                     values = self._hmac_values(hmac_source, hmac_version)
                     h = self._row_hmac(prev_hmac, values)
 
@@ -347,8 +373,12 @@ class AuditStore:
                         rec.get("tool_call_id", ""), rec.get("session_source"),
                         rec.get("gate_latency_ms"), rec.get("group_id", ""),
                         rec.get("config_version", ""),
-                        json.dumps(rec.get("rule_versions") or [], ensure_ascii=False), h,
+                        json.dumps(rec.get("rule_versions") or [], ensure_ascii=False),
+                        rec.get("review_priority", ""),
+                        json.dumps(rec.get("agent_trace") or [], ensure_ascii=False),
+                        h,
                         hmac_version,
+                        _timestamp_or_none(rec.get("ts")),
                     )
 
                     count = await conn.fetchval(Q.Q_TOOL_CALL_COUNT_BY_SESSION, session_id)
@@ -454,6 +484,60 @@ class AuditStore:
             out.append(item)
         return out
 
+    async def note_watcher_diagnostic(self, entry: dict) -> None:
+        """Persist one watcher diagnostic entry for long-term accuracy analysis."""
+        pool = await get_pool()
+        await pool.execute(
+            "INSERT INTO watcher_diagnostics "
+            "(session_id, tool_name, model, attempted_models, budget_ms, latency_ms, "
+            " outcome, degradation, decision, severity, confidence, signals, "
+            " reason, error, sent) "
+            "VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15::jsonb)",
+            str(entry.get("session_id") or "")[:128],
+            str(entry.get("tool_name") or "")[:128],
+            str(entry.get("model") or "")[:128],
+            json.dumps(entry.get("attempted_models") or [], ensure_ascii=False),
+            entry.get("budget_ms"),
+            entry.get("latency_ms"),
+            str(entry.get("outcome") or "")[:64],
+            str(entry.get("degradation") or "")[:64],
+            str(entry.get("decision") or "")[:16],
+            str(entry.get("severity") or "")[:16],
+            entry.get("confidence"),
+            json.dumps(entry.get("signals") or [], ensure_ascii=False),
+            str(entry.get("reason") or "")[:2000],
+            str(entry.get("error") or "")[:1000],
+            json.dumps(entry.get("sent") or {}, ensure_ascii=False, default=str),
+        )
+
+    async def watcher_diagnostics_summary(self) -> dict:
+        """Low-cardinality metrics over persisted watcher diagnostics."""
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            total = await conn.fetchval("SELECT COUNT(*) FROM watcher_diagnostics")
+            by_outcome = dict(await conn.fetch(
+                "SELECT outcome, COUNT(*) FROM watcher_diagnostics GROUP BY outcome"
+            ))
+            by_degradation = dict(await conn.fetch(
+                "SELECT degradation, COUNT(*) FROM watcher_diagnostics "
+                "GROUP BY degradation"
+            ))
+            by_decision = dict(await conn.fetch(
+                "SELECT decision, COUNT(*) FROM watcher_diagnostics "
+                "GROUP BY decision"
+            ))
+            avg_latency = await conn.fetchval(
+                "SELECT AVG(latency_ms) FROM watcher_diagnostics "
+                "WHERE latency_ms IS NOT NULL"
+            )
+        return {
+            "total": int(total or 0),
+            "byOutcome": {str(k): int(v) for k, v in by_outcome.items()},
+            "byDegradation": {str(k): int(v) for k, v in by_degradation.items()},
+            "byDecision": {str(k): int(v) for k, v in by_decision.items()},
+            "avgLatencyMs": round(float(avg_latency or 0), 1),
+        }
+
     async def note_model_run(self, session_id: str, host_id: str = "",
                               run_id: str = "", ts: str = "", phase: str = "start",
                               intent: str = "", group_id: str = "",
@@ -470,6 +554,7 @@ class AuditStore:
                 Q.Q_MODEL_RUN_INSERT,
                 session_id, host_id, group_id, run_id, ts, phase, (intent or "")[:200],
                 provider, model, principal, outcome, duration_ms,
+                _timestamp_or_none(ts),
             )
 
     async def note_dataflow_edge(self, session_id: str, host_id: str,
@@ -512,15 +597,10 @@ class AuditStore:
     # ── Trace ───────────────────────────────────────────────────────────────
 
     async def trace(self, session_id: str) -> dict:
-        """Assemble a session's event types into a replayable timeline.
-
-        Events: model_run < tool_call < decision < delivery < dataflow_edge, sorted by
-        (ts, kind priority, row id).
-
-        - model_run      ← model_runs table
-        - tool_call      ← tool_calls table (one per row)
-        - decision       ← tool_calls table (one per row, follows its tool_call)
-        - dataflow_edge  ← dataflow_edges table
+        """Assemble a session's event types into a replayable timeline, sorted
+        by (ts, kind priority, row id): model_run ← model_runs; tool_call ←
+        tool_calls; decision ← tool_calls (one per row, follows its tool_call);
+        delivery ← decision_deliveries; dataflow_edge ← dataflow_edges.
         """
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -546,6 +626,8 @@ class AuditStore:
                                        "severity": c["severity"],
                                        "reason": c["final_reason"],
                                        "rule_hit": c["rule_hit"],
+                                       "review_priority": c["review_priority"] or "",
+                                       "agent_trace": self._load_jsonb(c["agent_trace"]),
                                        "tool_call_id": tcid}})
         for e in edges:
             events.append({"ts": e["ts"] or "", "kind": "dataflow_edge", "_id": e["id"],
@@ -573,11 +655,26 @@ class AuditStore:
                for i, ev in enumerate(events, 1)]
         return {"session_id": session_id, "trace": out}
 
-    async def recent_tool_events(self, since, limit: int = 500) -> list[dict]:
+    async def recent_tool_events(
+        self, since, limit: int = 500, *, connection=None,
+        before: tuple[datetime, int] | None = None,
+        until: datetime | None = None,
+    ) -> list[dict]:
         """Return persisted, resolved tool approvals for runtime history replay."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 2000)))
+        if connection is not None:
+            rows = await connection.fetch(
+                Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 5000)),
+                before[0] if before else None, before[1] if before else 0,
+                until or datetime.now(timezone.utc),
+            )
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 5000)),
+                    before[0] if before else None, before[1] if before else 0,
+                    until or datetime.now(timezone.utc),
+                )
 
         events = []
         for raw in rows:
@@ -637,11 +734,26 @@ class AuditStore:
             })
         return events
 
-    async def recent_model_events(self, since, limit: int = 500) -> list[dict]:
+    async def recent_model_events(
+        self, since, limit: int = 500, *, connection=None,
+        before: tuple[datetime, int] | None = None,
+        until: datetime | None = None,
+    ) -> list[dict]:
         """Return persisted model invocations for runtime history replay."""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 2000)))
+        if connection is not None:
+            rows = await connection.fetch(
+                Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 5000)),
+                before[0] if before else None, before[1] if before else 0,
+                until or datetime.now(timezone.utc),
+            )
+        else:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                rows = await conn.fetch(
+                    Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 5000)),
+                    before[0] if before else None, before[1] if before else 0,
+                    until or datetime.now(timezone.utc),
+                )
 
         events = []
         for raw in rows:
@@ -740,10 +852,9 @@ class AuditStore:
     async def verify_integrity(self) -> dict:
         """Recompute per-session HMAC chains to detect tampering.
 
-        Unlike the SQLite version (single global chain), each session maintains
-        its own chain. Rows with ``hmac IS NULL`` are treated as a legacy prefix
-        within each session and skipped. The tip anchors in ``audit_tips`` are
-        also verified for each session."""
+        Each session maintains its own chain. Rows with ``hmac IS NULL`` are
+        treated as a legacy prefix within each session and skipped. The tip
+        anchors in ``audit_tips`` are also verified for each session."""
         external, external_error = self._read_external_anchors()
         if external_error:
             return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
@@ -951,11 +1062,6 @@ class AuditStore:
                         "(SELECT 1 FROM tool_calls t WHERE t.session_id=$1 "
                         "AND t.tool_call_id=n.tool_call_id)", sid,
                     )
-                    await conn.execute(
-                        "DELETE FROM pending_asks p WHERE EXISTS "
-                        "(SELECT 1 FROM tool_calls t WHERE t.session_id=$1 "
-                        "AND t.tool_call_id=p.tool_call_id)", sid,
-                    )
                     for table in ("model_runs", "dataflow_edges", "alerts", "tool_calls",
                                   "audit_tips", "sessions"):
                         await conn.execute(f"DELETE FROM {table} WHERE session_id=$1", sid)
@@ -1019,14 +1125,28 @@ class AuditStore:
         return [dict(row) for row in rows]
 
     async def session_detail(self, session_id: str) -> dict | None:
-        """A session plus its ordered tool-call timeline."""
+        """A session plus its ordered tool-call timeline.
+
+        The session summary carries the same decision counts as the list
+        projection, so the detail page and the list page read one shape.
+        """
         pool = await get_pool()
         async with pool.acquire() as conn:
             srow = await conn.fetchrow(Q.Q_SESSION_BY_ID, session_id)
             if srow is None:
                 return None
-            calls = await conn.fetch(Q.Q_TOOL_CALLS_BY_SESSION, session_id)
-        return {"session": dict(srow), "calls": [dict(c) for c in calls]}
+            calls = [dict(c) for c in await conn.fetch(
+                Q.Q_TOOL_CALLS_BY_SESSION, session_id,
+            )]
+        session = dict(srow)
+        session["tool_total"] = len(calls)
+        session["denied"] = sum(1 for c in calls if c.get("final_action") == "deny")
+        session["allowed"] = sum(1 for c in calls if c.get("final_action") == "allow")
+        session["escalated"] = sum(
+            1 for c in calls
+            if str(c.get("decided_by") or "") not in _AUTOMATED_DECIDERS_SET
+        )
+        return {"session": session, "calls": calls}
 
     async def recent_blocks(self, limit: int = 50, host_id: str | None = None) -> list[dict]:
         """Most recently blocked/escalated tool calls (newest first)."""

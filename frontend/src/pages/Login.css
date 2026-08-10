@@ -778,6 +778,19 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
 .login-init-state strong { display: block; font-size: 13px; }
 .login-init-state p { margin: 7px 0 0; color: var(--login-text); font-size: 11px; }
 
+.login-retry {
+  margin-top: 12px;
+  border: 1px solid #aac4ed;
+  border-radius: 7px;
+  background: rgba(239, 245, 255, .84);
+  padding: 8px 12px;
+  color: var(--login-blue);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.login-retry:hover { border-color: var(--login-blue); }
+
 .login-init-state code {
   display: block;
   margin-top: 12px;

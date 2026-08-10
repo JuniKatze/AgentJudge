@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
+import QueryError from '../components/QueryError'
 import Btn from '../components/Btn'
 import { getGroups, getHosts, trialRun } from '../lib/api'
-import type { TrialLayer, TrialRunResult } from '../lib/types'
+import type { TrialLayer, TrialResultView as TrialRunResult } from '../lib/api-generated'
 import { toast } from '../lib/toast-store'
 
 const VERDICT_META: Record<string, { label: string; className: string }> = {
   clear: { label: '放行', className: 'bg-success-light text-signal-green' },
   deny: { label: '阻断', className: 'bg-danger-light text-signal-red' },
-  ask: { label: '转人工', className: 'bg-warning-light text-signal-amber' },
+  inspect: { label: 'Watcher 深检', className: 'bg-warning-light text-signal-amber' },
   shadow: { label: '影子命中', className: 'bg-accent-soft text-accent' },
   skipped: { label: '跳过', className: 'bg-surface-2 text-text-muted' },
   unknown: { label: '未知', className: 'bg-surface-2 text-text-muted' },
@@ -79,14 +80,12 @@ function LayerCard({ layer }: { layer: TrialLayer }) {
 
 function FinalBanner({ result }: { result: TrialRunResult }) {
   const action = result.final_decision.action
-  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : action === 'ask' ? '转人工' : '未判定'
+  const label = action === 'allow' ? '放行' : action === 'deny' ? '阻断' : '未判定'
   const className = action === 'deny'
     ? 'border-signal-red/40 bg-danger-light/40 text-signal-red'
-    : action === 'ask'
-      ? 'border-signal-amber/40 bg-warning-light/40 text-signal-amber'
-      : action === 'allow'
-        ? 'border-signal-green/40 bg-success-light/40 text-signal-green'
-        : 'border-border bg-surface-1 text-text-muted'
+    : action === 'allow'
+      ? 'border-signal-green/40 bg-success-light/40 text-signal-green'
+      : 'border-border bg-surface-1 text-text-muted'
   return (
     <div className={`rounded-lg border px-4 py-3 ${className}`}>
       <div className="flex items-center gap-2">
@@ -103,8 +102,10 @@ function FinalBanner({ result }: { result: TrialRunResult }) {
 }
 
 export default function TrialRun() {
-  const { data: groups = [] } = useQuery({ queryKey: ['groups'], queryFn: getGroups })
-  const { data: hosts = [] } = useQuery({ queryKey: ['hosts'], queryFn: getHosts, refetchInterval: 5000 })
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: getGroups })
+  const hostsQuery = useQuery({ queryKey: ['hosts'], queryFn: getHosts, staleTime: 30_000 })
+  const groups = groupsQuery.data || []
+  const hosts = hostsQuery.data || []
   const [scope, setScope] = useState<'global' | 'group' | 'host'>('global')
   const [groupId, setGroupId] = useState('')
   const [hostId, setHostId] = useState('')
@@ -147,6 +148,12 @@ export default function TrialRun() {
         对指定的主机/主机组和工具调用只运行完整裁决链，不执行、不落库。用于在规则
         正式启用前评估影响，以及排查某次调用会命中哪一层。
       </PageHeader>
+      {(groupsQuery.isError || hostsQuery.isError) && (
+        <QueryError
+          message="试运行作用域加载失败；请恢复主机与主机组数据后再运行。"
+          retry={() => { void groupsQuery.refetch(); void hostsQuery.refetch() }}
+        />
+      )}
 
       <div className="grid gap-5 lg:grid-cols-[360px_1fr]">
         <div className="space-y-3 rounded-lg border border-border bg-card p-4">
@@ -234,18 +241,17 @@ export default function TrialRun() {
               <div className="rounded-lg border border-border bg-card p-4">
                 <div className="mb-2 text-xs font-semibold text-text">有效配置</div>
                 <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs leading-5 text-text-secondary md:grid-cols-3">
-                  <p>配置版本：{result.effective_config.config_version}</p>
                   <p>主机组：{result.effective_config.group_name || '（默认/全局）'}</p>
                   <p>DLP：{result.effective_config.dlp_enabled ? '开启' : '关闭'}</p>
-                  <p>Watcher：{result.effective_config.watcher.enabled ? '启用' : '停用'}{result.effective_config.watcher.model ? ` · ${result.effective_config.watcher.model}` : ''}</p>
-                  <p>生效规则：{result.effective_config.active_rules.length} 条</p>
-                  <p>影子规则：{result.effective_config.shadow_rules.length} 条</p>
+                  <p>Watcher：{result.effective_config.watcher?.enabled ? '启用' : '停用'}{result.effective_config.watcher?.model ? ` · ${result.effective_config.watcher.model}` : ''}</p>
+                  <p>生效规则：{(result.effective_config.active_rules || []).length} 条</p>
+                  <p>影子规则：{(result.effective_config.shadow_rules || []).length} 条</p>
                 </div>
-                {result.effective_config.active_rules.length > 0 && (
+                {(result.effective_config.active_rules || []).length > 0 && (
                   <details className="mt-2">
                     <summary className="cursor-pointer text-[11px] text-text-muted hover:text-accent">查看生效规则清单</summary>
                     <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
-                      {result.effective_config.active_rules.map((rule) => (
+                      {(result.effective_config.active_rules || []).map((rule) => (
                         <p key={rule.id} className="break-all font-mono text-[11px] leading-5 text-text-secondary">
                           {rule.pattern} <span className="text-text-muted">({rule.action} · {rule.source}{rule.version != null ? ` v${rule.version}` : ''})</span>
                         </p>

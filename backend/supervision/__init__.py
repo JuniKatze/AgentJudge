@@ -1,8 +1,5 @@
-"""Runtime supervision orchestration."""
+"""Runtime supervision package.
 
-from .decision import Decision
-from .pipeline import ApprovalPipeline
-from .policy import Policy
-from .session import SessionResolver
-
-__all__ = ["ApprovalPipeline", "Decision", "Policy", "SessionResolver"]
+Import concrete modules directly.  Keeping package initialization empty avoids
+loading the full pipeline when settings or shared decision types are imported.
+"""

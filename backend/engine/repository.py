@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from log import get_logger
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 
 from .learning import (
     admission_conflicts,
@@ -41,135 +41,6 @@ def _evidence_append_sql(param: int) -> str:
         ) s
     )"""
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS rule_candidates (
-    id                   SERIAL PRIMARY KEY,
-    pattern              TEXT NOT NULL,
-    source_tool          TEXT NOT NULL DEFAULT '',
-    reason               TEXT NOT NULL DEFAULT '',
-    confidence           REAL NOT NULL DEFAULT 0,
-    rule_type            TEXT NOT NULL DEFAULT 'static',
-    created_at           TEXT NOT NULL,
-    status               TEXT NOT NULL DEFAULT 'candidate',
-    host_id              TEXT NOT NULL DEFAULT '',
-    origin_group_id      TEXT NOT NULL DEFAULT '',
-    suggested_scope_type TEXT NOT NULL DEFAULT 'group',
-    suggested_scope_id   TEXT NOT NULL DEFAULT '',
-    action               TEXT NOT NULL DEFAULT 'deny',
-    severity             TEXT NOT NULL DEFAULT 'high',
-    evidence             JSONB NOT NULL DEFAULT '[]'::jsonb,
-    shadow_hits          INTEGER NOT NULL DEFAULT 0,
-    false_positives      INTEGER NOT NULL DEFAULT 0,
-    support_count        INTEGER NOT NULL DEFAULT 1,
-    reviewed_by          TEXT NOT NULL DEFAULT '',
-    updated_at           TEXT NOT NULL DEFAULT ''
-);
-
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS origin_group_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS suggested_scope_type TEXT NOT NULL DEFAULT 'group';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS suggested_scope_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'deny';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'high';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS evidence JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS shadow_hits INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS false_positives INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS support_count INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS reviewed_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_candidates ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT '';
-UPDATE rule_candidates SET status = 'candidate' WHERE status = 'pending';
-
-CREATE TABLE IF NOT EXISTS rules_active (
-    id            SERIAL PRIMARY KEY,
-    pattern       TEXT NOT NULL,
-    source        TEXT NOT NULL DEFAULT '',
-    reason        TEXT NOT NULL DEFAULT '',
-    confidence    REAL NOT NULL DEFAULT 0,
-    rule_type     TEXT NOT NULL DEFAULT 'static',
-    created_at    TEXT NOT NULL,
-    name          TEXT NOT NULL DEFAULT '',
-    tool_selector TEXT NOT NULL DEFAULT '*',
-    action        TEXT NOT NULL DEFAULT 'deny',
-    severity      TEXT NOT NULL DEFAULT 'high',
-    scope_type    TEXT NOT NULL DEFAULT 'global',
-    scope_id      TEXT NOT NULL DEFAULT '',
-    mandatory     BOOLEAN NOT NULL DEFAULT FALSE,
-    status        TEXT NOT NULL DEFAULT 'active',
-    version       INTEGER NOT NULL DEFAULT 1,
-    evidence      JSONB NOT NULL DEFAULT '[]'::jsonb,
-    reviewed_by   TEXT NOT NULL DEFAULT '',
-    updated_at    TEXT NOT NULL DEFAULT '',
-    expires_at    TEXT
-);
-
-CREATE TABLE IF NOT EXISTS rule_exceptions (
-    id         BIGSERIAL PRIMARY KEY,
-    rule_id    INTEGER NOT NULL,
-    scope_type TEXT NOT NULL DEFAULT 'group',
-    scope_id   TEXT NOT NULL DEFAULT '',
-    reason     TEXT NOT NULL DEFAULT '',
-    expires_at TEXT,
-    created_by TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT '',
-    revoked_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_rule_exceptions_rule
-    ON rule_exceptions(rule_id);
-
-CREATE TABLE IF NOT EXISTS rule_versions (
-    id            BIGSERIAL PRIMARY KEY,
-    rule_id       INTEGER NOT NULL,
-    version       INTEGER NOT NULL,
-    pattern       TEXT NOT NULL,
-    tool_selector TEXT NOT NULL DEFAULT '*',
-    action        TEXT NOT NULL DEFAULT 'deny',
-    severity      TEXT NOT NULL DEFAULT 'high',
-    reason        TEXT NOT NULL DEFAULT '',
-    mandatory     BOOLEAN NOT NULL DEFAULT FALSE,
-    scope_type    TEXT NOT NULL DEFAULT 'global',
-    scope_id      TEXT NOT NULL DEFAULT '',
-    saved_by      TEXT NOT NULL DEFAULT '',
-    saved_at      TEXT NOT NULL DEFAULT ''
-);
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS tool_selector TEXT NOT NULL DEFAULT '*';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'deny';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'high';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS mandatory BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'global';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS scope_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS saved_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_versions ADD COLUMN IF NOT EXISTS saved_at TEXT NOT NULL DEFAULT '';
-ALTER TABLE rule_versions DROP COLUMN IF EXISTS event;
-ALTER TABLE rule_versions DROP COLUMN IF EXISTS snapshot;
-ALTER TABLE rule_versions DROP COLUMN IF EXISTS changed_by;
-ALTER TABLE rule_versions DROP COLUMN IF EXISTS created_at;
-CREATE INDEX IF NOT EXISTS idx_rule_versions_rule
-    ON rule_versions(rule_id, version);
-
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS tool_selector TEXT NOT NULL DEFAULT '*';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS action TEXT NOT NULL DEFAULT 'deny';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'high';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS scope_type TEXT NOT NULL DEFAULT 'global';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS scope_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS mandatory BOOLEAN NOT NULL DEFAULT FALSE;
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS evidence JSONB NOT NULL DEFAULT '[]'::jsonb;
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS reviewed_by TEXT NOT NULL DEFAULT '';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS updated_at TEXT NOT NULL DEFAULT '';
-ALTER TABLE rules_active ADD COLUMN IF NOT EXISTS expires_at TEXT;
-
-DROP INDEX IF EXISTS idx_rules_active_pattern;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_rules_active_scope_pattern
-ON rules_active(pattern, scope_type, scope_id) WHERE status = 'active';
-CREATE INDEX IF NOT EXISTS idx_rule_candidates_status ON rule_candidates(status);
-CREATE INDEX IF NOT EXISTS idx_rules_active_scope ON rules_active(status, scope_type, scope_id);
-
-"""
-
-
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -197,10 +68,20 @@ class RulesStore:
         self._exceptions: list[dict[str, Any]] = []
 
     async def init(self) -> None:
+        await self.ensure_schema()
+        await self.reload()
+
+    async def reload(self) -> None:
+        """Refresh active, shadow and exception caches from their source of truth."""
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             await self._reload(conn)
+
+    async def ensure_schema(self) -> None:
+        """Verify the migration-owned repository schema is present."""
+        await require_tables(
+            "rule_candidates", "rules_active", "rule_exceptions", "rule_versions",
+        )
 
     async def _reload(self, conn) -> None:
         active = await conn.fetch(
@@ -271,6 +152,9 @@ class RulesStore:
 
     def _excepted(self, rule: dict, group_id: str) -> bool:
         """规则例外：全局例外或命中主机组/规则自身范围的例外使其不生效。"""
+        # 强制规则是安全地板,任何例外都不能使其失效。
+        if bool(rule.get("mandatory")):
+            return False
         rule_id = int(rule.get("id") or 0)
         for exc in self._exceptions:
             if int(exc.get("rule_id") or 0) != rule_id:
@@ -320,7 +204,7 @@ class RulesStore:
             return False
         if float(confidence or 0) < MIN_CANDIDATE_CONFIDENCE:
             return False
-        action = action if action in ("deny", "ask") else "deny"
+        action = action if action in ("deny", "inspect") else "deny"
 
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -425,7 +309,7 @@ class RulesStore:
             raise ValueError("请选择用于验证规则的主机组")
         if len(source_tool) > 100:
             raise ValueError("工具名称不能超过 100 个字符")
-        if action not in ("deny", "ask"):
+        if action not in ("deny", "inspect"):
             raise ValueError("不支持的处置动作")
         if severity not in ("low", "medium", "high", "critical"):
             raise ValueError("不支持的风险等级")
@@ -684,7 +568,7 @@ class RulesStore:
             await self._reload(conn)
         return int(result.split()[-1]) > 0
 
-    # ── 规则例外审批（DESIGN 14.3 第 4 项）──────────────────────────────────
+    # ── 规则例外审批 ──────────────────────────────────────────────────────
 
     async def create_exception(
         self,
@@ -699,12 +583,14 @@ class RulesStore:
         scope_type = scope_type if scope_type in ("global", "group") else "group"
         pool = await get_pool()
         async with pool.acquire() as conn:
-            exists = await conn.fetchval(
-                "SELECT 1 FROM rules_active WHERE id=$1 AND status='active'",
+            row = await conn.fetchrow(
+                "SELECT mandatory FROM rules_active WHERE id=$1 AND status='active'",
                 int(rule_id),
             )
-            if not exists:
+            if row is None:
                 return None
+            if bool(row["mandatory"]):
+                raise ValueError("强制规则不允许创建例外")
             row = await conn.fetchrow(
                 "INSERT INTO rule_exceptions "
                 "(rule_id,scope_type,scope_id,reason,expires_at,created_by,created_at) "
@@ -740,7 +626,7 @@ class RulesStore:
                 )
         return [dict(row) for row in rows]
 
-    # ── 规则版本与回滚（DESIGN 14.3 第 4 项）────────────────────────────────
+    # ── 规则版本与回滚 ────────────────────────────────────────────────────
 
     async def rule_versions(self, rule_id: int | str) -> list[dict]:
         pool = await get_pool()

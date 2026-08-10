@@ -1,4 +1,4 @@
-"""Stage 3 — 会话 trace 持久化 + 装配(方案 §6/§7)。
+"""Stage 3 — 会话 trace 持久化 + 装配。
 
 审计层新增:
 - tool_calls 加 tool_call_id 列(锚点,供数据流边在回放里连箭头;不进 HMAC,保持既有链不破)

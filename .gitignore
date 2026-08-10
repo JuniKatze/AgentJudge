@@ -48,3 +48,6 @@ node_modules/
 # Local visual-design references and QA screenshots
 /.design-references/
 .aider*
+
+# ZCode CLI session/task state
+/.zcode/

@@ -13,34 +13,10 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS system_credentials (
-    name        TEXT PRIMARY KEY,
-    ciphertext  BYTEA NOT NULL,
-    last_four   TEXT NOT NULL DEFAULT '',
-    version     BIGINT NOT NULL DEFAULT 1,
-    status      TEXT NOT NULL DEFAULT 'active',
-    rotated_by  TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-ALTER TABLE system_credentials ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
-CREATE TABLE IF NOT EXISTS credential_changes (
-    id          BIGSERIAL PRIMARY KEY,
-    name        TEXT NOT NULL,
-    action      TEXT NOT NULL,
-    version     BIGINT NOT NULL,
-    last_four   TEXT NOT NULL DEFAULT '',
-    actor       TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-"""
-
-
 def _master_key_file() -> tuple[Path, bool]:
     explicit = os.environ.get("AGENTJUDGE_CREDENTIAL_MASTER_KEY_FILE", "").strip()
     if explicit:
@@ -88,9 +64,7 @@ class CredentialStore:
 
     async def init(self) -> None:
         self._fernet = Fernet(_load_or_create_master_key())
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
+        await require_tables("system_credentials", "credential_changes")
 
     def _cipher(self) -> Fernet:
         if self._fernet is None:
@@ -111,30 +85,42 @@ class CredentialStore:
         except (InvalidToken, UnicodeDecodeError) as exc:
             raise RuntimeError(f"credential decryption failed: {name}") from exc
 
+    async def set_many_on_connection(
+        self, conn, secrets: dict[str, str], actor: str = "system",
+    ) -> dict[str, dict]:
+        """Rotate credentials on an existing transaction connection."""
+        results: dict[str, dict] = {}
+        for name, secret in secrets.items():
+            value = str(secret or "").strip()
+            if not value:
+                raise ValueError("credential must not be empty")
+            ciphertext = self._cipher().encrypt(value.encode("utf-8"))
+            last_four = value[-4:] if len(value) >= 4 else value
+            row = await conn.fetchrow(
+                "INSERT INTO system_credentials "
+                "(name,ciphertext,last_four,version,rotated_by) VALUES ($1,$2,$3,1,$4) "
+                "ON CONFLICT (name) DO UPDATE SET ciphertext=EXCLUDED.ciphertext, "
+                "last_four=EXCLUDED.last_four, version=system_credentials.version+1, "
+                "status='active', rotated_by=EXCLUDED.rotated_by, updated_at=NOW() "
+                "RETURNING version,last_four,status,updated_at",
+                name, ciphertext, last_four, actor,
+            )
+            await conn.execute(
+                "INSERT INTO credential_changes (name,action,version,last_four,actor) "
+                "VALUES ($1,'rotate',$2,$3,$4)",
+                name, int(row["version"]), last_four, actor,
+            )
+            results[name] = self._metadata_row(row)
+        return results
+
     async def set(self, name: str, secret: str, actor: str = "system") -> dict:
         value = secret.strip()
         if not value:
             raise ValueError("credential must not be empty")
-        ciphertext = self._cipher().encrypt(value.encode("utf-8"))
-        last_four = value[-4:] if len(value) >= 4 else value
         pool = await get_pool()
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                row = await conn.fetchrow(
-                    "INSERT INTO system_credentials "
-                    "(name,ciphertext,last_four,version,rotated_by) VALUES ($1,$2,$3,1,$4) "
-                    "ON CONFLICT (name) DO UPDATE SET ciphertext=EXCLUDED.ciphertext, "
-                    "last_four=EXCLUDED.last_four, version=system_credentials.version+1, "
-                    "status='active', rotated_by=EXCLUDED.rotated_by, updated_at=NOW() "
-                    "RETURNING version,last_four,status,updated_at",
-                    name, ciphertext, last_four, actor,
-                )
-                await conn.execute(
-                    "INSERT INTO credential_changes (name,action,version,last_four,actor) "
-                    "VALUES ($1,'rotate',$2,$3,$4)",
-                    name, int(row["version"]), last_four, actor,
-                )
-        return self._metadata_row(row)
+        async with pool.acquire() as conn, conn.transaction():
+            rows = await self.set_many_on_connection(conn, {name: value}, actor)
+        return rows[name]
 
     async def metadata(self, name: str) -> dict:
         pool = await get_pool()

@@ -10,15 +10,15 @@ const request = (id: string, version = 1): WsMessage => ({
 })
 
 describe('approval event reducer', () => {
-  it('does not let an older analysis overwrite a terminal decision', () => {
+  it('does not let an older decision overwrite a newer terminal decision', () => {
     let state = reduce(initialState, request('call-1', 5))
     state = reduce(state, {
       type: 'approval_resolved', toolCallId: 'call-1', hostId: 'host-a',
       version: 7, decision: 'deny', reason: 'blocked', decidedBy: 'rules',
     })
     state = reduce(state, {
-      type: 'approval_analysis', toolCallId: 'call-1', hostId: 'host-a', version: 6,
-      llm_analysis: { decision: 'allow', reason: 'stale', severity: 'low', confidence: 1 },
+      type: 'approval_resolved', toolCallId: 'call-1', hostId: 'host-a', version: 6,
+      decision: 'allow', reason: 'stale', decidedBy: 'watcher',
     })
 
     const item = state.items[0]
@@ -45,7 +45,7 @@ describe('approval event reducer', () => {
       type: 'dataflow_edge', hostId: 'host-a', sessionId: 'session-1',
       source_event: { tool_call_id: 'source', kind: 'read', detail: 'a' },
       sink_event: { tool_call_id: 'sink', kind: 'send', detail: 'b' },
-      rule: 'cross-boundary', op: 'read-send', action: 'ask', severity: 'high',
+      rule: 'cross-boundary', op: 'read-send', action: 'inspect', severity: 'high',
       evidence_level: 'call_provenance',
     }
     state = reduce(state, edge)

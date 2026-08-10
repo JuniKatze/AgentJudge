@@ -1,12 +1,15 @@
-"""Watcher 可诊断性与备用模型降级（DESIGN §15 第 6 项）测试。"""
+"""Watcher 可诊断性与备用模型降级测试。"""
 
 import json
 
+import pytest
 import server
 from watcher.diagnostics import WatcherDiagnostics, mask_secrets
 from watcher.history import SessionHistory
 from watcher.prompts import FAIL_SAFE_DECISION
 from watcher.watcher import Watcher
+
+pytestmark = pytest.mark.no_db
 
 
 # ── 脱敏 ──
@@ -44,20 +47,23 @@ class _FlakyWatcher(Watcher):
         self._client = object()   # 假装已配置
         self._format = "openai"
 
-    def _call_llm(self, system_prompt, user_prompt, model=None):
+    def _call_agent_llm(self, system_prompt, messages, tools,
+                        model=None, timeout=None):
         behavior = self._plan.get(model or self._model)
         if behavior is None:
             raise RuntimeError(f"unknown model {model}")
         exc, text = behavior
         if exc:
             raise exc
-        return text
+        return text, []
 
 
 def _ok_json(decision="allow", reason="ok"):
     return json.dumps({
         "decision": decision, "reason": reason, "severity": "low",
-        "confidence": 0.9, "signals": [],
+        "confidence": 0.9, "signals": [], "drift": 0.0,
+        "review_priority": "none",
+        "suggested_pattern": None, "suggested_rule_type": None,
     })
 
 
@@ -135,7 +141,7 @@ async def test_diagnostics_endpoint_returns_recent_entries():
     server._state.watcher = watcher
     try:
         response = await server.watcher_diagnostics(limit=10)
-        payload = json.loads(response.body)
+        payload = response
         assert payload["count"] == 1
         assert payload["entries"][0]["outcome"] == "disabled"
     finally:

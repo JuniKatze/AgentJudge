@@ -20,6 +20,23 @@ export function registerDashboardConn(api) {
         return true;
       },
       handleUpgrade: (req, socket, head) => {
+        // 只接受携带正确 Bearer token 的合法 Backend 连接。
+        // token 来源:插件专属配置 pluginConfig.authToken(plugins.entries.pointer.config),
+        // 或环境变量 POINTER_AUTH_TOKEN。api.config 是主配置快照,不含插件 config 段。
+        const expectedToken = (
+          (api.pluginConfig && api.pluginConfig.authToken)
+          || process.env.POINTER_AUTH_TOKEN
+          || ""
+        ).trim();
+        const header = String(req.headers.authorization || "");
+        if (!expectedToken || header !== `Bearer ${expectedToken}`) {
+          api.logger.warn("[pointer] dashboard connection rejected: missing/invalid auth token");
+          socket.write(
+            "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"
+          );
+          socket.destroy();
+          return;
+        }
         wss.handleUpgrade(req, socket, head, (ws) => {
           const connId = ++state.nextConnId;
           dashboards.set(connId, ws);
@@ -47,39 +64,6 @@ export function registerDashboardConn(api) {
             let msg;
             try { msg = JSON.parse(data.toString()); } catch { return; }
             if (!msg || typeof msg !== "object") return;
-            if (msg.type === "approval_window" && msg.toolCallId) {
-              const extensionId = String(msg.extensionId || "");
-              const entry = pending.get(msg.toolCallId);
-              let ack;
-              if (!entry) {
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: false, reason: "Tool call is not pending",
-                };
-              } else if (entry.extensionId === extensionId) {
-                // Idempotent ACK for a retry after the original ACK was lost.
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: true, timeoutMs: entry.timeoutMs, deadlineAt: entry.deadlineAt,
-                };
-              } else {
-                const timeoutMs = Math.max(1_000, Math.min(300_000, Number(msg.timeoutMs) || 60_000));
-                clearTimeout(entry.timer);
-                entry.extensionId = extensionId;
-                entry.timeoutMs = timeoutMs;
-                entry.deadlineAt = new Date(Date.now() + timeoutMs).toISOString();
-                entry.timer = setTimeout(entry.expire, timeoutMs);
-                ack = {
-                  type: "approval_window_ack", extensionId, toolCallId: msg.toolCallId,
-                  applied: true, timeoutMs, deadlineAt: entry.deadlineAt,
-                };
-                api.logger.info(
-                  `[pointer] operator window opened for ${msg.toolCallId?.slice(0, 8)} (${timeoutMs}ms)`
-                );
-              }
-              try { ws.send(JSON.stringify({ protocolVersion: 1, ...ack })); } catch {}
-              return;
-            }
             if (msg.type === "approval_decision" && msg.toolCallId) {
               const decisionId = String(msg.decisionId || `legacy:${msg.toolCallId}:${msg.decision}`);
               const entry = pending.get(msg.toolCallId);

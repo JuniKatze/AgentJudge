@@ -1,17 +1,8 @@
 """AgentJudge settings, host groups, and effective configuration.
 
-Replaces the file-based ``store/config.py`` (ConfigStore) and
-``store/hosts.py`` (HostRegistry) with async PostgreSQL counterparts
-using ``asyncpg`` via ``store.pg.get_pool()``.
-
-Schema:
-
-    config_global  (id=1, config JSONB)
-    agent_groups   (id TEXT, name TEXT, config JSONB)
-    agents         (id TEXT, name TEXT, address TEXT, token TEXT,
-                    enabled BOOLEAN, group_id TEXT)
-
-All public methods are async.
+Tables: config_global (id=1, config JSONB), agent_groups (id TEXT, name TEXT,
+config JSONB), agents (id TEXT, name TEXT, address TEXT, token TEXT,
+enabled BOOLEAN, group_id TEXT). All public methods are async.
 """
 
 from __future__ import annotations
@@ -24,14 +15,25 @@ import uuid
 
 import asyncpg
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
+from supervision.policy import PolicyConfig
+from time_budget import (
+    WATCHER_CONCURRENCY_DEFAULT,
+    WATCHER_CONCURRENCY_MAX,
+    WATCHER_CONCURRENCY_MIN,
+    clamp_int,
+)
 
 # ── Resolution helpers ──────────────────────────────────────────────────────
 
 _SECTIONS = ("watcher", "policy", "dlp")
 DEFAULT_GROUP_ID = "default"
-_GROUP_WATCHER_KEYS = {"enabled", "model", "timeout"}
-_WATCHER_TIMEOUT_MAX_SECONDS = 10
+_GROUP_WATCHER_KEYS = {"enabled", "model"}
+_GROUP_POLICY_KEYS = {"maxAutoAllowSeverity", "minAllowConfidence"}
+
+
+class ConfigVersionConflict(ValueError):
+    """The caller edited an obsolete configuration snapshot."""
 
 
 def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
@@ -42,14 +44,16 @@ def resolve_effective(global_cfg: dict, group_cfg: dict | None = None) -> dict:
         base = dict(global_cfg.get(seg, {}))
         grp = group_cfg.get(seg) if isinstance(group_cfg.get(seg), dict) else {}
         if seg == "watcher":
-            # A group may tune approval behaviour, but it cannot replace the
+            # A group may tune decision behaviour, but it cannot replace the
             # system Watcher endpoint, wire format, concurrency or credential.
             grp = {key: value for key, value in grp.items() if key in _GROUP_WATCHER_KEYS}
+        elif seg == "policy":
+            grp = {key: value for key, value in grp.items() if key in _GROUP_POLICY_KEYS}
         base.update(grp)
         if seg == "watcher":
-            base["timeout"] = max(
-                1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(base.get("timeout", 10)))
-            )
+            base.pop("timeout", None)
+        elif seg == "policy":
+            base = PolicyConfig.from_mapping(base).to_mapping()
         out[seg] = base
     return out
 
@@ -63,23 +67,15 @@ def sanitize_group_config(config: dict) -> dict:
             key: value for key, value in watcher_cfg.items()
             if key in _GROUP_WATCHER_KEYS
         }
-    if isinstance(cleaned.get("approverIds"), list):
-        approver_ids = []
-        for raw in cleaned["approverIds"]:
-            try:
-                value = int(raw)
-            except (TypeError, ValueError):
-                continue
-            if value > 0 and value not in approver_ids:
-                approver_ids.append(value)
-        cleaned["approverIds"] = approver_ids[:500]
-        # Presence of the immutable-ID field is authoritative even when empty.
-        cleaned.pop("approvers", None)
-    elif isinstance(cleaned.get("approvers"), list):
-        # Read-only compatibility for groups saved before immutable user IDs.
-        cleaned["approvers"] = [
-            str(name).strip() for name in cleaned["approvers"] if str(name).strip()
-        ][:500]
+    policy_cfg = cleaned.get("policy")
+    if isinstance(policy_cfg, dict):
+        cleaned["policy"] = {
+            key: value for key, value in policy_cfg.items()
+            if key in _GROUP_POLICY_KEYS
+        }
+    # 人工审批已淘汰：approvers/approverIds 不再参与任何裁决逻辑，直接丢弃。
+    cleaned.pop("approvers", None)
+    cleaned.pop("approverIds", None)
     return cleaned
 
 # ── Session skill extraction ────────────────────────────────────────────────
@@ -127,7 +123,7 @@ def active_skills(system_prompt: str, known: list[str] | None = None) -> list[st
         found_set.add(m.group(1))
     return sorted(found_set)
 
-# ── Default configuration (same shape as store/config.py) ───────────────────
+# ── Default configuration ─────────────────────────────────────────────────────
 
 DEFAULT_CONFIG: dict = {
     "watcher": {
@@ -136,18 +132,10 @@ DEFAULT_CONFIG: dict = {
         "apiKey": "",
         "apiFormat": "openai",
         "model": "deepseek-v4-pro",
-        "concurrency": 5,
-        "timeout": 10,
+        "provider_id": "builtin-deepseek",
+        "concurrency": WATCHER_CONCURRENCY_DEFAULT,
     },
-    "policy": {
-        "maxAutoAllowSeverity": "low",
-        "minAllowConfidence": 0.6,
-        "fallbackAction": "ask",
-        "denyDowngrade": False,
-        "denyDowngradeBelow": 0.4,
-        "askHighSeverity": "high",
-        "askHighConfidence": 0.8,
-    },
+    "policy": PolicyConfig().to_mapping(),
     "dlp": {
         "enabled": True,
         "trustedHosts": [
@@ -157,11 +145,6 @@ DEFAULT_CONFIG: dict = {
         ],
     },
     "ops": {
-        "noViewerGraceSeconds": 20,
-        "approvalWindowSeconds": 60,
-        "approvalSlaSeconds": 45,
-        "allowlist": [],
-        "dualReviewSeverities": ["high", "critical"],
         "sessionAllow": False,
     },
     "notify": {
@@ -181,6 +164,12 @@ DEFAULT_CONFIG: dict = {
             "enabled": False,
             "webhook": "",
         },
+        "reviewAlerts": {
+            "enabled": False,
+            "immediatePriorities": ["critical"],
+            "digestIntervalSeconds": 300,
+            "maxDigestItems": 20,
+        },
     },
     "masking": {
         "enabled": True,
@@ -189,48 +178,6 @@ DEFAULT_CONFIG: dict = {
         "export": True,
     },
 }
-
-_SEVERITIES = {"low", "medium", "high", "critical"}
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS config_global (
-    id     INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    config JSONB NOT NULL DEFAULT '{}'::jsonb,
-    version BIGINT NOT NULL DEFAULT 1
-);
-ALTER TABLE config_global ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS agent_groups (
-    id     TEXT PRIMARY KEY,
-    name   TEXT NOT NULL DEFAULT '',
-    config JSONB NOT NULL DEFAULT '{}'::jsonb,
-    version BIGINT NOT NULL DEFAULT 1
-);
-ALTER TABLE agent_groups ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
-
-CREATE TABLE IF NOT EXISTS agents (
-    id       TEXT PRIMARY KEY,
-    name     TEXT NOT NULL DEFAULT '',
-    address  TEXT NOT NULL DEFAULT '',
-    token    TEXT NOT NULL DEFAULT '',
-    enabled  BOOLEAN NOT NULL DEFAULT TRUE,
-    group_id TEXT NOT NULL DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_agents_group_id ON agents(group_id);
-
-CREATE TABLE IF NOT EXISTS setting_changes (
-    id          BIGSERIAL PRIMARY KEY,
-    scope_type  TEXT NOT NULL,
-    scope_id    TEXT NOT NULL DEFAULT '',
-    version     BIGINT NOT NULL,
-    old_value   JSONB NOT NULL DEFAULT '{}'::jsonb,
-    new_value   JSONB NOT NULL DEFAULT '{}'::jsonb,
-    actor       TEXT NOT NULL DEFAULT '',
-    reason      TEXT NOT NULL DEFAULT '',
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-"""
-
 
 class ConfigStore:
     """PostgreSQL-backed dashboard configuration store.
@@ -250,7 +197,7 @@ class ConfigStore:
     # ── Lifecycle ──────────────────────────────────────────────────────────
 
     async def init(self, defaults: dict | None = None) -> None:
-        """Create schema and seed the default config row if it does not exist.
+        """Load configuration and seed the default row after migrations.
 
         If *defaults* is provided it is deep-merged into ``DEFAULT_CONFIG``
         before seeding, so callers can supply runtime overrides (e.g. an
@@ -261,9 +208,9 @@ class ConfigStore:
             _deep_merge(merged, defaults)
         self._defaults = copy.deepcopy(merged)
 
+        await require_tables("config_global", "setting_changes")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             row = await conn.fetchrow("SELECT config, version FROM config_global WHERE id = 1")
             if row is None:
                 await conn.execute(
@@ -276,6 +223,13 @@ class ConfigStore:
                 loaded = json.loads(row["config"])
                 self._config = _deep_merge(copy.deepcopy(self._defaults), loaded)
                 self._version = int(row["version"] or 1)
+
+    async def reload(self) -> None:
+        """Refresh the cached configuration before a standby takes ownership."""
+        async with self.lock:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                await self._reload(conn)
 
     # ── Persistence ────────────────────────────────────────────────────────
 
@@ -314,6 +268,10 @@ class ConfigStore:
                 notify["email"].pop("password", None)
             if isinstance(notify.get("feishu"), dict):
                 notify["feishu"].pop("webhook", None)
+        # Legacy allowlists were an unsafe semantic bypass.  Never return them
+        # to clients or preserve them in the next persisted configuration.
+        if isinstance(cfg.get("ops"), dict):
+            cfg["ops"].pop("allowlist", None)
         return cfg
 
     async def scrub_persisted_secrets(self) -> None:
@@ -364,9 +322,7 @@ class ConfigStore:
 
     def watcher(self) -> dict:
         watcher_cfg = dict(self._config.get("watcher", DEFAULT_CONFIG["watcher"]))
-        watcher_cfg["timeout"] = max(
-            1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(watcher_cfg.get("timeout", 10)))
-        )
+        watcher_cfg.pop("timeout", None)
         watcher_cfg["apiKey"] = self._watcher_api_key
         return watcher_cfg
 
@@ -375,13 +331,16 @@ class ConfigStore:
         self._watcher_api_key = value.strip()
 
     def policy(self) -> dict:
-        return self._config.get("policy", DEFAULT_CONFIG["policy"])
+        return PolicyConfig.from_mapping(
+            self._config.get("policy", DEFAULT_CONFIG["policy"])
+        ).to_mapping()
 
     def dlp(self) -> dict:
         return self._config.get("dlp", DEFAULT_CONFIG["dlp"])
 
     def ops(self) -> dict:
-        return self._config.get("ops", DEFAULT_CONFIG["ops"])
+        configured = self._config.get("ops", DEFAULT_CONFIG["ops"])
+        return {"sessionAllow": bool(configured.get("sessionAllow", False))}
 
     def notify(self) -> dict:
         return self._config.get("notify", DEFAULT_CONFIG["notify"])
@@ -398,6 +357,7 @@ class ConfigStore:
 
     def _apply_watcher(self, w: dict) -> None:
         cur = self._config.setdefault("watcher", dict(DEFAULT_CONFIG["watcher"]))
+        cur.pop("timeout", None)
         primary = str(w.get("model", cur.get("model", ""))).strip()
         fallback_models: list[str] = []
         for raw in (w.get("fallback_models") or []):
@@ -409,13 +369,16 @@ class ConfigStore:
             "baseUrl": str(w.get("baseUrl", cur.get("baseUrl", ""))).strip(),
             "apiFormat": str(w.get("apiFormat", cur.get("apiFormat", "openai"))).strip(),
             "model": str(w.get("model", cur.get("model", ""))).strip(),
+            "provider_id": str(w.get("provider_id", cur.get("provider_id", ""))).strip(),
             "credential": (
                 str(w.get("credential", cur.get("credential", "watcher_api_key"))).strip()
                 or "watcher_api_key"
             ),
-            "concurrency": max(1, min(20, int(w.get("concurrency", cur.get("concurrency", 5))))),
-            "timeout": max(1, min(_WATCHER_TIMEOUT_MAX_SECONDS,
-                                  int(w.get("timeout", cur.get("timeout", 10))))),
+            "concurrency": clamp_int(
+                w.get("concurrency", cur.get("concurrency", WATCHER_CONCURRENCY_DEFAULT)),
+                WATCHER_CONCURRENCY_MIN, WATCHER_CONCURRENCY_MAX,
+                WATCHER_CONCURRENCY_DEFAULT,
+            ),
             "fallback_models": fallback_models[:5],
         })
 
@@ -455,6 +418,36 @@ class ConfigStore:
         if webhook and not is_masked(webhook):
             feishu["webhook"] = webhook
 
+        alerts = cur.setdefault(
+            "reviewAlerts", dict(DEFAULT_CONFIG["notify"]["reviewAlerts"])
+        )
+        incoming_alerts = (
+            n.get("reviewAlerts") if isinstance(n.get("reviewAlerts"), dict) else {}
+        )
+        if "enabled" in incoming_alerts:
+            alerts["enabled"] = bool(incoming_alerts["enabled"])
+        priorities = incoming_alerts.get("immediatePriorities")
+        if isinstance(priorities, list):
+            valid = [
+                str(p) for p in priorities
+                if str(p) in ("critical", "urgent", "routine")
+            ]
+            alerts["immediatePriorities"] = valid[:3] or ["critical"]
+        if "digestIntervalSeconds" in incoming_alerts:
+            try:
+                alerts["digestIntervalSeconds"] = max(
+                    30, min(86400, int(incoming_alerts["digestIntervalSeconds"]))
+                )
+            except (TypeError, ValueError):
+                pass
+        if "maxDigestItems" in incoming_alerts:
+            try:
+                alerts["maxDigestItems"] = max(
+                    1, min(100, int(incoming_alerts["maxDigestItems"]))
+                )
+            except (TypeError, ValueError):
+                pass
+
     async def update_watcher(self, w: dict) -> None:
         """Apply the non-secret part of an incoming Watcher config patch."""
         async with self.lock:
@@ -490,117 +483,71 @@ class ConfigStore:
                     _deep_merge(self._config, body)
                     await self._persist(conn)
 
-    async def update_bundle(self, body: dict, actor: str = "", reason: str = "dashboard") -> None:
+    async def update_bundle(
+        self, body: dict, actor: str = "", reason: str = "dashboard",
+        *, expected_version: int | None = None, transaction_hook=None,
+    ) -> None:
         """Validate and persist one dashboard save as a single config version."""
         async with self.lock:
             pool = await get_pool()
-            async with pool.acquire() as conn, conn.transaction():
-                await self._reload(conn)
-                watcher = body.get("watcher")
-                if isinstance(watcher, dict):
-                    self._apply_watcher(watcher)
-                policy = body.get("policy")
-                if isinstance(policy, dict):
-                    self.set_policy(policy)
-                dlp = body.get("dlp")
-                if isinstance(dlp, dict):
-                    cur_dlp = self._config.setdefault("dlp", dict(DEFAULT_CONFIG["dlp"]))
-                    if "enabled" in dlp:
-                        cur_dlp["enabled"] = bool(dlp["enabled"])
-                    if isinstance(dlp.get("trustedHosts"), list):
-                        cur_dlp["trustedHosts"] = [
-                            str(host).strip().lower() for host in dlp["trustedHosts"]
-                            if str(host).strip()
-                        ][:500]
-                ops = body.get("ops")
-                if isinstance(ops, dict):
-                    cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
-                    if "noViewerGraceSeconds" in ops:
-                        try:
-                            cur_ops["noViewerGraceSeconds"] = max(
-                                0, min(300, int(ops["noViewerGraceSeconds"]))
+            async with pool.acquire() as conn:
+                try:
+                    async with conn.transaction():
+                        await self._reload(conn)
+                        if expected_version is not None and expected_version != self._version:
+                            raise ConfigVersionConflict(
+                                f"configuration changed: expected v{expected_version}, "
+                                f"current v{self._version}"
                             )
-                        except (TypeError, ValueError):
-                            pass
-                    if "approvalWindowSeconds" in ops:
-                        try:
-                            cur_ops["approvalWindowSeconds"] = max(
-                                15, min(300, int(ops["approvalWindowSeconds"]))
+                        watcher = body.get("watcher")
+                        if isinstance(watcher, dict):
+                            self._apply_watcher(watcher)
+                        policy = body.get("policy")
+                        if isinstance(policy, dict):
+                            self.set_policy(policy)
+                        dlp = body.get("dlp")
+                        if isinstance(dlp, dict):
+                            cur_dlp = self._config.setdefault("dlp", dict(DEFAULT_CONFIG["dlp"]))
+                            if "enabled" in dlp:
+                                cur_dlp["enabled"] = bool(dlp["enabled"])
+                            if isinstance(dlp.get("trustedHosts"), list):
+                                cur_dlp["trustedHosts"] = [
+                                    str(host).strip().lower() for host in dlp["trustedHosts"]
+                                    if str(host).strip()
+                                ][:500]
+                        ops = body.get("ops")
+                        if isinstance(ops, dict):
+                            cur_ops = self._config.setdefault("ops", dict(DEFAULT_CONFIG["ops"]))
+                            cur_ops.pop("allowlist", None)
+                            if "sessionAllow" in ops:
+                                cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
+                        notify = body.get("notify")
+                        if isinstance(notify, dict):
+                            self._apply_notify(notify)
+                        masking = body.get("masking")
+                        if isinstance(masking, dict):
+                            cur_masking = self._config.setdefault(
+                                "masking", dict(DEFAULT_CONFIG["masking"])
                             )
-                        except (TypeError, ValueError):
-                            pass
-                    if "approvalSlaSeconds" in ops:
-                        try:
-                            cur_ops["approvalSlaSeconds"] = max(
-                                10, min(295, int(ops["approvalSlaSeconds"]))
-                            )
-                        except (TypeError, ValueError):
-                            pass
-                    if "allowlist" in ops and isinstance(ops["allowlist"], list):
-                        cleaned = []
-                        for entry in ops["allowlist"]:
-                            if not isinstance(entry, dict):
-                                continue
-                            pattern = str(entry.get("pattern") or "")
-                            if not pattern:
-                                continue
-                            cleaned.append({
-                                "tool": str(entry.get("tool") or "*"),
-                                "pattern": pattern,
-                                "reason": str(entry.get("reason") or "")[:200],
-                            })
-                        cur_ops["allowlist"] = cleaned[:100]
-                    if "sessionAllow" in ops:
-                        cur_ops["sessionAllow"] = bool(ops["sessionAllow"])
-                    if "dualReviewSeverities" in ops and isinstance(
-                        ops["dualReviewSeverities"], list
-                    ):
-                        cur_ops["dualReviewSeverities"] = [
-                            str(level).lower() for level in ops["dualReviewSeverities"]
-                            if str(level).lower() in ("low", "medium", "high", "critical")
-                        ]
-                notify = body.get("notify")
-                if isinstance(notify, dict):
-                    self._apply_notify(notify)
-                masking = body.get("masking")
-                if isinstance(masking, dict):
-                    cur_masking = self._config.setdefault(
-                        "masking", dict(DEFAULT_CONFIG["masking"])
-                    )
-                    if "enabled" in masking:
-                        cur_masking["enabled"] = bool(masking["enabled"])
-                    for channel in ("broadcast", "logs", "export"):
-                        if channel in masking:
-                            cur_masking[channel] = bool(masking[channel])
-                await self._persist(conn, actor, reason)
+                            if "enabled" in masking:
+                                cur_masking["enabled"] = bool(masking["enabled"])
+                            for channel in ("broadcast", "logs", "export"):
+                                if channel in masking:
+                                    cur_masking[channel] = bool(masking[channel])
+                        if transaction_hook is not None:
+                            await transaction_hook(conn)
+                        await self._persist(conn, actor, reason)
+                except Exception:
+                    # Align the fast in-memory view with the rolled-back row.
+                    await self._reload(conn)
+                    raise
 
     def set_policy(self, p: dict) -> None:
-        """Set the policy section directly (synchronous — updates in-memory cache only).
-        Call ``save()`` afterwards to persist to PG."""
-        cur = self._config.setdefault("policy", dict(DEFAULT_CONFIG["policy"]))
-        if "maxAutoAllowSeverity" in p and str(p["maxAutoAllowSeverity"]).lower() in _SEVERITIES:
-            cur["maxAutoAllowSeverity"] = str(p["maxAutoAllowSeverity"]).lower()
-        if "askHighSeverity" in p and str(p["askHighSeverity"]).lower() in _SEVERITIES:
-            cur["askHighSeverity"] = str(p["askHighSeverity"]).lower()
-        if "fallbackAction" in p and p["fallbackAction"] in ("allow", "ask", "deny"):
-            cur["fallbackAction"] = p["fallbackAction"]
-        if "minAllowConfidence" in p:
-            try:
-                cur["minAllowConfidence"] = max(0.0, min(1.0, float(p["minAllowConfidence"])))
-            except (TypeError, ValueError):
-                pass
-        if "denyDowngradeBelow" in p:
-            try:
-                cur["denyDowngradeBelow"] = max(0.0, min(1.0, float(p["denyDowngradeBelow"])))
-            except (TypeError, ValueError):
-                pass
-        if "askHighConfidence" in p:
-            try:
-                cur["askHighConfidence"] = max(0.0, min(1.0, float(p["askHighConfidence"])))
-            except (TypeError, ValueError):
-                pass
-        if "denyDowngrade" in p:
-            cur["denyDowngrade"] = bool(p["denyDowngrade"])
+        """Merge and validate policy settings with the runtime schema."""
+        current = PolicyConfig.from_mapping(self._config.get("policy"))
+        self._config["policy"] = PolicyConfig.from_mapping(
+            p, base=current,
+        ).to_mapping()
 
     def resolve_api_key(self, value: str) -> str:
         """Resolve ``{{ENV_VAR}}`` references in an API key string against
@@ -613,10 +560,11 @@ class ConfigStore:
     async def masked(self) -> dict:
         """Return a deep copy of the config with the watcher apiKey masked."""
         cfg = copy.deepcopy(self._config)
+        if isinstance(cfg.get("ops"), dict):
+            cfg["ops"].pop("allowlist", None)
         w = cfg.get("watcher", {})
-        w["timeout"] = max(
-            1, min(_WATCHER_TIMEOUT_MAX_SECONDS, int(w.get("timeout", 10)))
-        )
+        w.pop("timeout", None)
+        cfg["policy"] = self.policy()
         key = self._watcher_api_key
         w["apiKey"] = f"********{key[-4:]}" if key else ""
         notify_cfg = cfg.setdefault("notify", dict(DEFAULT_CONFIG["notify"]))
@@ -647,10 +595,10 @@ class HostRegistry:
     # ── Lifecycle ──────────────────────────────────────────────────────────
 
     async def init(self) -> None:
-        """Create tables and load existing data into the in-memory cache."""
+        """Seed the default group and load caches after migrations."""
+        await require_tables("agents", "agent_groups")
         pool = await get_pool()
         async with pool.acquire() as conn:
-            await conn.execute(_SCHEMA)
             await conn.execute(
                 "INSERT INTO agent_groups (id, name, config, version) "
                 "VALUES ($1, '默认组', '{}'::jsonb, 1) ON CONFLICT (id) DO NOTHING",
@@ -661,6 +609,13 @@ class HostRegistry:
                 DEFAULT_GROUP_ID,
             )
             await self._reload(conn)
+
+    async def reload(self) -> None:
+        """Refresh host/group caches before this process becomes active."""
+        async with self.lock:
+            pool = await get_pool()
+            async with pool.acquire() as conn:
+                await self._reload(conn)
 
     async def _reload(self, conn: asyncpg.Connection) -> None:
         """Refresh in-memory hosts and groups from PG (call under lock)."""

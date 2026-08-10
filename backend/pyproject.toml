@@ -1,7 +1,7 @@
 [project]
 name = "agentjudge"
 version = "1.0.0"
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "aiohttp>=3.9",
     "openai>=1.0",
@@ -29,14 +29,5 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
     "slow: 慢速测试（语料评估/超时/端到端），开发时用 -m 'not slow' 跳过",
+    "no_db: 纯单元测试，不初始化或清理 PostgreSQL",
 ]
-
-# uv: never download a managed Python from GitHub (slow/blocked in CN) — use the
-# existing system interpreter; and resolve packages from a fast domestic mirror.
-[tool.uv]
-python-downloads = "never"
-link-mode = "copy"
-
-[[tool.uv.index]]
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
-default = true

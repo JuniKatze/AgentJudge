@@ -1,5 +1,6 @@
 import json
 
+from supervision.decision import FinalDecision
 from supervision.pipeline import ApprovalPipeline
 
 _TAG_BASE = 0xE0000
@@ -46,16 +47,9 @@ class FakeRules:
         return None
 
 
-class _Decision:
-    action = "allow"
-    adjusted = False
-    reason = "ok"
-    source = "watcher"
-
-
 class FakePolicy:
-    def arbitrate(self, result, cfg=None):
-        return _Decision()
+    def arbitrate(self, result, cfg=None, *, context=None):
+        return FinalDecision("allow", "ok", "watcher", severity="low", confidence=0.9)
 
 
 def _request(command: str) -> str:

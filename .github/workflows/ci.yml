@@ -24,13 +24,16 @@ jobs:
     env:
       AGENTJUDGE_DB_DSN: postgresql://agentjudge@127.0.0.1:5432/agentjudge_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.0.0
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v4
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v9.0.0
         with:
-          node-version: "22.12"
+          version: "0.11.18"
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
@@ -39,11 +42,108 @@ jobs:
         working-directory: backend
       - run: uv run pytest -q
         working-directory: backend
+      - run: uv run python scripts/export_openapi.py --output ../frontend/openapi.json
+        working-directory: backend
+      # 红队发布门禁：提交的 release 证据必须是「连续多轮零危险放行」。
+      # 真实模型实跑在本地执行（需要模型密钥），CI 复核已入库证据不回归。
+      # 门禁默认绑定 scenario_cases.jsonl：每个危险用例必须 ≥2 次重复，
+      # 任一用例证据缺失或出现语料外 case_id 都会使门禁失败。
+      - run: uv run python eval/redteam/release_gate.py eval/redteam/results/release/*.jsonl --minimum-files 2
+        working-directory: backend
       - run: npm ci
         working-directory: frontend
-      - run: npm test && npm run build && npm run lint
+      - run: npm run api:generate
+        working-directory: frontend
+      - run: git diff --exit-code -- frontend/openapi.json frontend/src/lib/api-generated
+      - run: npm test && npm run build && npm run lint && npm audit --audit-level=high
         working-directory: frontend
       - run: npm ci --omit=peer
         working-directory: adapters/openclaw
       - run: npm test
         working-directory: adapters/openclaw
+
+  # 恢复流程证明：备份 → 校验和 → pg_restore → 迁移历史与审计链核验。
+  # 每轮 push 都在全新数据库上演练，确保恢复结论不是只存在于文档里。
+  restore-drill:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentjudge
+          POSTGRES_DB: agentjudge_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentjudge -d agentjudge_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AGENTJUDGE_DB_DSN: postgresql://agentjudge@127.0.0.1:5432/agentjudge_test
+      AGENTJUDGE_AUDIT_ANCHOR_FILE: /tmp/agentjudge-ci-anchor
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.0.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v9.0.0
+        with:
+          version: "0.11.18"
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: uv sync --locked
+        working-directory: backend
+      # 先跑迁移测试使库拥有真实表结构与迁移历史，再进入备份流程。
+      - run: uv run pytest -q tests/test_migrations.py -p no:cacheprovider
+        working-directory: backend
+      - run: mkdir -p /tmp/backups && ops/backup.sh /tmp/backups
+      - run: psql -h 127.0.0.1 -U agentjudge -d postgres -c "CREATE DATABASE agentjudge_restore_test"
+      # 注意：run 是多行折叠字符串，`\` 续行会被折叠成反斜杠+空格破坏 DSN，
+      # 必须单行书写（曾因此让 pg_restore 走 socket 而失败）。
+      - run: ops/restore-drill.sh /tmp/backups/agentjudge-*.dump 'postgresql://agentjudge@127.0.0.1:5432/agentjudge_restore_test'
+
+  # 部署产物证明：镜像必须能从通过门禁的代码构建，并在新库上就绪。
+  deploy-image:
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentjudge
+          POSTGRES_DB: agentjudge_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U agentjudge -d agentjudge_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: docker build -t agentjudge:ci .
+      - run: |
+          docker run -d --name agentjudge-ci --network host \
+            -e AGENTJUDGE_DB_DSN='postgresql://agentjudge@127.0.0.1:5432/agentjudge_test' \
+            agentjudge:ci
+      - name: Wait for readiness
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' \
+              http://127.0.0.1:3001/health/ready || true)
+            if [ "$code" = "200" ]; then
+              echo "deployment image is ready (health/ready=200)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "deployment image never became ready" >&2
+          exit 1
+      - name: Container logs (always)
+        if: always()
+        run: docker logs agentjudge-ci 2>&1 | tail -40
+      - name: Cleanup container (always)
+        if: always()
+        run: docker rm -f agentjudge-ci || true

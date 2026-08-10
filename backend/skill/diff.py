@@ -1,16 +1,8 @@
-"""Skill 版本差异计算（纯函数，可单测，无 IO）。
-
-输入是两份 ``SkillStore.get_scan`` 返回的扫描 dict（contract/findings 已解析为
-Python 对象），输出结构化的版本差异，供 ``/api/skills/scans/{a}/diff/{b}`` 直接
-序列化给前端。
-
-diff 字段语义：
-- 方向固定为 base(A) → target(B)："added" 表示 B 相对 A 新增，"removed" 表示
-  B 相对 A 消失，"changed" 表示同一身份键下内容发生了变化。
-- 身份键：finding = (rule_id, where, line)；must = (trigger, before)；
-  cannot = rule；dicv 条目 = capability；can 列表字段 = 集合成员。
-- 风险方向 direction：按 low < medium < high < critical 比较，
-  "up" = 变严，"down" = 变松，"same" = 不变。
+"""Skill 版本差异计算(纯函数,可单测,无 IO)。
+输入两份 ``SkillStore.get_scan`` 返回的扫描 dict,输出结构化版本差异,供
+``/api/skills/scans/{a}/diff/{b}`` 序列化给前端。方向固定为 base(A) → target(B);
+身份键:finding=(rule_id,where,line)、must=(trigger,before)、cannot=rule、
+dicv=capability;风险方向 up=变严 / down=变松 / same=不变。
 """
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}

@@ -1,23 +1,18 @@
 """coexist — 当前会话活跃 Skill 的危险共存检测。
 
-检测一组**当前会话活跃**的 skill 合约中是否存在「外泄链路」危险组合：
-一个 skill 能读取私有数据，另一个 skill 能对外通信，两者共存即构成潜在数据外泄通道。
-由 pipeline 在会话级广播一次预警（非逐调用拦截——真外泄那刻由 DLP 数据流门拦）。
-
-放在 engine/（运行时层）而非 skill/（静态层）：组合危险是"会话里哪些 skill 同时活跃"的
-运行时事实，静态体检层只产单 skill 合约、不感知会话组合（强解耦,方案 §6）。
+检测活跃 skill 合约中是否存在「外泄链路」危险组合:一个 skill 能读私有数据、
+另一个能对外通信,共存即构成潜在外泄通道。由 pipeline 在会话级广播一次预警
+(非逐调用拦截——真外泄那刻由 DLP 数据流门拦);组合是运行时事实,静态层不感知。
 """
 from itertools import combinations
 
 
 def dangerous_pairs(contracts: list) -> list[dict]:
-    """检测危险的 skill 组合：一个能读私有数据、另一个能外发，合在一起=外泄链路。
+    """检测危险的 skill 组合:一个能读私有数据、另一个能外发,合在一起=外泄链路。
 
-    对每个无序配对 (A, B) 检查：
-    - A.reads_private 且 B.external_comms，或反之
-    → 返回 {"a": reader, "b": sender, "risk": "exfil_chain", "reason": ...}
-
-    结果已去重（无序对只出现一次），空则返回 []。
+    对每个无序配对 (A, B) 检查 reads_private × external_comms 交叉组合,
+    返回 {"a": reader, "b": sender, "risk": "exfil_chain", "reason": ...};
+    结果已去重(无序对只出现一次),空则返回 []。
     """
     result: list[dict] = []
 

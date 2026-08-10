@@ -1,10 +1,9 @@
-"""企业 SSO 适配（DESIGN §11 边界补齐）。
+"""企业 SSO 适配。
 
-- OIDC：授权码流程（authorize → callback 换 code → 校验 id_token 签名/iss/aud/exp
-  → 按邮箱映射角色 → 自动开立本地账户并颁发 AgentJudge 会话）。
-- LDAP：绑定认证（用户 DN 模板），按 DN 名单映射 admin/approver。
-
-全部通过环境变量启用，未配置时完全关闭，不影响原有本地登录。
+- OIDC:授权码流程(authorize → callback 换 code → 校验 id_token 签名/iss/aud/exp
+  → 按邮箱映射角色 → 自动开立本地账户并颁发会话)。
+- LDAP:绑定认证(用户 DN 模板),按 DN 名单映射 admin/auditor(两角色模型)。
+全部通过环境变量启用,未配置时完全关闭,不影响本地登录。
 """
 
 from __future__ import annotations
@@ -12,11 +11,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import time
 import urllib.parse
 
 import httpx
+from time_budget import SSO_HTTP_TIMEOUT_S, SSO_LISTENER_TIMEOUT_S
+
+_logger = logging.getLogger("setting.sso")
 
 
 def _env(name: str, default: str = "") -> str:
@@ -30,16 +33,28 @@ def _emails(name: str) -> set[str]:
 # ── OIDC ──────────────────────────────────────────────────────────────────────
 
 def oidc_enabled() -> bool:
-    return bool(_env("AGENTJUDGE_OIDC_ISSUER")
-                and _env("AGENTJUDGE_OIDC_CLIENT_ID"))
+    # OIDC 授权码与 client_secret 必须经 TLS 传输;明文 http:// 一律禁用。
+    issuer = _env("AGENTJUDGE_OIDC_ISSUER")
+    if issuer and not issuer.startswith("https://"):
+        _logger.warning(
+            "AGENTJUDGE_OIDC_ISSUER 必须以 https:// 开头,已禁用 OIDC "
+            "(client_secret 与授权码不允许明文传输)"
+        )
+        return False
+    return bool(issuer and _env("AGENTJUDGE_OIDC_CLIENT_ID"))
 
 
 async def _oidc_discovery() -> dict | None:
     issuer = _env("AGENTJUDGE_OIDC_ISSUER").rstrip("/")
     if not issuer:
         return None
+    if not issuer.startswith("https://"):
+        _logger.warning("OIDC issuer 非 https,拒绝拉取 discovery")
+        return None
     try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=SSO_HTTP_TIMEOUT_S, follow_redirects=True, verify=True
+        ) as client:
             response = await client.get(f"{issuer}/.well-known/openid-configuration")
             response.raise_for_status()
             return response.json()
@@ -71,7 +86,7 @@ async def exchange_and_verify(code: str, state: str, expected_state: str,
     discovery = await _oidc_discovery()
     if not discovery:
         return None
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=SSO_HTTP_TIMEOUT_S, verify=True) as client:
         token_response = await client.post(discovery["token_endpoint"], data={
             "grant_type": "authorization_code",
             "code": code,
@@ -169,15 +184,21 @@ def oidc_role_for(claims: dict) -> str:
     email = str(claims.get("email") or "").lower()
     if email in _emails("AGENTJUDGE_OIDC_ADMIN_EMAILS"):
         return "admin"
-    if email in _emails("AGENTJUDGE_OIDC_APPROVER_EMAILS"):
-        return "approver"
     return "auditor"
 
 
 # ── LDAP ──────────────────────────────────────────────────────────────────────
 
 def ldap_enabled() -> bool:
-    return bool(_env("AGENTJUDGE_LDAP_URL") and _env("AGENTJUDGE_LDAP_BASE_DN"))
+    # LDAP 绑定口令不允许明文传输;只接受 ldaps://。
+    url = _env("AGENTJUDGE_LDAP_URL")
+    if url and not url.startswith("ldaps://"):
+        _logger.warning(
+            "AGENTJUDGE_LDAP_URL 必须以 ldaps:// 开头,已禁用 LDAP "
+            "(绑定口令不允许明文传输)"
+        )
+        return False
+    return bool(url and _env("AGENTJUDGE_LDAP_BASE_DN"))
 
 
 def authenticate_ldap(username: str, password: str) -> dict | None:
@@ -185,25 +206,27 @@ def authenticate_ldap(username: str, password: str) -> dict | None:
     if not (ldap_enabled() and username and password):
         return None
     try:
-        from ldap3 import Connection, Server
+        import ssl
+        from ldap3 import Connection, Server, Tls
         template = _env("AGENTJUDGE_LDAP_BIND_TEMPLATE",
                         "uid={username},{base_dn}")
         base_dn = _env("AGENTJUDGE_LDAP_BASE_DN")
         user_dn = template.format(username=username, base_dn=base_dn)
-        server = Server(_env("AGENTJUDGE_LDAP_URL"))
+        ldap_url = _env("AGENTJUDGE_LDAP_URL")
+        # ldaps:// 必须校验证书,防止 MITM 冒充目录服务器窃取绑定口令。
+        server = Server(
+            ldap_url,
+            tls=Tls(validate=ssl.CERT_REQUIRED),
+        )
         conn = Connection(server, user=user_dn, password=password,
-                          receive_timeout=8, auto_bind=True)
+                          receive_timeout=SSO_LISTENER_TIMEOUT_S, auto_bind=True)
         conn.unbind()
     except Exception:
         return None
     admin_dns = {item.strip().lower() for item in
                  _env("AGENTJUDGE_LDAP_ADMIN_DNS").split(";") if item.strip()}
-    approver_dns = {item.strip().lower() for item in
-                    _env("AGENTJUDGE_LDAP_APPROVER_DNS").split(";") if item.strip()}
     if user_dn.lower() in admin_dns:
         role = "admin"
-    elif user_dn.lower() in approver_dns:
-        role = "approver"
     else:
         role = "auditor"
     return {"username": username, "dn": user_dn, "role": role}

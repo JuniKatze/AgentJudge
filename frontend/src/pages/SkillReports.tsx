@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import Icon from '../components/Icon'
+import QueryError from '../components/QueryError'
 import { getHosts, listSkills } from '../lib/api'
 
 const riskOrder: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 }
@@ -11,27 +12,36 @@ export default function SkillReports() {
   const [query, setQuery] = useState('')
   const [risk, setRisk] = useState('')
   const [hostId, setHostId] = useState('')
-  const { data: hosts = [] } = useQuery({
+  const hostsQuery = useQuery({
     queryKey: ['hosts'],
     queryFn: getHosts,
   })
-  const { data: skills = [], isLoading } = useQuery({
+  const skillsQuery = useQuery({
     queryKey: ['skills', hostId],
     queryFn: () => listSkills(hostId || undefined),
-    refetchInterval: 5000,
+    refetchInterval: 30_000,
   })
+  const hosts = hostsQuery.data || []
+  const skills = useMemo(() => skillsQuery.data || [], [skillsQuery.data])
+  const isLoading = skillsQuery.isLoading
   const filtered = useMemo(
     () => skills
-      .filter((skill) => (!query || skill.name.toLowerCase().includes(query.toLowerCase())) && (!risk || skill.risk === risk))
-      .sort((a, b) => (riskOrder[b.risk] || 0) - (riskOrder[a.risk] || 0)),
+      .filter((skill) => (!query || (skill.name || '').toLowerCase().includes(query.toLowerCase())) && (!risk || skill.risk === risk))
+      .sort((a, b) => (riskOrder[b.risk || 'low'] || 0) - (riskOrder[a.risk || 'low'] || 0)),
     [skills, query, risk],
   )
 
   return (
     <div className="p-5 md:p-7" data-testid="page-skill-reports">
-      <PageHeader title="Skill 报告">
-        查看 Skill 扫描结果、风险和部署范围。
+      <PageHeader title="Skill 治理">
+        查看 Skill 扫描结果、风险、版本变化和部署范围。
       </PageHeader>
+      {(hostsQuery.isError || skillsQuery.isError) && (
+        <QueryError
+          message="Skill 或部署主机加载失败，当前列表不代表真实部署状态。"
+          retry={() => { void hostsQuery.refetch(); void skillsQuery.refetch() }}
+        />
+      )}
 
       <div className="mb-5 flex flex-wrap items-center gap-3 border-y border-border py-3">
         <label className="relative min-w-[220px] flex-1">
@@ -68,7 +78,7 @@ export default function SkillReports() {
         {filtered.map((skill) => (
           <Link
             key={`${skill.name}-${skill.hash}`}
-            to={skill.scan_id ? `/reports/skills/${skill.scan_id}` : `/skills?name=${encodeURIComponent(skill.name)}`}
+            to={skill.scan_id ? `/governance/skills/${skill.scan_id}` : `/governance/skills?name=${encodeURIComponent(skill.name || '')}`}
             className="group grid gap-3 py-5 transition-colors hover:bg-surface-1/40 md:grid-cols-[minmax(0,1fr)_130px_130px_150px_24px] md:items-center md:px-2"
           >
             <div className="min-w-0">
@@ -77,7 +87,7 @@ export default function SkillReports() {
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-text-muted">风险</div>
-              <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk}</div>
+              <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk || 'low'] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk || 'low'}</div>
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-text-muted">部署主机</div>
@@ -92,7 +102,7 @@ export default function SkillReports() {
         ))}
         {!isLoading && !filtered.length && (
           <div className="py-16 text-center text-sm text-text-secondary">
-            {hostId ? '该主机没有符合条件的 Skill 报告' : '没有符合条件的 Skill 报告'}
+            {hostId ? '该主机没有符合条件的 Skill 扫描记录' : '没有可展示的 Skill 扫描记录'}
           </div>
         )}
         {isLoading && <div className="py-16 text-center text-sm text-text-secondary">正在加载扫描结果…</div>}

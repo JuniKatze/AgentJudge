@@ -47,15 +47,15 @@ class _Watcher:
 
 
 class _AllowPolicy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(action="allow", reason="ok", source="watcher")
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(action="allow", reason="ok", source="watcher")
 
 
 class _AskPolicy:
-    def arbitrate(self, verdict, cfg=None):
-        from supervision.decision import Decision
-        return Decision(action="ask", reason="review", source="watcher")
+    def arbitrate(self, verdict, cfg=None, *, context=None):
+        from supervision.decision import FinalDecision
+        return FinalDecision(action="ask", reason="review", source="watcher")
 
 
 def _request_msg(tool_call_id):
@@ -69,7 +69,7 @@ def _lifecycle_events(hub, tool_call_id):
     return [
         e for e in hub.events
         if e.get("toolCallId") == tool_call_id
-        and e.get("type") in ("approval_request", "approval_analysis", "approval_resolved")
+        and e.get("type") in ("approval_request", "approval_resolved")
     ]
 
 
@@ -97,7 +97,7 @@ async def test_auto_decision_broadcasts_carry_monotonic_versions():
     assert versions[-1] == row["version"]  # 终态广播与权威状态行一致
 
 
-async def test_ask_then_operator_decision_versions_increase():
+async def test_legacy_ask_fails_closed_with_monotonic_versions():
     store = ApprovalStateStore()
     await store.init()
     hub = _Hub()
@@ -105,12 +105,11 @@ async def test_ask_then_operator_decision_versions_increase():
         hub, _Watcher(), _Cluster(), _Rules(), _AskPolicy(), approval_store=store,
     )
     await pipeline.handle_message("host-A", "A", _request_msg("v-ask"))
-    assert await pipeline.resolve_operator_decision("v-ask", "allow", "admin") is True
 
     events = _lifecycle_events(hub, "v-ask")
-    assert [e["type"] for e in events] == [
-        "approval_request", "approval_analysis", "approval_resolved",
-    ]
+    # ask 不再产生人工窗口,直接 fail-closed deny。
+    assert [e["type"] for e in events] == ["approval_request", "approval_resolved"]
+    assert events[-1]["decision"] == "deny"
     versions = _assert_strictly_increasing_versions(events)
     row = await store.get("host-A", "v-ask")
     assert versions[-1] == row["version"]
@@ -128,13 +127,19 @@ async def test_events_projection_exposes_version():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     )
-    row = await store.transition("host-p", "call-p", "pending_operator")
+    row = await store.transition("host-p", "call-p", "evaluating")
 
     class _Audit:
-        async def recent_tool_events(self, since, limit=2000):
+        async def recent_tool_events(
+            self, since, limit=2000, *, connection=None, before=None, until=None,
+        ):
+            assert connection is not None
             return []
 
-        async def recent_model_events(self, since, limit=2000):
+        async def recent_model_events(
+            self, since, limit=2000, *, connection=None, before=None, until=None,
+        ):
+            assert connection is not None
             return []
 
     had_audit = hasattr(server._state, "audit")
@@ -157,7 +162,7 @@ async def test_events_projection_exposes_version():
         else:
             delattr(server._state, "approval_store")
 
-    events = json.loads(resp.body)["events"]
+    events = resp["events"]
     projections = [e for e in events if e.get("type") == "approval_projection"]
     assert len(projections) == 1
     assert projections[0]["version"] == row["version"]
@@ -167,7 +172,7 @@ async def test_approval_history_exposes_structured_reviews():
     class _ApprovalStore:
         async def history(self, host_id, tool_call_id):
             assert (host_id, tool_call_id) == ("host-a", "call-a")
-            return [{"state": "pending_operator", "reason": "waiting"}]
+            return [{"state": "evaluating", "reason": "running"}]
 
     class _Audit:
         async def approval_reviews(self, host_id, tool_call_id):
@@ -191,7 +196,7 @@ async def test_approval_history_exposes_structured_reviews():
             else:
                 delattr(server._state, name)
 
-    payload = json.loads(response.body)
-    assert payload["history"][0]["state"] == "pending_operator"
+    payload = response if isinstance(response, dict) else json.loads(response.body)
+    assert payload["history"][0]["state"] == "evaluating"
     assert payload["reviews"][0]["reviewer"] == "user-1"
     assert payload["reviews"][0]["stage"] == "first"

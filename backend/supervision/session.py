@@ -1,19 +1,9 @@
-"""SessionResolver — supervision 的运行时会话归属地基。
-
-approval_request 通常只带 runId、不带 sessionId,若直接「sessionId or runId」分桶,
-逐步回答(读密钥这步、外发下步分属不同 run)和多轮的跨步状态全丢——污点漏判、漂移
-检测形同虚设。本类维护一张 `runId→sessionId` 映射(由 llm_input 建,它同时带 runId+
-sessionId 且先于同 run 的工具调用到达),把 runId 还原成真实会话键。
-
-解析优先级(从最可靠到兜底):
-1. 插件直传 sessionId(plugin)            —— 长期正路,最可靠
-2. runId→sessionId 映射(run_map)         —— 常态命中
-3. host 兜底(host_fallback)              —— 仅「单 host 单会话」安全
-4. runId 兜底(runid_fallback)            —— 安全降级:标不可靠,门照常拦
-
-**诚实盲区**:host 兜底只对单会话安全;一个 host 同时跑多个会话时,host 兜底会把 A 的
-调用串到 B,故并发会话(host 已知 ≥2 个 session)一律拒绝 host 兜底,宁可标「关联不可靠」
-也不串台。host 集合保守累积(无会话结束信号),倾向于「多算并发」=偏安全方向。
+"""SessionResolver — 运行时会话归属:把 approval_request 的 runId 还原成真实 sessionId。
+维护 runId→sessionId 映射(由 llm_input 建立),解析优先级:
+1. 插件直传 sessionId(plugin) → 2. run_map → 3. host 兜底(仅单 host 单会话安全)
+→ 4. runid 兜底(标不可靠,门照常拦)。
+诚实盲区:host 兜底会把并发会话串台——host 已知 ≥2 个 session 时拒绝兜底,
+宁可标「关联不可靠」;host 会话集合保守累积,偏安全方向。
 """
 
 from collections import OrderedDict

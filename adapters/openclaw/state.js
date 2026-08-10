@@ -3,12 +3,8 @@ import { userInfo } from "node:os";
 
 // ── Module-scoped shared state ────────────────────────────────────────────
 // OpenClaw calls register() in separate contexts (HTTP server vs agent runtime),
-// so dashboards/pending MUST live at module scope to be shared across calls.
-//
-// `nextConnId` and `registered` need to be reassigned across modules. Since a
-// `let` binding cannot be mutated through an import, they live on a mutable
-// `state` object that every module shares (ES module singletons), so reads and
-// writes go through a single instance.
+// so dashboards/pending MUST live at module scope. `let` bindings cannot be
+// reassigned through an import, so they live on a shared mutable `state` object.
 
 export const state = {
   nextConnId: 0,
@@ -16,7 +12,7 @@ export const state = {
 };
 
 export const dashboards = new Map(); // connId → ws.WebSocket
-export const pending = new Map();    // toolCallId → { resolve, timer, expire, extensionId, deadlineAt }
+export const pending = new Map();    // toolCallId → { resolve, timer, expire, timeoutMs, deadlineAt }
 export const terminalDecisions = new Map(); // toolCallId → applied terminal decision
 export const wss = new WebSocketServer({ noServer: true });
 
@@ -35,7 +31,6 @@ export function approvalStateSnapshot() {
       toolCallId,
       deadlineAt: entry.deadlineAt || null,
       timeoutMs: entry.timeoutMs || null,
-      extensionId: entry.extensionId || null,
     })),
     terminal: [...terminalDecisions.entries()].map(([toolCallId, value]) => ({
       toolCallId,
@@ -50,6 +45,7 @@ export function approvalStateSnapshot() {
 // Track the last user prompt per session for intent extraction.
 // Populated by the llm_input hook, consumed when building approval_request.
 export const sessionIntents = new Map(); // sessionId → intent string
+export const runIntents = new Map();     // runId → intent string（llm_input 兜底）
 
 // Execution identity of the OpenClaw process.  USER/LOGNAME are commonly
 // absent in containers, while os.userInfo() still resolves the effective UID
@@ -67,7 +63,14 @@ export const runtimeIdentity = (() => {
 
 // ── Helper: broadcast a payload to all connected dashboards ──
 export function broadcast(payload) {
-  const str = JSON.stringify({ protocolVersion: 1, ...payload });
+  // JSON.stringify 对 BigInt/循环引用/toJSON 抛错等攻击性参数单独兜底:
+  // 序列化失败视为"没有可送达的连接",由调用方 fail-closed 拒绝,绝不逃逸成放行。
+  let str;
+  try {
+    str = JSON.stringify({ protocolVersion: 1, ...payload });
+  } catch {
+    return 0;
+  }
   let sent = 0;
   for (const [connId, ws] of dashboards) {
     if (ws.readyState === ws.OPEN) {

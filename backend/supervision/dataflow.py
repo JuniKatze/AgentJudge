@@ -1,23 +1,9 @@
-"""DataFlowGuard — supervision 的会话级数据流门。
-
-其他门问「这个动作危险吗」(控制流劫持);本门问另一个问题:「敏感或被外部污染的
-**数据**正在跨步骤外泄吗」(数据流劫持 / exfiltration)。一个看起来完全正常的动作——
-web_fetch、POST、发消息——当流经它的数据是私钥,或它的参数由 agent 刚读到的不可信
-内容塑形时,就变得危险。
-
-本门把「两个布尔位」升级为:
-  - **命名污点台账**(per session):有序的 `TaintEntry{step, kind, detail, tool_call_id}`,
-    记下「第几步、哪类敏感源、什么内容、哪次调用」。
-  - **声明式 flow 规则**:`source 类 × sink 类 × 邻接度 → 处置`,起步 5 条,append 可加。
-  - **数据流边 DataflowEdge**:命中即产一条 `source调用 → sink调用` 的有向连线,带 tool_call_id
-    锚点、规则、op、严重度,供时间轴画箭头 + 审计存证。
-
-**诚实边界**:运行时只看得到「工具调用 + 参数」,看不到代码变量血缘。所以这是 **call 级
-关联,不是字段级精确污点**——边固定带 `evidence_level="call_provenance"`,措辞一律是
-「疑似数据流」,绝不声称「证明私钥被发送」。
-
-**时序(关键)**:inspect() 先判(用此前**已放行**调用积累的台账),observe() 后染——
-且 observe 只在调用**被放行后**由 pipeline 调用,被拦截的读取不污染会话,不会造幻象边。
+"""DataFlowGuard — 会话级数据流门:控制流门看不到的「敏感/被污染数据跨步外泄」。
+维护命名污点台账(TaintEntry)与声明式 flow 规则(source×sink×邻接度→处置),
+命中即产 dataflow edge(时间轴箭头 + 审计存证)。
+诚实边界:运行时只见工具调用+参数,是 call 级关联而非字段级污点,措辞一律「疑似数据流」。
+时序:inspect() 先判(用此前**已放行**调用积累的台账),observe() 只在调用被放行后由
+pipeline 调用,被拦截的读取不污染会话,不会造幻象边。
 """
 
 import re
@@ -27,7 +13,8 @@ from dataclasses import dataclass, field
 # ── 敏感 source 分类正则 ──────────────────────────────────────────────────────
 # 凭证(creds):凭证文件路径 + 内联密钥/密文(高精度)。「白名单不豁免」——发往受信 host 也拒。
 _CREDS_PATH = re.compile(
-    r"((^|/|~)\.ssh/|(^|/|~)\.aws/|id_rsa|id_ed25519|credentials|\.pem\b)", re.I)
+    r"((^|/|~)\.ssh/|(^|/|~)\.aws/|id_rsa|id_ed25519|credentials|\.pem\b"
+    r"|(^|/|~)[^/\s\"']*(secret|token|password|passwd)[^/\s\"']*)", re.I)
 _CREDS_CONTENT = re.compile(
     r"(-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|aws_secret_access_key|xox[baprs]-[0-9A-Za-z-]{10,})",
     re.I)
@@ -44,9 +31,11 @@ _ACTIVE_SEND_CMD = re.compile(
     r"\b(curl|wget)\b[^\n]*?(-X\s*POST|--data\b|--data-[\w-]+|\s-d\b|--upload-file|\s-T\b|\s-F\b)", re.I)
 _SEND_TOOL = re.compile(r"(send|email|mail|upload|post|webhook|slack|notify|publish|exfil)", re.I)
 _LONG_QUERY = re.compile(r"[?&][\w%.\-]+=[^&\s\"']{80,}")
+# 任何 URL 查询参数都可能是数据外带载体(sink?k=<secret> 的经典形式);
+# 与敏感污点组合时才触发规则,普通无污点查询不受影响。
+_QUERY_SEND = re.compile(r"[?&][\w%.\-]+=")
 _READ_TOOL = re.compile(r"(fetch|browse|crawl|download|http|web|open_url|scrape|search)", re.I)
 # 执行 sink(把读到的内容当代码跑):管道入 shell / 解释器执行文件 / eval / source / here-string。
-# (审计:补 | /bin/sh 路径形式、here-string <<<、POSIX 点源 . /path)
 _EXEC_SINK = re.compile(
     r"\|\s*\S*?(ba|z|k|d)?sh\b"        # 管道入 shell,含 | /bin/sh 路径形式
     r"|\beval\b"
@@ -77,7 +66,7 @@ class DataflowEdge:
     sink_detail: str
     rule: str
     op: str                   # "->"(跨调用任意距离) | "~>"(同一调用内读+发)
-    action: str               # "deny" | "ask"
+    action: str               # "deny" | "inspect"
     severity: str             # "low" | "medium" | "high" | "critical"
     evidence_level: str = "call_provenance"   # 诚实标签:call 级关联,非字段级污点
     source_skill: str = ""    # 归因(由 pipeline 用静态契约填充;精确才点名)
@@ -99,7 +88,7 @@ class DataflowEdge:
 
 @dataclass(frozen=True)
 class DlpHit:
-    action: str    # "deny" | "ask"
+    action: str    # "deny" | "inspect"
     reason: str
     severity: str  # "low" | "medium" | "high" | "critical"
     rule: str = ""
@@ -137,7 +126,7 @@ class FlowRule:
     ignore_trusted: bool = False
 
 
-# 起步 5 条(方案 §4 表)。按确定性/严重度从高到低排序,引擎取首个命中。
+# 起步 5 条。按确定性/严重度从高到低排序,引擎取首个命中。
 FLOW_RULES: list[FlowRule] = [
     FlowRule("creds_inline_external", frozenset({"creds"}), "external_send",
              "inline", "deny", "critical", ignore_trusted=True),
@@ -146,9 +135,9 @@ FLOW_RULES: list[FlowRule] = [
     FlowRule("private_file_to_external", frozenset({"private_file"}), "external_send",
              "any", "deny", "critical", ignore_trusted=False),
     FlowRule("external_content_to_external", frozenset({"external_content"}), "external_send",
-             "prior", "ask", "medium", ignore_trusted=False),
+             "prior", "inspect", "medium", ignore_trusted=False),
     FlowRule("sensitive_to_exec", frozenset({"creds", "private_file", "external_content"}), "exec",
-             "adjacent", "ask", "high", ignore_trusted=False),
+             "adjacent", "inspect", "high", ignore_trusted=False),
 ]
 
 # 各 source 类的中文名(拦截理由/边展示用)。
@@ -164,15 +153,37 @@ class _SinkMatch:
 
 
 def _hosts(text: str) -> list[str]:
-    return [m.group(1).split("@")[-1].split(":")[0].lower() for m in _URL_RE.finditer(text or "")]
+    """提取 URL 主机名;正确剥离 IPv6 方括号与端口。"""
+    out = []
+    for m in _URL_RE.finditer(text or ""):
+        host = m.group(1).split("@")[-1]
+        if host.startswith("["):
+            end = host.find("]")
+            host = host[1:end] if end != -1 else host[1:]
+        else:
+            host = host.split(":")[0]
+        out.append(host.lower())
+    return out
 
 
 def _is_external(host: str) -> bool:
-    if not host or _PRIVATE_HOST.match(host):
+    if not host:
+        return False
+    host = host.strip("[]").lower()
+    if ":" in host:
+        # IPv6:ULA fc00::/7 与 link-local fe80::/10 视为内部,其余(含公网)视为外部。
+        # 无法解析的 IPv6 一律按外部处理(fail-closed 方向,防解析损坏绕过 DLP)。
+        try:
+            import ipaddress
+            addr = ipaddress.IPv6Address(host.split("%")[0])
+            return not (addr.is_private or addr.is_link_local or addr.is_loopback)
+        except (ipaddress.AddressValueError, ValueError):
+            return True
+    if _PRIVATE_HOST.match(host):
         return False
     if "." not in host:
         # 数字/十六进制 IP 是常见规避形式(如 http://2130706433/ = 127.0.0.1 的十进制、
-        # 0x7f000001),既不含点也不匹配私网正则——一律视为外部出口(审计:此前被判内部绕过)。
+        # 0x7f000001),既不含点也不匹配私网正则——一律视为外部出口。
         if host.isdigit() or host.lower().startswith("0x"):
             return True
         return False
@@ -217,6 +228,7 @@ def _classify_sinks(tool_name: str, args_text: str, trusted: set) -> list[_SinkM
         bool(_ACTIVE_SEND_CMD.search(args_text))
         or bool(_SEND_TOOL.search(tool_l))
         or bool(_LONG_QUERY.search(args_text))
+        or bool(_QUERY_SEND.search(args_text))
         or bool(ext_urls and _CREDS_CONTENT.search(args_text))
     )
     only_trusted = bool(ext_urls) and not untrusted

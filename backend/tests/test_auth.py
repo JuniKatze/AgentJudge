@@ -30,6 +30,18 @@ async def test_admin_password_is_hashed_and_sessions_are_revocable():
     assert await store.session(token) is None
 
 
+async def test_inactive_user_session_is_rejected():
+    """会话校验必须检查用户 active,不能只依赖停用时的撤销路径。"""
+    store = AuthStore()
+    await store.init()
+    await store.initialize("admin", "pw-admin")
+    user = await store.create_user("ops", "pw-ops-123", "auditor")
+    token, _meta = await store.create_session(user["userId"])
+    assert await store.session(token) is not None
+    assert await store.set_active(user["userId"], False) is True
+    assert await store.session(token) is None
+
+
 async def test_last_active_admin_cannot_be_disabled_or_demoted():
     store = AuthStore()
     await store.init()

@@ -23,7 +23,7 @@ async def store():
 BUILTIN = Path(__file__).resolve().parent.parent / "engine" / "builtin_rules.json"
 
 
-# ── Eligibility gating (design §6.2) ──
+# ── Eligibility gating ──
 
 async def test_enqueue_static_confident_valid(store):
     assert await store.enqueue_candidate("/etc/shadow", "exec", "shadow access", 0.95, "static") is True
@@ -49,7 +49,7 @@ async def test_invalid_regex_is_rejected(store):
 
 
 async def test_pending_rows_carry_quantified_advice(store):
-    """M4 契约：候选/影子行必须带可量化的晋升建议（advisory only）。"""
+    """候选/影子行必须带可量化的晋升建议（advisory only）。"""
     assert await store.enqueue_candidate("rm -rf /build/cache", "exec", "cache cleanup", 0.95, "static")
     pending = (await store.list_rules())["pending"]
     assert len(pending) == 1
@@ -60,7 +60,7 @@ async def test_pending_rows_carry_quantified_advice(store):
 
 
 async def test_pending_rows_carry_pattern_explanation(store):
-    """M4 契约：候选/影子行必须带可读的模式解释（advisory only）。"""
+    """候选/影子行必须带可读的模式解释（advisory only）。"""
     assert await store.enqueue_candidate(r"cat\s+/etc/shadow", "bash", "读取口令", 0.95, "static")
     row = (await store.list_rules())["pending"][0]
     explanation = row["explanation"]
@@ -71,7 +71,7 @@ async def test_pending_rows_carry_pattern_explanation(store):
 
 
 async def test_shadow_false_positive_penalises_advice(store):
-    """M4 契约：操作员误报反馈后 false_positives 递增且晋升分数下降。"""
+    """操作员误报反馈后 false_positives 递增且晋升分数下降。"""
     assert await store.enqueue_candidate("rm -rf /build/cache", "exec", "cache cleanup", 0.95, "static")
     cid = (await store.list_rules())["candidate"][0]["id"]
     await store.start_shadow(cid, "g1", "admin")
@@ -95,14 +95,14 @@ async def test_manual_rule_is_created_as_governed_candidate(store):
         reason="检测命令行中的外发请求",
         group_id="production",
         created_by="security-admin",
-        action="ask",
+        action="inspect",
         severity="medium",
     )
     assert row["status"] == "candidate"
     assert row["origin"] == "manual"
     assert row["created_by"] == "security-admin"
     assert row["origin_group_id"] == "production"
-    assert row["action"] == "ask"
+    assert row["action"] == "inspect"
     assert row["severity"] == "medium"
 
 

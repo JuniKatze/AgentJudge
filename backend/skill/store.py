@@ -1,10 +1,8 @@
-"""AgentJudge 合约持久化存储（PostgreSQL 后端）。
+"""AgentJudge 合约持久化存储(PostgreSQL 后端)。
 
-所有方法均为 async，使用 ``store.pg`` 的 PostgreSQL 连接池。
-
-两张表：
-- skill_info: 每个 skill 的基本信息，name UNIQUE，hash/risk/status/updated_at
-- skill_contract: 每次 upsert 追加一条合约行，关联 skill_id，can/must/cannot/trifecta/findings/detail 均用 JSONB
+所有方法均为 async,使用 ``store.pg`` 的连接池。两张表:skill_info(基本信息,
+name UNIQUE)与 skill_contract(每次 upsert 追加一条合约行,can/must/cannot/
+trifecta/findings/detail 均用 JSONB)。
 """
 
 import json
@@ -12,67 +10,12 @@ from datetime import datetime, timezone
 
 import asyncpg
 
-from store.pg import get_pool
+from store.pg import get_pool, require_tables
 from .contract import SkillContract
 
 SCANNER_VERSION = "2"
 
 # ── DDL ─────────────────────────────────────────────────────────────────────────
-_DDL = """
-CREATE TABLE IF NOT EXISTS skill_info (
-    skill_id   SERIAL PRIMARY KEY,
-    name       TEXT UNIQUE NOT NULL,
-    version    TEXT,
-    hash       TEXT,
-    risk       TEXT,
-    status     TEXT,
-    updated_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS skill_contract (
-    contract_id  SERIAL PRIMARY KEY,
-    skill_id     INTEGER NOT NULL,
-    can          JSONB,
-    must         JSONB,
-    cannot       JSONB,
-    trifecta     JSONB,
-    decl_vs_impl TEXT,
-    intent_grade TEXT,
-    findings     JSONB,
-    detail       JSONB,
-    created_at   TEXT,
-    FOREIGN KEY (skill_id) REFERENCES skill_info(skill_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_contract_skill_id ON skill_contract(skill_id);
-
-CREATE TABLE IF NOT EXISTS skill_scans (
-    scan_id         BIGSERIAL PRIMARY KEY,
-    skill_name      TEXT NOT NULL,
-    package_hash    TEXT NOT NULL,
-    risk            TEXT NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'completed',
-    scanner_version TEXT NOT NULL DEFAULT '1',
-    contract        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    findings        JSONB NOT NULL DEFAULT '[]'::jsonb,
-    scanned_at      TEXT NOT NULL,
-    UNIQUE(skill_name, package_hash)
-);
-CREATE INDEX IF NOT EXISTS idx_skill_scans_hash ON skill_scans(package_hash);
-
-CREATE TABLE IF NOT EXISTS skill_deployments (
-    host_id       TEXT NOT NULL,
-    skill_name    TEXT NOT NULL,
-    package_hash  TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'active',
-    last_seen_at  TEXT NOT NULL,
-    PRIMARY KEY(host_id, skill_name)
-);
-CREATE INDEX IF NOT EXISTS idx_skill_deployments_hash
-ON skill_deployments(skill_name, package_hash);
-"""
-
-
 class SkillStore:
     """PostgreSQL 版 SkillStore。所有方法均为 async，通过 get_pool() 获取连接。"""
 
@@ -80,10 +23,10 @@ class SkillStore:
         self._ready = False
 
     async def init(self) -> None:
-        """建表（不存在则创建）。"""
-        pool = await get_pool()
-        async with pool.acquire() as conn:
-            await conn.execute(_DDL)
+        """Verify migration-owned tables and mark the store ready."""
+        await require_tables(
+            "skill_info", "skill_contract", "skill_scans", "skill_deployments",
+        )
         self._ready = True
 
     async def close(self) -> None:
@@ -425,6 +368,9 @@ class SkillStore:
                 findings = findings_raw or []
 
         return {
+            # 补 name 键:skill_reback.compute_revisions 依赖 rec["name"] 建索引,
+            # 缺失导致反哺闭环在生产路径恒空、审批接口恒 404。
+            "name": str(info_row.get("name") or ""),
             "contract": contract_dict,
             "findings": findings,
             "risk": info_row["risk"],

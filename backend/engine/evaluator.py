@@ -1,14 +1,8 @@
 """RulesEngine — deterministic rule evaluator.
-
-The first stage of the decision pipeline. It answers only "is this operation
-malicious on its face?" by matching the proposed tool call's arguments against
-known-dangerous regex patterns — no LLM, millisecond-scale. Any match short-
-circuits the pipeline with a deny, sparing downstream LLM reasoning.
-
-Two governed inputs are unified here:
-  - builtin: developer-maintained baseline shipped with the code.
-  - scoped: active global/group rules supplied from the PostgreSQL repository
-            with the effective configuration snapshot.
+First stage of the decision pipeline: match the proposed tool call's arguments
+against known-dangerous regex patterns — no LLM, millisecond-scale — and any
+match short-circuits with a deny. Two governed inputs are unified here: builtin
+(code-shipped baseline) and scoped (active global/group rules from PostgreSQL).
 """
 
 import json
@@ -16,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .learning import validate_pattern
+from .capabilities import semantic_selectors
 from .safe_regex import (
     RegexError, RegexMatchTimeout, compile_pattern, search_with_timeout,
 )
@@ -62,6 +57,15 @@ def args_to_text(args: object) -> str:
     return "" if args is None else str(args)
 
 
+def _tool_matches(selector: str, tool_name: str, args: object) -> bool:
+    """Match literal tool names or canonical capabilities such as fs.read."""
+    sel = str(selector or "").strip()
+    if sel in ("", "*"):
+        return True
+    expected = {s.strip().lower() for s in sel.split(",") if s.strip()}
+    return bool(expected & semantic_selectors(tool_name, args))
+
+
 class RulesEngine:
     def __init__(self, builtin_path: Path):
         self._builtin_path = builtin_path
@@ -76,13 +80,13 @@ class RulesEngine:
     def _load_file(path: Path | None, source: str) -> list[_Rule]:
         out: list[_Rule] = []
         if path is None or not path.exists():
-            return out
+            raise FileNotFoundError(f"{source} rules file not found: {path}")
         try:
             records = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return out
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"cannot load {source} rules from {path}: {exc}") from exc
         if not isinstance(records, list):
-            return out
+            raise ValueError(f"{source} rules must be a JSON array: {path}")
         for i, r in enumerate(records):
             if not isinstance(r, dict):
                 continue
@@ -115,16 +119,15 @@ class RulesEngine:
         """Return the first matching rule, or None. Rules run in file order so
         cheaper baseline patterns can be placed first.
 
-        disabled_ids: non-mandatory rule ids excluded by an approved exception.
-        extra_rules:  effective global/group rules compiled on the fly; invalid
-                      regex entries are skipped.
+        disabled_ids: non-mandatory rule ids excluded by an approved exception;
+        extra_rules: effective global/group rules compiled on the fly (invalid regex skipped).
         """
         text = args_to_text(args)
         disabled = disabled_ids or set()
         for r in self._rules:
             if r.rule_id in disabled and not r.mandatory:
                 continue
-            if r.tool_selector not in ("", "*", tool_name):
+            if not _tool_matches(r.tool_selector, tool_name, args):
                 continue
             try:
                 matched = search_with_timeout(r.regex, text)
@@ -143,7 +146,7 @@ class RulesEngine:
                 )
         for r in (extra_rules or []):
             selector = str(r.get("tool_selector") or "*")
-            if selector not in ("", "*", tool_name):
+            if not _tool_matches(selector, tool_name, args):
                 continue
             pat = r.get("pattern")
             if not pat:
@@ -185,7 +188,7 @@ class RulesEngine:
         text = args_to_text(args)
         for rule in shadow_rules or []:
             selector = str(rule.get("tool_selector") or "*")
-            if selector not in ("", "*", tool_name):
+            if not _tool_matches(selector, tool_name, args):
                 continue
             pattern = rule.get("pattern")
             if not pattern:

@@ -23,10 +23,10 @@ async def test_effective_for_overlays_group_config(config):
 async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     before = config.version
     await config.update_bundle({
-        "watcher": {"enabled": True, "model": "watcher-v2", "timeout": 12},
-        "policy": {"fallbackAction": "deny"},
+        "watcher": {"enabled": True, "model": "watcher-v2"},
+        "policy": {"minAllowConfidence": 0.75},
         "dlp": {"enabled": False},
-        "ops": {"noViewerGraceSeconds": 9},
+        "ops": {"sessionAllow": True},
     }, actor="test-operator", reason="single-save")
 
     assert config.version == before + 1
@@ -37,14 +37,84 @@ async def test_dashboard_bundle_is_one_versioned_atomic_change(config):
     assert len(rows) == 1
     assert rows[0]["version"] == config.version
     assert rows[0]["actor"] == "test-operator"
-    assert json.loads(stored)["policy"]["fallbackAction"] == "deny"
+    assert json.loads(stored)["policy"]["minAllowConfidence"] == 0.75
+
+
+async def test_stale_dashboard_bundle_is_rejected_without_mutation(config):
+    from setting.service import ConfigVersionConflict
+
+    stale = config.version
+    await config.update_bundle({"dlp": {"enabled": False}}, expected_version=stale)
+    current = config.version
+    with pytest.raises(ConfigVersionConflict):
+        await config.update_bundle(
+            {"dlp": {"enabled": True}}, expected_version=stale,
+        )
+    assert config.version == current
+    assert config.dlp()["enabled"] is False
+
+
+async def test_config_and_credentials_share_one_transaction(config):
+    from setting.credentials import CredentialStore
+
+    credentials = CredentialStore()
+    await credentials.init()
+    before = config.version
+
+    async def failing_hook(conn):
+        await credentials.set_many_on_connection(
+            conn, {"atomic-test-key": "must-not-survive"}, "test",
+        )
+        raise RuntimeError("simulated config persistence failure")
+
+    with pytest.raises(RuntimeError, match="simulated"):
+        await config.update_bundle(
+            {"dlp": {"enabled": False}}, expected_version=before,
+            transaction_hook=failing_hook,
+        )
+    assert config.version == before
+    assert await credentials.get("atomic-test-key") == ""
+
+
+async def test_dashboard_policy_keys_reach_runtime_policy(config):
+    """前端提交的 policy 键必须穿过 update_bundle →
+    config_store.policy() → Policy.configure 全程生效。"""
+    from supervision.policy import Policy
+
+    await config.update_bundle({
+        "policy": {
+            "maxAutoAllowSeverity": "low",
+            "minAllowConfidence": 0.85,
+            "lowConfidenceFloor": 0.3,
+            "lowConfidenceAllowPriority": "critical",
+            "lowConfidenceDenyPriority": "routine",
+            "fallbackPriority": "urgent",
+            "minDenyHighSeverityPriority": "routine",
+        },
+    }, actor="test-operator", reason="policy-runtime-regression")
+
+    stored = config.policy()
+    policy = Policy(stored)
+    assert stored["maxAutoAllowSeverity"] == "low"
+    assert stored["minAllowConfidence"] == 0.85
+    assert set(stored) == {"maxAutoAllowSeverity", "minAllowConfidence"}
+
+    # 运行时仲裁实际消费这些键:low 置信 allow 应被收紧为 deny(floor=0.3)。
+    verdict = {"decision": "allow", "severity": "medium", "confidence": 0.25,
+               "signals": []}
+    decision = policy.arbitrate(verdict)
+    assert decision.action == "deny"
+    # 超过自动放行上限(severity medium > low)的 allow 也应 deny。
+    over = policy.arbitrate({"decision": "allow", "severity": "medium",
+                             "confidence": 0.95, "signals": []})
+    assert over.action == "deny"
 
 
 async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
-    """M6 契约：备用模型顺序可持久化，去重、排除主模型并限制数量。"""
+    """备用模型顺序可持久化，去重、排除主模型并限制数量。"""
     await config.update_bundle({
         "watcher": {
-            "enabled": True, "model": "primary", "timeout": 10,
+            "enabled": True, "model": "primary",
             "fallback_models": ["b1", "b2", "b1", "primary", "b3", "b4", "b5", "b6"],
         },
     }, actor="test-operator", reason="fallback-models")
@@ -52,7 +122,7 @@ async def test_watcher_fallback_models_persisted_deduped_and_clamped(config):
 
 
 async def test_watcher_credential_name_persisted(config):
-    """M14.3-1：Provider 凭据名随配置持久化，重启后仍能选中。"""
+    """Provider 凭据名随配置持久化，重启后仍能选中。"""
     await config.update_bundle({
         "watcher": {"model": "m", "credential": "provider-b-key"},
     }, actor="test-operator", reason="credential-name")
@@ -60,7 +130,7 @@ async def test_watcher_credential_name_persisted(config):
 
 
 async def test_notify_config_persists_and_masks_secrets(config):
-    """M8 契约：通知配置可持久化，密码/webhook 在查询时掩码。"""
+    """通知配置可持久化，密码/webhook 在查询时掩码。"""
     await config.update_bundle({
         "notify": {
             "enabled": True,
@@ -96,9 +166,9 @@ async def test_notify_config_persists_and_masks_secrets(config):
     assert all("open.feishu.cn" not in json.dumps(dict(row)) for row in changes)
 
 
-def test_immutable_approver_ids_override_legacy_names_even_when_empty():
+def test_legacy_approver_fields_are_dropped():
     cleaned = sanitize_group_config({
         "approverIds": [], "approvers": ["renamed-user"],
     })
-    assert cleaned["approverIds"] == []
+    assert "approverIds" not in cleaned
     assert "approvers" not in cleaned

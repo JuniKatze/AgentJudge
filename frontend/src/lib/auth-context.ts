@@ -1,9 +1,10 @@
 import { createContext, useContext } from 'react'
-import type { AdminUser } from './types'
+import type { UserView as AdminUser } from './api-generated'
 
 export interface AuthState {
   loading: boolean
   initialized: boolean
+  error: string
   user: AdminUser | null
   login: (username: string, password: string) => Promise<void>
   logout: () => Promise<void>

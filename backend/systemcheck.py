@@ -1,6 +1,6 @@
-"""系统自检（DESIGN §15 第 7 项）。
+"""系统自检。
 
-集中检查 PostgreSQL、时间偏移、Watcher、Pointer、协议版本、审批积压、
+集中检查 PostgreSQL、时间偏移、Watcher、Pointer、协议版本、复核积压、
 未确认裁决和审计完整性。纯诊断，不修改任何状态。
 """
 
@@ -10,8 +10,8 @@ import asyncio
 import time
 from datetime import datetime, timezone
 
-_PENDING_BACKLOG_WARN = 20          # 待人工审批条数阈值
-_PENDING_AGE_WARN_SECONDS = 900     # 单条等待时间阈值
+_REVIEW_BACKLOG_WARN = 20
+_REVIEW_AGE_WARN_SECONDS = 900
 _CLOCK_SKEW_WARN_SECONDS = 5.0
 
 
@@ -34,6 +34,28 @@ async def _check_postgresql():
     except Exception as exc:
         return _result("postgresql", "PostgreSQL", "fail",
                        f"连接失败：{str(exc)[:200]}")
+
+
+async def _check_runtime_ownership(state):
+    leadership = getattr(state, "leadership", None)
+    if leadership is None:
+        return _result(
+            "runtime_ownership", "监督运行权", "fail",
+            "运行时尚未完成初始化", active=False, role="starting",
+        )
+    status = leadership.status()
+    if status["supervisionActive"]:
+        return _result(
+            "runtime_ownership", "监督运行权", "ok",
+            "当前节点持有 Pointer 监督运行权", active=True, role="active",
+        )
+    detail = "当前节点处于待命状态，不接收监督写入"
+    if status.get("error"):
+        detail += f" · {status['error']}"
+    return _result(
+        "runtime_ownership", "监督运行权", "warn", detail,
+        active=False, role=status["role"],
+    )
 
 
 async def _check_time_skew():
@@ -61,10 +83,10 @@ async def _check_watcher(state):
     wcfg = state.config_store.watcher()
     if not wcfg.get("enabled"):
         return _result("watcher", "Watcher", "warn",
-                       "已停用 —— 所有调用转人工", enabled=False)
+                       "已停用 —— 调用将安全阻断并进入严重复核", enabled=False)
     if not wcfg.get("apiKey"):
         return _result("watcher", "Watcher", "warn",
-                       "未配置 API Key —— 降级为人工复核",
+                       "未配置 API Key —— 调用将安全阻断并进入严重复核",
                        enabled=True, configured=False)
     model = wcfg.get("model") or ""
     return _result("watcher", "Watcher", "ok",
@@ -82,7 +104,7 @@ async def _check_pointer(state):
         if state.cluster.host_status.get(host["id"]) == "connected"
     )
     detail = f"{connected}/{len(hosts)} 台已连接"
-    status = "ok" if connected else "warn"
+    status = "ok" if connected else "fail"
     if not connected:
         detail += " —— 无在线主机，事件无法送达"
     return _result("pointer", "Pointer", status, detail,
@@ -91,48 +113,64 @@ async def _check_pointer(state):
 
 async def _check_protocol(state):
     hosts = [host for host in state.registry.all() if host.get("enabled", True)]
-    connected = any(
-        state.cluster.host_status.get(host["id"]) == "connected" for host in hosts
-    )
-    detail = "Backend/Pointer 协议均为 v1"
-    status = "ok" if connected else "warn"
-    if not connected:
-        detail += " · 无在线主机，无法实际握手验证"
-    return _result("protocol_version", "协议版本", status, detail)
+    connected_ids = [
+        host["id"] for host in hosts
+        if state.cluster.host_status.get(host["id"]) == "connected"
+    ]
+    if not connected_ids:
+        return _result("protocol_version", "协议版本", "warn",
+                       "无在线主机，尚未观察到协议消息", verified=0)
+    observed = getattr(state.cluster, "host_protocol_versions", {})
+    missing = [host_id for host_id in connected_ids if host_id not in observed]
+    incompatible = {
+        host_id: observed[host_id] for host_id in connected_ids
+        if host_id in observed and observed[host_id] != 1
+    }
+    if incompatible:
+        versions = ", ".join(str(version) for version in sorted(set(incompatible.values())))
+        return _result("protocol_version", "协议版本", "fail",
+                       f"检测到不兼容 Pointer 协议：v{versions}",
+                       verified=len(connected_ids) - len(missing), incompatible=incompatible)
+    if missing:
+        return _result("protocol_version", "协议版本", "warn",
+                       f"{len(missing)} 台在线主机尚无可验证的协议消息",
+                       verified=len(connected_ids) - len(missing), unverified=len(missing))
+    return _result("protocol_version", "协议版本", "ok",
+                   f"{len(connected_ids)} 台在线主机已实际观察到协议 v1",
+                   verified=len(connected_ids), version=1)
 
 
-async def _check_approval_backlog(state):
-    if getattr(state, "approval_store", None) is None:
-        return _result("approval_backlog", "审批积压", "ok", "审批状态机未启用")
-    rows = await state.approval_store.list(state="pending_operator", limit=2000)
+async def _check_review_backlog(state):
+    if getattr(state, "review_store", None) is None:
+        return _result("review_backlog", "复核积压", "ok", "事后复核未启用")
+    rows = await state.review_store.list_pending(limit=2000)
     now = datetime.now(timezone.utc)
     oldest_seconds = 0.0
     for row in rows:
-        ts = row.get("updated_at")
+        ts = row.get("created_at")
         try:
             age = (now - datetime.fromisoformat(str(ts).replace("Z", "+00:00"))).total_seconds()
             oldest_seconds = max(oldest_seconds, age)
         except (TypeError, ValueError):
             continue
-    detail = f"待人工审批 {len(rows)} 条"
+    detail = f"待事后复核 {len(rows)} 条"
     status = "ok"
-    if len(rows) > _PENDING_BACKLOG_WARN:
+    if len(rows) > _REVIEW_BACKLOG_WARN:
         status = "warn"
-        detail += f"（超过 {_PENDING_BACKLOG_WARN} 条）"
-    if oldest_seconds > _PENDING_AGE_WARN_SECONDS:
+        detail += f"（超过 {_REVIEW_BACKLOG_WARN} 条）"
+    if oldest_seconds > _REVIEW_AGE_WARN_SECONDS:
         status = "warn"
         detail += f" · 最旧等待 {int(oldest_seconds)}s"
-    return _result("approval_backlog", "审批积压", status, detail,
+    return _result("review_backlog", "复核积压", status, detail,
                    pending=len(rows))
 
 
 async def _check_unconfirmed_decisions(state):
     if getattr(state, "approval_store", None) is None:
         return _result("unconfirmed_decisions", "未确认裁决", "ok", "审批状态机未启用")
-    sent = await state.approval_store.list(state="decision_sent", limit=2000)
-    ack = await state.approval_store.list(state="pointer_ack", limit=2000)
+    decided = await state.approval_store.list(state="decided", limit=2000)
     unconfirmed = [
-        row for row in sent + ack
+        row for row in decided
         if str(row.get("delivery_status") or "") in ("", "unconfirmed")
     ]
     status = "warn" if unconfirmed else "ok"
@@ -156,17 +194,30 @@ async def _check_audit_integrity(state):
                    f"第 {result.get('brokenAt')} 处链断裂", total=total)
 
 
+async def _check_audit_anchor(state):
+    configured = bool(getattr(state.audit, "external_anchor_configured", False))
+    if configured:
+        return _result("audit_anchor", "审计外部锚定", "ok",
+                       "已启用独立锚点，可检测整段会话或数据库删除",
+                       configured=True)
+    return _result("audit_anchor", "审计外部锚定", "warn",
+                   "未配置外部锚点；链内篡改可检测，但整库删除无法独立证明",
+                   configured=False)
+
+
 async def run_self_check(state) -> dict:
     """执行全部自检项，返回结构化结果（纯诊断，不修改状态）。"""
     checks = await asyncio.gather(
         _check_postgresql(),
+        _check_runtime_ownership(state),
         _check_time_skew(),
         _check_watcher(state),
         _check_pointer(state),
         _check_protocol(state),
-        _check_approval_backlog(state),
+        _check_review_backlog(state),
         _check_unconfirmed_decisions(state),
         _check_audit_integrity(state),
+        _check_audit_anchor(state),
     )
     summary = {
         "ok": sum(1 for check in checks if check["status"] == "ok"),

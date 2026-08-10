@@ -1,14 +1,8 @@
 """
 Per-host Gateway connection management (transport layer).
 
-Replaces the module-globals `host_connections` / `host_status` /
-`reconnect_tasks` / `_handler_tasks` and the functions `connect_to_host`,
-`_handle_pointer_message` (the receive side only), `_send_decision_to_pointer`,
-`broadcast_host_status`, `_start_host_connection`, `_stop_host_connection`.
-
-This component only knows how to talk to host Gateways. What to *do* with an
-incoming message is delegated to an injected message handler (the
-ApprovalPipeline), so transport and decision logic are decoupled.
+本组件只负责与 host Gateway 通信;收到消息后做什么,委托给注入的消息处理器
+(ApprovalPipeline),传输层与决策逻辑解耦。
 """
 
 import asyncio
@@ -24,6 +18,14 @@ _log = get_logger(__name__)
 from aiohttp import ClientSession, ClientTimeout, ClientWebSocketResponse, WSMsgType
 
 from .hub import ViewerHub
+from time_budget import (
+    ACK_ATTEMPTS,
+    ACK_TIMEOUT_S,
+    CLUSTER_CLIENT_TIMEOUT_S,
+    CLUSTER_HEARTBEAT_S,
+    CLUSTER_RECONNECT_BASE_S,
+    CLUSTER_RECONNECT_MAX_S,
+)
 
 
 def normalize_pointer_url(address: str) -> str:
@@ -63,17 +65,19 @@ def pointer_ssl_context(url: str) -> ssl.SSLContext | None:
 class ClusterManager:
     def __init__(
         self, hub: ViewerHub,
-        reconnect_base_delay: float = 2.0,
-        reconnect_max_delay: float = 30.0,
+        reconnect_base_delay: float = CLUSTER_RECONNECT_BASE_S,
+        reconnect_max_delay: float = CLUSTER_RECONNECT_MAX_S,
     ):
         self._hub = hub
         self.host_connections: dict[str, ClientWebSocketResponse | None] = {}
         self.host_status: dict[str, str] = {}
+        # Last protocol version actually observed from each Pointer.  A TCP/
+        # WebSocket connection alone is not evidence of protocol compatibility.
+        self.host_protocol_versions: dict[str, int] = {}
         self.reconnect_tasks: dict[str, asyncio.Task] = {}
         self._handler_tasks: set[asyncio.Task] = set()   # track in-flight message handlers
         self._message_handler = None                     # async (host_id, host_name, raw) -> None
         self._decision_waiters: dict[tuple[str, str], asyncio.Future] = {}
-        self._approval_window_waiters: dict[tuple[str, str], asyncio.Future] = {}
         self._reconnect_base_delay = max(0.01, float(reconnect_base_delay))
         self._reconnect_max_delay = max(
             self._reconnect_base_delay, float(reconnect_max_delay)
@@ -85,24 +89,21 @@ class ClusterManager:
     async def _handle_message_safely(self, host_id: str, host_name: str, raw: str) -> None:
         """Run one Pointer event without letting a detached task fail silently.
 
-        Approval handlers run concurrently.  An exception used to disappear
-        after the task's discard callback, leaving Pointer waiting until its
-        timeout.  Unexpected approval-path failures are now visible and
-        fail-closed immediately.
+        Approval handlers run concurrently.  Without this guard an exception
+        disappears after the task's discard callback, leaving Pointer waiting
+        until its timeout; failures are instead visible and fail-closed.
         """
         try:
             transport_data = json.loads(raw)
         except (TypeError, json.JSONDecodeError):
             transport_data = None
+        if isinstance(transport_data, dict):
+            protocol_version = transport_data.get("protocolVersion")
+            if isinstance(protocol_version, int) and not isinstance(protocol_version, bool):
+                self.host_protocol_versions[host_id] = protocol_version
         if isinstance(transport_data, dict) and transport_data.get("type") == "approval_decision_ack":
             decision_id = str(transport_data.get("decisionId") or "")
             waiter = self._decision_waiters.get((host_id, decision_id))
-            if waiter is not None and not waiter.done():
-                waiter.set_result(transport_data)
-            return
-        if isinstance(transport_data, dict) and transport_data.get("type") == "approval_window_ack":
-            extension_id = str(transport_data.get("extensionId") or "")
-            waiter = self._approval_window_waiters.get((host_id, extension_id))
             if waiter is not None and not waiter.done():
                 waiter.set_result(transport_data)
             return
@@ -151,7 +152,8 @@ class ClusterManager:
 
     async def send_decision_to_pointer(
         self, host_id: str, tool_call_id: str, decision: str, reason: str = "",
-        decision_id: str = "", ack_timeout: float = 0.75, attempts: int = 2,
+        decision_id: str = "", ack_timeout: float = ACK_TIMEOUT_S,
+        attempts: int = ACK_ATTEMPTS,
     ) -> dict:
         decision_id = decision_id or str(uuid.uuid4())
         payload = {
@@ -196,52 +198,6 @@ class ClusterManager:
             if not waiter.done():
                 waiter.cancel()
 
-    async def open_operator_window(
-        self, host_id: str, tool_call_id: str, timeout_seconds: float = 60.0,
-        ack_timeout: float = 0.75, attempts: int = 2,
-    ) -> dict:
-        """Replace Pointer's short analysis timer with a human review window.
-
-        The extension ID makes retries idempotent: an ACK retry cannot keep
-        pushing the terminal deadline farther into the future.
-        """
-        extension_id = str(uuid.uuid4())
-        timeout_ms = max(1_000, min(300_000, int(timeout_seconds * 1000)))
-        payload = {
-            "type": "approval_window",
-            "extensionId": extension_id,
-            "toolCallId": tool_call_id,
-            "timeoutMs": timeout_ms,
-        }
-        loop = asyncio.get_running_loop()
-        waiter = loop.create_future()
-        key = (host_id, extension_id)
-        self._approval_window_waiters[key] = waiter
-        try:
-            for attempt in range(max(1, attempts)):
-                if not await self.send_to_host(host_id, payload):
-                    return {"acknowledged": False, "applied": False, "reason": "host_disconnected"}
-                try:
-                    ack = await asyncio.wait_for(
-                        asyncio.shield(waiter), timeout=max(0.1, ack_timeout)
-                    )
-                    return {
-                        "acknowledged": True,
-                        "applied": bool(ack.get("applied")),
-                        "extensionId": extension_id,
-                        "timeoutMs": int(ack.get("timeoutMs") or timeout_ms),
-                        "deadlineAt": str(ack.get("deadlineAt") or ""),
-                        "reason": str(ack.get("reason") or ""),
-                    }
-                except asyncio.TimeoutError:
-                    if attempt + 1 >= max(1, attempts):
-                        break
-            return {"acknowledged": False, "applied": False, "reason": "ack_timeout"}
-        finally:
-            self._approval_window_waiters.pop(key, None)
-            if not waiter.done():
-                waiter.cancel()
-
     # ── Connection (single attempt) ──
     async def connect_to_host(self, host: dict) -> None:
         host_id = host["id"]
@@ -257,9 +213,9 @@ class ClusterManager:
         _log.info(f" connecting to {host['name']} ({url})")
 
         try:
-            async with ClientSession(timeout=ClientTimeout(total=10)) as session:
+            async with ClientSession(timeout=ClientTimeout(total=CLUSTER_CLIENT_TIMEOUT_S)) as session:
                 async with session.ws_connect(
-                    url, heartbeat=30, headers=headers,
+                    url, heartbeat=CLUSTER_HEARTBEAT_S, headers=headers,
                     ssl=tls if tls is not None else True,
                 ) as ws:
                     self.host_connections[host_id] = ws
@@ -310,10 +266,9 @@ class ClusterManager:
     async def _maintain_connection(self, host: dict) -> None:
         """Keep an enabled host connected without trapping connect_to_host in a loop.
 
-        The single-attempt primitive remains independently testable.  This owner
-        task retries with bounded backoff so AgentJudge/Agent-Gateway startup
-        order or a brief Gateway restart cannot leave the host permanently
-        disconnected.
+        This owner task retries with bounded backoff so AgentJudge/Agent-Gateway
+        startup order or a brief Gateway restart cannot leave the host
+        permanently disconnected; the single-attempt primitive stays testable.
         """
         delay = self._reconnect_base_delay
         while True:
@@ -339,12 +294,24 @@ class ClusterManager:
             task.cancel()
         self.host_connections.pop(host_id, None)
         self.host_status.pop(host_id, None)
+        self.host_protocol_versions.pop(host_id, None)
         for (waiter_host, _), waiter in list(self._decision_waiters.items()):
             if waiter_host == host_id and not waiter.done():
                 waiter.set_result({"applied": False, "reason": "host_disconnected"})
 
-    async def shutdown(self) -> None:
+    async def stop_all(self) -> None:
+        """Fence all Pointer traffic and wait until owned tasks have stopped."""
+        tasks = [
+            *self.reconnect_tasks.values(),
+            *self._handler_tasks,
+        ]
         for host_id in list(self.reconnect_tasks):
             self.stop(host_id)
         for t in list(self._handler_tasks):
             t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._handler_tasks.clear()
+
+    async def shutdown(self) -> None:
+        await self.stop_all()

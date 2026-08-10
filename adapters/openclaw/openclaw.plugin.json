@@ -1,18 +1,16 @@
 {
   "id": "pointer",
   "name": "Pointer",
-  "description": "Intercepts tool calls for approval and observes LLM API calls for monitoring via a dashboard",
+  "description": "Supervises tool calls and model activity through the AgentJudge backend",
   "version": "2.0.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
-      "approvalTimeoutMs": {
-        "type": "number",
-        "description": "Initial automatic-analysis timeout in ms (default 20s); AgentJudge may replace it with a confirmed operator window",
-        "minimum": 1000,
-        "maximum": 20000,
-        "default": 20000
+      "authToken": {
+        "type": "string",
+        "description": "Bearer token Backend 连接 /pointer 时必须携带(与主机注册 token 保持一致);也支持 POINTER_AUTH_TOKEN 环境变量",
+        "default": ""
       },
       "skillsDir": {
         "type": "string",

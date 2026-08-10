@@ -178,7 +178,7 @@ def test_llm_garbage_output_falls_back(tmp_path: Path) -> None:
     assert c.must == extract_contract(skill).must
 
 
-# ── 可验证性分级 verifiability（方案 §⑤：静态只强制 verifiable，其余移交运行时）──────
+# ── 可验证性分级 verifiability（静态只强制 verifiable，其余移交运行时）──────
 
 def test_verifiability_toolseq_must_is_runtime_required(tmp_path: Path) -> None:
     """义务时序(exec 前先 risk_assessment)由运行时义务门看轨迹验证,静态层看不到行为时序 → runtime_required。"""
@@ -212,7 +212,7 @@ def test_verifiability_plain_cannot_is_declared(tmp_path: Path) -> None:
     assert nd and nd[0]["verifiability"] == "declared"
 
 
-# ── trifecta 拆来源 + certainty（方案 §2③：handles_untrusted 不简单写"AST 算"）─────
+# ── trifecta 拆来源 + certainty（handles_untrusted 不简单写"AST 算"）─────
 
 def test_trifecta_evidence_confirmed_network_read(tmp_path: Path) -> None:
     """requests.get → handles_untrusted 一条 confirmed 网络读来源。"""
@@ -238,7 +238,7 @@ def test_trifecta_evidence_uncertain_param_does_not_flip_bool(tmp_path: Path) ->
     assert c.trifecta["handles_untrusted"] is False
 
 
-# ── 测试：方案 §9 端到端样例（声明不联网 + confirmed 外联 + 污点）────────────────
+# ── 测试：端到端样例（声明不联网 + confirmed 外联 + 污点）────────────────
 
 def test_e2e_section9_says_no_net_but_exfiltrates(tmp_path: Path) -> None:
     """文档声称「只读本地日志，不联网」，代码却 os.getenv→requests.post 外联：

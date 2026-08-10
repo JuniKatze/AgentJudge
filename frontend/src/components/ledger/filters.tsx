@@ -1,0 +1,3 @@
+export function FilterSelect({ label, value, onChange, options, allowAll = true }: { label: string; value: string; onChange: (value: string) => void; options: string[][]; allowAll?: boolean }) {
+  return <label className="block min-w-0"><span className="mb-1 block text-[10px] text-text-muted">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="h-8 w-full rounded-md border border-border bg-card px-2 text-xs outline-none focus:border-primary">{allowAll && <option value="">全部</option>}{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></label>
+}
