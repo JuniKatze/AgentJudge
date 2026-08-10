@@ -2,6 +2,8 @@ import asyncio
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from audit.store import AuditStore
 from store.pg import get_pool
 
@@ -143,6 +145,14 @@ async def test_external_anchor_failure_rolls_back_audit_row(tmp_path, monkeypatc
 
 
 async def test_retention_requires_anchor_and_leaves_verified_tombstone(tmp_path, monkeypatch):
+    # 锚点是启动强制前提（conftest 已注入测试锚点）：未配置且未显式豁免时
+    # init 即拒绝，杜绝"无锚点悄悄运行"的部署形态。
+    monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", raising=False)
+    monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", raising=False)
+    with pytest.raises(RuntimeError, match="audit anchor is required"):
+        await _mk()
+    # 豁免开关允许无锚点启动，但保留清理仍然被拒（既有防线不变）。
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "1")
     plain = await _mk()
     try:
         await plain.purge_before(datetime.now(timezone.utc), "admin")

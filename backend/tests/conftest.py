@@ -1,5 +1,7 @@
 """Global test fixtures — isolated PostgreSQL test-store cleanup."""
 import os
+import tempfile
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
@@ -13,6 +15,14 @@ from skill.store import SkillStore
 from supervision.approval_store import ApprovalStateStore
 from supervision.review_store import ReviewStore
 from supervision.cross_session import CrossSessionRegistry
+
+# 外部审计锚点是审计链的强制前提（audit/store.py init 未配置即拒绝启动）。
+# 测试环境使用独立的临时锚点文件；需要自定义锚点的用例（如整库删除检测）
+# 通过 monkeypatch.setenv 覆盖，此处 setdefault 不干扰它们。
+os.environ.setdefault(
+    "AGENTJUDGE_AUDIT_ANCHOR_FILE",
+    os.path.join(tempfile.gettempdir(), "agentjudge-test-audit-anchor"),
+)
 from store.migrations import migrate
 
 _ALL_TABLES = [
@@ -69,6 +79,14 @@ async def _clear_all() -> None:
     pool = await get_pool()
     async with pool.acquire() as conn:
         await conn.execute(_TRUNCATE_SQL)
+    # 外部审计锚点与库内数据一一对应：TRUNCATE 后必须同步清空锚点文件，
+    # 否则上一测试留下的外部 tip 会让本测试误判「整库被删」。
+    anchor = os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_FILE", "").strip()
+    if anchor:
+        try:
+            Path(anchor).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 @pytest.fixture(autouse=True)
 async def clean_db(request) -> None:

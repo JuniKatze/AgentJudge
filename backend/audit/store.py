@@ -286,6 +286,15 @@ class AuditStore:
             if not anchor.parent.is_dir():
                 raise RuntimeError(f"external audit anchor parent does not exist: {anchor.parent}")
             self._anchor_file = anchor
+        elif os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "") != "1":
+            # 外部锚点是审计链的独立事实源：没有它只能发现同库篡改，无法
+            # 证明"整段会话和库内 tip 一起删除"。与 retention 的既有要求
+            # 一致（无锚点禁止清理），未配置时拒绝启动，除非显式豁免。
+            raise RuntimeError(
+                "external audit anchor is required: set AGENTJUDGE_AUDIT_ANCHOR_FILE "
+                "(e.g. /var/lib/agentjudge/audit-anchor); to run without one, "
+                "set AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL=1"
+            )
 
     async def close(self) -> None:
         """No-op for PG — the pool is managed externally via ``close_pool()``."""

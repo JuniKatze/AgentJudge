@@ -100,6 +100,7 @@ restart:
 	@echo "==> Starting backend..."
 	@set -a; \
 		if [ -f ./.env ]; then . ./.env; fi; \
+		export AGENTJUDGE_AUDIT_ANCHOR_FILE="$${AGENTJUDGE_AUDIT_ANCHOR_FILE:-$$HOME/.agentjudge-audit-anchor}"; \
 		set +a; \
 		cd backend; \
 		nohup uv run python -m server </dev/null > /tmp/agentjudge.log 2>&1 & \

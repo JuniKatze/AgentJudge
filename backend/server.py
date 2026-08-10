@@ -353,6 +353,14 @@ async def lifespan(app: FastAPI):
     _state.leadership = leadership
     await leadership.start()
 
+    from runtime.health_alerts import PointerHealthMonitor
+    health_monitor = PointerHealthMonitor(
+        registry=registry, cluster=cluster,
+        notify_config=config_store.notify, audit=audit,
+    )
+    _state.health_monitor = health_monitor
+    await health_monitor.start()
+
     enabled_hosts = [host for host in registry.all() if host.get("enabled", True)]
 
     wcfg = config_store.watcher()
@@ -372,8 +380,11 @@ async def lifespan(app: FastAPI):
         try:
             await leadership.stop()
         finally:
-            await audit.close()
-            await skill_store.close()
+            try:
+                await health_monitor.stop()
+            finally:
+                await audit.close()
+                await skill_store.close()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

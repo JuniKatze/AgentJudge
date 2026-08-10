@@ -19,7 +19,8 @@ RUN apt-get update \
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
-    AGENTJUDGE_DATA_DIR=/var/lib/agentjudge
+    AGENTJUDGE_DATA_DIR=/var/lib/agentjudge \
+    AGENTJUDGE_AUDIT_ANCHOR_FILE=/var/lib/agentjudge/audit-anchor
 WORKDIR /opt/agentjudge
 
 COPY backend/pyproject.toml backend/uv.lock ./backend/
