@@ -24,6 +24,7 @@ def _lines(relative: str) -> int:
 def test_core_files_stay_within_reviewable_size_budgets():
     assert _lines("server.py") <= 700
     assert _lines("supervision/pipeline.py") <= 1700
+    assert _lines("supervision/progress.py") <= 140
     assert _lines("supervision/skill_runtime.py") <= 260
     assert _lines("api/audit.py") <= 260
     assert _lines("api/auth.py") <= 500
@@ -34,6 +35,7 @@ def test_core_files_stay_within_reviewable_size_budgets():
     assert _lines("supervision/policy.py") <= 350
     assert _lines("setting/service.py") <= 950
     assert _lines("audit/store.py") <= 1200
+    assert _lines("audit/runtime_queries.py") <= 260
     # 响应契约文件（前端 codegen 唯一来源）同样受可审阅预算约束。
     assert _lines("api/audit_models.py") <= 350
     assert _lines("api/rules_models.py") <= 300

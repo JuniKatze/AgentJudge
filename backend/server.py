@@ -1,10 +1,4 @@
-"""AgentJudge entrypoint — FastAPI.
-
-Thin wiring layer: constructs the components from the backend package,
-connects them, registers routes, and runs the uvicorn server.
-
-Run from the backend directory:  uv run python -m server
-"""
+"""FastAPI wiring entrypoint; run from backend with ``uv run python -m server``."""
 
 import asyncio as _asyncio
 import hmac
@@ -16,10 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-# WMI startup guard — Python 3.12's platform.system()/win32_ver() query WMI to get
-# the Windows version, and aiohttp calls platform.system() at IMPORT time. If the
-# WMI service is wedged (it can be), that import hangs and the dashboard never
-# starts. Short-circuit the WMI path so startup is always robust.
+# Avoid a wedged WMI query: aiohttp calls platform.system() during import, which
+# otherwise can hang dashboard startup on Windows with Python 3.12.
 if _sys.platform == "win32":
     _platform.system = lambda: "Windows"
     _platform.win32_ver = lambda *a, **k: ("", "", "", "")
@@ -48,10 +40,8 @@ from api.settings import create_settings_router, validate_watcher_limits
 from api.skills import SkillsBoundary
 from setting.vault import resolve_vault_secret, vault_configuration_status
 from setting.model_providers import ModelProviderStore, resolve_watcher_runtime
-from setting.application import (
-    FEISHU_WEBHOOK_CREDENTIAL as _FEISHU_WEBHOOK_CREDENTIAL,
-    SMTP_PASSWORD_CREDENTIAL as _SMTP_PASSWORD_CREDENTIAL,
-)
+from setting.application import FEISHU_WEBHOOK_CREDENTIAL as _FEISHU_WEBHOOK_CREDENTIAL
+from setting.application import SMTP_PASSWORD_CREDENTIAL as _SMTP_PASSWORD_CREDENTIAL
 from time_budget import CLUSTER_CLIENT_TIMEOUT_S
 
 if TYPE_CHECKING:
@@ -119,7 +109,6 @@ _state = AppState()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # ── Startup ──
     if load_dotenv is not None:
         load_dotenv(ROOT / ".env")
 
@@ -415,7 +404,6 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        # ── Shutdown ──
         await review_notifications.close()
         try:
             await leadership.stop()
@@ -528,8 +516,7 @@ async def _refresh_watcher_model_clients() -> None:
 _audit_boundary = AuditBoundary(_state, _mask_display)
 _audit_boundary.register(app, require_auth, require_admin, require_auditor)
 
-# Compatibility callables for focused unit tests; HTTP registration is owned by
-# AuditBoundary and the entrypoint contains no route behavior.
+# Unit-test callables; AuditBoundary owns HTTP registration and route behavior.
 watcher_diagnostics = _audit_boundary.watcher_diagnostics
 runtime_events = _audit_boundary.runtime_events
 audit_export = _audit_boundary.audit_export
@@ -582,7 +569,6 @@ async def viewer_ws(websocket: WebSocket):
     import json as _json_mod
     from aiohttp import WSMsgType
 
-    # Browser WebSockets use the same revocable HttpOnly session as HTTP APIs.
     token = websocket.cookies.get(_auth.session_cookie_name, "")
     session = await _state.auth_store.session(token)
     if not session:
@@ -590,8 +576,7 @@ async def viewer_ws(websocket: WebSocket):
         return
     session_id = session["sessionId"]
 
-    # Cookie-authenticated browser WebSockets require an exact external origin.
-    # Missing Origin is rejected because this endpoint is not a non-browser API.
+    # Cookie-authenticated WebSockets require an exact, non-empty external origin.
     origin = websocket.headers.get("origin", "")
     if not browser_origin_allowed(
         origin, websocket.headers, websocket.scope.get("scheme", "ws"),
@@ -623,8 +608,7 @@ async def viewer_ws(websocket: WebSocket):
         }))
 
     snap = hub.snapshot()
-    # Empty snapshots are meaningful: they clear stale client-side approvals
-    # after a backend restart or while the browser was disconnected.
+    # Empty snapshots clear stale approvals after restarts or disconnections.
     import json
     await websocket.send_text(json.dumps({"type": "snapshot", "events": snap}))
 
@@ -632,7 +616,6 @@ async def viewer_ws(websocket: WebSocket):
         while True:
             expires_at = datetime.fromisoformat(session["expiresAt"])
             remaining = max(0.0, (expires_at - datetime.now(timezone.utc)).total_seconds())
-            # 纯只读实时通道：watcher 裁决后广播，浏览器不再回传审批决策。
             await _asyncio.wait_for(websocket.receive_text(), timeout=remaining)
     except _asyncio.TimeoutError:
         try:
