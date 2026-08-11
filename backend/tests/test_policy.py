@@ -109,8 +109,8 @@ def test_fallback_on_agent_failure_signal():
     assert d.action == "deny" and d.review_priority == "critical"
 
 
-def test_fallback_on_watcher_timeout_signal():
-    d = Policy().arbitrate(verdict("deny", "medium", 0, signals=["watcher_timeout"]))
+def test_fallback_on_watcher_provider_timeout_signal():
+    d = Policy().arbitrate(verdict("deny", "medium", 0, signals=["watcher_provider_timeout"]))
     assert d.action == "deny" and d.source == "policy" and d.adjusted
     assert d.review_priority == "critical"
 
@@ -157,7 +157,7 @@ def test_legacy_review_priority_knobs_are_ignored_and_fallback_is_critical():
     p = Policy({"fallbackPriority": "none", "lowConfidenceAllowPriority": "none"})
     assert set(p.config) == {"maxAutoAllowSeverity", "minAllowConfidence"}
     d = p.arbitrate(
-        verdict("allow", "medium", 0.9, signals={"watcher_timeout"})
+        verdict("allow", "medium", 0.9, signals={"watcher_provider_timeout"})
     )
     assert d.action == "deny"
     assert d.review_priority == "critical"

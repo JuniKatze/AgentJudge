@@ -26,7 +26,7 @@ function approvalApi() {
 test("approval hook denies immediately when no Backend is connected", async () => {
   resetState();
   const harness = approvalApi();
-  registerApprovalHook(harness.api, { decisionTimeoutMs: 50 });
+  registerApprovalHook(harness.api, { leaseTtlMs: 50 });
   const result = await harness.getHook()({
     toolCallId: "offline-call", toolName: "exec", params: { command: "ls" },
     context: { sessionId: "session-1" },
@@ -36,7 +36,7 @@ test("approval hook denies immediately when no Backend is connected", async () =
   assert.equal(pending.size, 0);
 });
 
-test("approval hook timeout records a terminal deny and clears pending state", async () => {
+test("approval hook denies when the Backend liveness lease expires", async () => {
   resetState();
   const messages = [];
   dashboards.set(1, {
@@ -44,17 +44,46 @@ test("approval hook timeout records a terminal deny and clears pending state", a
     send(payload) { messages.push(JSON.parse(payload)); },
   });
   const harness = approvalApi();
-  registerApprovalHook(harness.api, { decisionTimeoutMs: 25 });
-  const result = await harness.getHook()({
+  registerApprovalHook(harness.api, { leaseTtlMs: 25 });
+  const pendingResult = harness.getHook()({
     toolCallId: "timeout-call", toolName: "exec", params: { command: "date" },
     context: { sessionId: "session-2" },
   });
+  dashboards.clear(); // Backend transport drops and does not return within the lease grace.
+  const result = await pendingResult;
   assert.equal(result.block, true);
-  assert.match(result.blockReason, /监督裁决超时/);
+  assert.match(result.blockReason, /Backend 保活中断/);
   assert.equal(pending.has("timeout-call"), false);
   assert.equal(terminalDecisions.get("timeout-call").decision, "deny");
   assert.equal(messages.some((message) => message.type === "approval_request"), true);
-  assert.equal(messages.some((message) => message.type === "approval_timeout"), true);
+  assert.equal(messages.some((message) => message.type === "approval_lease_expired"), false);
+  resetState();
+});
+
+test("renewed Backend lease allows reasoning across many lease periods", async () => {
+  resetState();
+  dashboards.set(1, { OPEN: 1, readyState: 1, send() {} });
+  const harness = approvalApi();
+  registerApprovalHook(harness.api, { leaseTtlMs: 25 });
+  const decision = harness.getHook()({
+    toolCallId: "long-call", toolName: "exec", params: { command: "date" },
+    context: { sessionId: "session-long" },
+  });
+
+  for (let sequence = 1; sequence <= 5; sequence++) {
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const entry = pending.get("long-call");
+    assert.ok(entry);
+    entry.leaseSequence = sequence;
+    entry.renew({ phase: "watcher_reasoning", iteration: sequence });
+  }
+
+  const entry = pending.get("long-call");
+  clearTimeout(entry.timer);
+  pending.delete("long-call");
+  entry.resolve({ allowed: true });
+  assert.deepEqual(await decision, {});
+  assert.equal(terminalDecisions.has("long-call"), false);
   resetState();
 });
 

@@ -362,39 +362,49 @@ async def migrate() -> list[str]:
     pool = await get_pool()
     applied: list[str] = []
     async with pool.acquire() as conn:
+        # Replicas may start together. One database-session lock makes schema
+        # bootstrap and checksum decisions a single ordered operation.
         await conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations ("
-            " name TEXT PRIMARY KEY,"
-            " checksum TEXT NOT NULL DEFAULT '',"
-            " applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
+            "SELECT pg_advisory_lock(hashtextextended('agentjudge:migrations', 0))"
         )
-        await conn.execute(
-            "ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS "
-            "checksum TEXT NOT NULL DEFAULT ''"
-        )
-        for name, sql in MIGRATIONS:
-            stored_checksum = await conn.fetchval(
-                "SELECT checksum FROM schema_migrations WHERE name=$1", name
+        try:
+            await conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                " name TEXT PRIMARY KEY,"
+                " checksum TEXT NOT NULL DEFAULT '',"
+                " applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW())"
             )
-            checksum = _checksum(sql)
-            if stored_checksum is not None:
-                if stored_checksum and stored_checksum != checksum:
-                    raise RuntimeError(
-                        f"applied migration checksum mismatch: {name}; "
-                        "restore the released migration or database backup"
-                    )
-                if not stored_checksum:
+            await conn.execute(
+                "ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS "
+                "checksum TEXT NOT NULL DEFAULT ''"
+            )
+            for name, sql in MIGRATIONS:
+                stored_checksum = await conn.fetchval(
+                    "SELECT checksum FROM schema_migrations WHERE name=$1", name
+                )
+                checksum = _checksum(sql)
+                if stored_checksum is not None:
+                    if stored_checksum and stored_checksum != checksum:
+                        raise RuntimeError(
+                            f"applied migration checksum mismatch: {name}; "
+                            "restore the released migration or database backup"
+                        )
+                    if not stored_checksum:
+                        await conn.execute(
+                            "UPDATE schema_migrations SET checksum=$2 WHERE name=$1",
+                            name, checksum,
+                        )
+                    continue
+                async with conn.transaction():
+                    await conn.execute(sql)
                     await conn.execute(
-                        "UPDATE schema_migrations SET checksum=$2 WHERE name=$1",
+                        "INSERT INTO schema_migrations (name, checksum) VALUES ($1,$2)",
                         name, checksum,
                     )
-                continue
-            async with conn.transaction():
-                await conn.execute(sql)
-                await conn.execute(
-                    "INSERT INTO schema_migrations (name, checksum) VALUES ($1,$2)",
-                    name, checksum,
-                )
-            applied.append(name)
-            _log.info("migration applied: %s", name)
+                applied.append(name)
+                _log.info("migration applied: %s", name)
+        finally:
+            await conn.execute(
+                "SELECT pg_advisory_unlock(hashtextextended('agentjudge:migrations', 0))"
+            )
     return applied

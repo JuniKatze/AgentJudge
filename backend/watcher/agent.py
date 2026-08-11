@@ -1,5 +1,5 @@
 """Watcher Agent 工具调用推理循环:多轮 tool-calling(支持 ``asyncio.gather``
-并行),输出固定 JSON,非法值由 policy 规整收紧;任一环节超时/失败
+并行),输出固定 JSON,非法值由 policy 规整收紧;供应商明确报错或内部失败
 → fail-close ``deny`` + ``review_priority=critical``,并记录 ``trace`` 供审计回放。
 本模块只负责推理循环与工具执行编排,LLM 客户端/模型/降级链归 ``Watcher``
 所有(通过 ``watcher._call_agent_llm`` 适配 OpenAI/Anthropic 方言)。
@@ -8,12 +8,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import inspect
+import json
+import threading
 import time
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from log import get_logger
 from .prompts import extract_first_json
-from time_budget import WATCHER_FINALIZATION_RESERVE_S, WATCHER_OFFLINE_BUDGET_S
 
 if TYPE_CHECKING:
     from .watcher import Watcher
@@ -22,8 +26,49 @@ _log = get_logger(__name__)
 
 # 宽松硬上限:正常路径 1-3 轮即可,这里兜底防死循环。
 MAX_ITERATIONS = 8
-# Offline/direct evaluations use the same bounded budget as an online call.
-LLM_CALL_TIMEOUT = WATCHER_OFFLINE_BUDGET_S
+T = TypeVar("T")
+
+
+async def _run_sync_abandonable(
+    fn: Callable[..., T], *args: Any, thread_name: str,
+) -> T:
+    """Run a synchronous SDK call without making cancellation block shutdown.
+
+    Python cannot stop a thread that is inside a vendor SDK. This daemon bridge
+    lets an explicit user or lifecycle cancellation abandon the wait safely.
+    """
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[T] = loop.create_future()
+    context = contextvars.copy_context()
+
+    def settle(result: T | None, error: BaseException | None) -> None:
+        if future.done():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(result)  # type: ignore[arg-type]
+
+    def worker() -> None:
+        try:
+            result = context.run(fn, *args)
+        except BaseException as exc:
+            result = None
+            error: BaseException | None = exc
+        else:
+            error = None
+        try:
+            loop.call_soon_threadsafe(settle, result, error)
+        except RuntimeError:
+            # The caller was cancelled and its event loop is already closed.
+            return
+
+    threading.Thread(
+        target=worker,
+        name=thread_name,
+        daemon=True,
+    ).start()
+    return await future
 
 
 def _fail_safe_proposal(
@@ -50,6 +95,18 @@ def _fail_safe_proposal(
     }
 
 
+def _provider_error_category(exc: BaseException) -> str:
+    """Return a stable, low-cardinality cause without persisting error text."""
+    name = type(exc).__name__.lower()
+    if "timeout" in name:
+        return "provider_timeout"
+    if any(token in name for token in ("connection", "connect", "network", "dns")):
+        return "provider_network"
+    if any(token in name for token in ("ratelimit", "status", "response", "apierror")):
+        return "provider_http"
+    return "provider_error"
+
+
 class WatcherAgent:
     """在 ``Watcher`` 提供的 LLM 客户端之上跑多轮工具调用推理。
 
@@ -63,6 +120,9 @@ class WatcherAgent:
         self._model = model
         self._attempts: list[dict] = []
         self._trace: list[dict] = []
+        self._llm_calls: list[dict] = []
+        self._tool_latency_ms = 0
+        self._tool_tasks: dict[str, asyncio.Task[str]] = {}
 
     @property
     def attempts(self) -> list[dict]:
@@ -72,13 +132,21 @@ class WatcherAgent:
     def trace(self) -> list[dict]:
         return list(self._trace)
 
+    @property
+    def llm_calls(self) -> list[dict]:
+        return list(self._llm_calls)
+
+    @property
+    def tool_latency_ms(self) -> int:
+        return self._tool_latency_ms
+
     async def run(
         self,
         system_prompt: str,
         user_prompt: str,
         tools: Any | None,
-        call_timeout: float = LLM_CALL_TIMEOUT,
         require_verification: bool = False,
+        progress=None,
     ) -> dict:
         """执行完整推理循环,返回最终二态判定 dict(不抛异常)。
 
@@ -88,43 +156,68 @@ class WatcherAgent:
         """
         self._attempts = []
         self._trace = []
+        self._llm_calls = []
+        self._tool_latency_ms = 0
+        self._tool_tasks = {}
         t0 = time.perf_counter()
-        deadline = time.monotonic() + max(0.1, float(call_timeout))
         messages: list[dict] = [{"role": "user", "content": user_prompt}]
         last_err = ""
         final_text = ""
+        parse_corrections = 0
 
         for iteration in range(1, MAX_ITERATIONS + 1):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0.2:
-                last_err = "agent_timeout"
-                break
-            # 收尾保护：剩余预算不足且已经做过至少一轮工具调查时，强制模型
-            # 不带工具直接输出终判 JSON，避免在长思考/长工具链里把预算烧光。
-            force_final = (
-                remaining < WATCHER_FINALIZATION_RESERVE_S
-                and iteration >= 2
-                and bool(self._attempts)
+            tools_for_call = (
+                None
+                if last_err in {"agent_parse_failure", "agent_invalid_decision"}
+                else tools
             )
-            tools_for_call = None if force_final else tools
-            if force_final:
-                self._trace.append({
-                    "iteration": iteration, "role": "force_final",
-                    "content": f"remaining={remaining:.1f}s，强制无工具终判",
-                })
-            per_call = min(call_timeout, remaining)
+            if progress is not None:
+                emitted = progress({"phase": "watcher_reasoning", "iteration": iteration})
+                if inspect.isawaitable(emitted):
+                    await emitted
 
+            llm_started = time.perf_counter()
+            call_metric = {
+                "iteration": iteration,
+                "phase": "investigate" if tools_for_call is not None else "finalize",
+            }
             try:
                 text, tool_calls = await self._call_llm_once(
-                    system_prompt, messages, tools_for_call, per_call,
+                    system_prompt, messages, tools_for_call,
                 )
+            except asyncio.CancelledError:
+                raise
             except asyncio.TimeoutError:
+                call_metric.update({
+                    "status": "timeout",
+                    "cause": "provider_timeout",
+                    "error_class": "TimeoutError",
+                    "latency_ms": int((time.perf_counter() - llm_started) * 1000),
+                })
+                self._llm_calls.append(call_metric)
                 last_err = "llm_timeout"
                 break
             except Exception as exc:
+                call_metric.update({
+                    "status": "error",
+                    "cause": _provider_error_category(exc),
+                    "error_class": type(exc).__name__[:80],
+                    "latency_ms": int((time.perf_counter() - llm_started) * 1000),
+                })
+                self._llm_calls.append(call_metric)
                 last_err = "llm_error"
                 _log_safe("watcher agent LLM 调用失败", repr(exc))
                 break
+            else:
+                call_metric.update({
+                    "status": "ok",
+                    "cause": "none",
+                    "error_class": "",
+                    "latency_ms": int((time.perf_counter() - llm_started) * 1000),
+                    "tool_calls": len(tool_calls),
+                    "has_text": bool(text),
+                })
+                self._llm_calls.append(call_metric)
 
             final_text = text or final_text
             self._trace.append({
@@ -132,6 +225,10 @@ class WatcherAgent:
                 "content": (text or "")[:500],
             })
             if not tool_calls:
+                if progress is not None:
+                    emitted = progress({"phase": "finalizing", "iteration": iteration})
+                    if inspect.isawaitable(emitted):
+                        await emitted
                 proposal = extract_first_json(text) if text else None
                 if proposal is not None:
                     if require_verification and not self._attempts:
@@ -139,11 +236,23 @@ class WatcherAgent:
                         # 不允许模型跳过验证直接放行。
                         last_err = "verification_required"
                         break
+                    decision = str(proposal.get("decision", "")).strip().lower()
+                    if decision not in {"allow", "deny"}:
+                        last_err = "agent_invalid_decision"
+                        if parse_corrections >= 1:
+                            break
+                        parse_corrections += 1
+                        messages.append({"role": "user", "content": (
+                            "你上一条 JSON 的 decision 不是 allow 或 deny。"
+                            "请只输出一个合法 JSON 对象，不要调用工具。"
+                        )})
+                        continue
                     latency = int((time.perf_counter() - t0) * 1000)
                     return self._finalize(proposal, latency)
                 last_err = "agent_parse_failure"
-                if iteration >= 2:
+                if parse_corrections >= 1:
                     break
+                parse_corrections += 1
                 messages.append({"role": "user", "content": (
                     "你上一条输出没有包含合法的判定 JSON。请只输出一个 JSON 对象,"
                     "字段必须与要求完全一致(decision 只能是 allow 或 deny)。"
@@ -166,7 +275,9 @@ class WatcherAgent:
                 "role": "assistant", "content": text or "",
                 "tool_calls": tool_calls,
             })
+            tool_started = time.perf_counter()
             results = await self._exec_tools(tools, tool_calls)
+            self._tool_latency_ms += int((time.perf_counter() - tool_started) * 1000)
             for tc, result in zip(tool_calls, results):
                 self._trace.append({
                     "iteration": iteration, "role": "tool_result",
@@ -177,7 +288,7 @@ class WatcherAgent:
                     "role": "tool", "tool_call_id": tc.get("id", ""), "content": result,
                 })
 
-        # 走到这里 = 超时 / 解析失败 / 轮次耗尽 → fail-close。
+        # 走到这里 = 调用错误 / 解析失败 / 轮次耗尽 → fail-close。
         failure = "iteration_exhausted"
         signals = ["watcher_agent_failed"]
         if "timeout" in last_err:
@@ -186,9 +297,13 @@ class WatcherAgent:
         elif "llm_error" in last_err:
             failure = "llm_error"
             signals.append("watcher_agent_llm_error")
-        elif "parse" in last_err:
+        elif "parse" in last_err or "invalid_decision" in last_err:
             failure = "parse_failure"
-            signals.append("watcher_agent_parse_failure")
+            signals.append(
+                "watcher_agent_invalid_decision"
+                if "invalid_decision" in last_err
+                else "watcher_agent_parse_failure"
+            )
         elif last_err == "verification_required":
             failure = "verification_required"
             signals.append("watcher_verification_required")
@@ -207,15 +322,19 @@ class WatcherAgent:
         system_prompt: str,
         messages: list[dict],
         tools: Any | None,
-        timeout: float,
     ) -> tuple[str, list[dict]]:
         """返回 (text, tool_calls);tool_calls 为 [{id,name,arguments:dict}] 方言无关列表。"""
-        return await asyncio.wait_for(
-            asyncio.to_thread(
-                self._watcher._call_agent_llm,  # type: ignore[attr-defined]
-                system_prompt, messages, tools, self._model, timeout,
-            ),
-            timeout=timeout,
+        model = self._model or "default"
+        safe_model = "".join(
+            char if char.isalnum() or char in "-_." else "-" for char in model
+        )
+        return await _run_sync_abandonable(
+            self._watcher._call_agent_llm,  # type: ignore[attr-defined]
+            system_prompt,
+            messages,
+            tools,
+            self._model,
+            thread_name=f"watcher-llm-{safe_model}"[:80],
         )
 
     async def _exec_tools(self, tools: Any | None, tool_calls: list[dict]) -> list[str]:
@@ -230,7 +349,16 @@ class WatcherAgent:
                     "[LLM 调用未返回工具结果: "
                     f"{args.get('detail', 'timeout') if isinstance(args, dict) else args}]"
                 )
-            return await tools.dispatch(name, args)
+            try:
+                cache_key = f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+            except (TypeError, ValueError):
+                cache_key = f"{name}:{args!r}"
+            existing = self._tool_tasks.get(cache_key)
+            if existing is not None:
+                return await existing
+            task = asyncio.create_task(tools.dispatch(name, args))
+            self._tool_tasks[cache_key] = task
+            return await task
 
         return list(await asyncio.gather(*[_one(tc) for tc in tool_calls]))
 

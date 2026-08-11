@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from time_budget import DECISION_TIMEOUT_MS, DecisionDeadline
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +19,7 @@ class ToolCallRequest:
     host_name: str
     agent_id: str
     timestamp: str
-    deadline: DecisionDeadline
+    lease_id: str
 
     @classmethod
     def from_pointer(cls, payload: Mapping[str, Any]) -> "ToolCallRequest":
@@ -49,8 +48,5 @@ class ToolCallRequest:
             timestamp=str(
                 payload.get("timestamp") or datetime.now(timezone.utc).isoformat()
             ),
-            deadline=DecisionDeadline.from_request(
-                payload.get("approvalTimeoutMs", DECISION_TIMEOUT_MS),
-                payload.get("deadlineAt"),
-            ),
+            lease_id=str(payload.get("leaseId") or ""),
         )

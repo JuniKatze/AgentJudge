@@ -44,12 +44,9 @@ from .cross_session import (
 )
 from engine.hidden_ascii import HiddenAsciiScanner
 from watcher.watcher import Watcher
-from time_budget import (
-    WATCHER_OFFLINE_BUDGET_S,
-)
 
 RELAY_TYPES = {
-    "approval_request", "approval_timeout", "approval_state_snapshot",
+    "approval_request", "approval_lease_expired", "approval_state_snapshot",
     "llm_input", "llm_output", "model_call_ended",
 }
 
@@ -170,6 +167,9 @@ class ApprovalPipeline:
         # 前端据「旧 version 不覆盖新状态」做乱序/回放防护。无 DB 额外往返——
         # 只缓存 _state_transition 已返回行里的 version。
         self._versions: dict[tuple[str, str], int] = {}
+        self._active_approvals: dict[tuple[str, str], asyncio.Task] = {}
+        self._progress_tasks: dict[tuple[str, str], asyncio.Task] = {}
+        self._progress_state: dict[tuple[str, str], dict] = {}
 
     async def _state_transition(self, host_id: str, tool_call_id: str,
                                 state: str, **fields) -> dict | None:
@@ -193,6 +193,91 @@ class ApprovalPipeline:
         """广播负载用的事件版本号；尚未持久化时省略该字段。"""
         version = self._versions.get((host_id, tool_call_id))
         return {"version": version} if version else {}
+
+    async def _update_approval_progress(
+        self, host_id: str, tool_call_id: str, update: dict | None = None,
+    ) -> None:
+        key = (host_id, tool_call_id)
+        state = self._progress_state.get(key)
+        if state is None:
+            return
+        state.update(update or {})
+        state["sequence"] += 1
+        state["elapsedMs"] = int((time.monotonic() - state["startedMono"]) * 1000)
+        if state.get("modelStartedMono") is not None:
+            state["modelElapsedMs"] = int(
+                (time.monotonic() - float(state["modelStartedMono"])) * 1000
+            )
+        state["lastHeartbeatAt"] = datetime.now(timezone.utc).isoformat()
+        payload = {
+            "type": "approval_progress",
+            "toolCallId": tool_call_id,
+            "hostId": host_id,
+            "leaseId": state["leaseId"],
+            "sequence": state["sequence"],
+            "phase": state.get("phase", "evaluating"),
+            "model": state.get("model", ""),
+            "iteration": int(state.get("iteration") or 0),
+            "elapsedMs": state["elapsedMs"],
+            "modelElapsedMs": int(state.get("modelElapsedMs") or 0),
+            "fallbackReason": state.get("fallbackReason", ""),
+            "lastHeartbeatAt": state["lastHeartbeatAt"],
+            **self._version_field(host_id, tool_call_id),
+        }
+        send = getattr(self._cluster, "send_to_host", None)
+        if send is not None:
+            try:
+                sent = send(host_id, payload)
+                if inspect.isawaitable(sent):
+                    await sent
+            except Exception as exc:
+                _log.info("approval progress transport unavailable: %r", exc)
+        try:
+            await self._broadcast(payload)
+        except Exception as exc:
+            _log.info("approval progress viewer broadcast failed: %r", exc)
+
+    async def _progress_heartbeat(self, host_id: str, tool_call_id: str) -> None:
+        while (host_id, tool_call_id) in self._progress_state:
+            try:
+                await self._update_approval_progress(host_id, tool_call_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                _log.info("approval progress heartbeat failed: %r", exc)
+            await asyncio.sleep(5)
+
+    async def _start_approval_progress(
+        self, host_id: str, tool_call_id: str, lease_id: str,
+    ) -> None:
+        key = (host_id, tool_call_id)
+        owner = asyncio.current_task()
+        if owner is None:
+            return
+        self._active_approvals[key] = owner
+        self._progress_state[key] = {
+            "leaseId": lease_id,
+            "sequence": 0,
+            "phase": "deterministic_checks",
+            "model": "",
+            "iteration": 0,
+            "modelElapsedMs": 0,
+            "fallbackReason": "",
+            "startedMono": time.monotonic(),
+        }
+        heartbeat = asyncio.create_task(self._progress_heartbeat(host_id, tool_call_id))
+        self._progress_tasks[key] = heartbeat
+
+        def cleanup(_task) -> None:
+            if self._active_approvals.get(key) is owner:
+                self._active_approvals.pop(key, None)
+                self._progress_state.pop(key, None)
+                progress_task = self._progress_tasks.pop(key, None)
+                if progress_task is not None:
+                    progress_task.cancel()
+
+        owner.add_done_callback(cleanup)
+        await asyncio.sleep(0)
 
     async def _reserve_call_identity(
         self, host_id: str, tool_call_id: str, context: dict, request_event: dict,
@@ -352,6 +437,13 @@ class ApprovalPipeline:
                 "watcherDecision": watcher_action,
                 "policyAdjusted": decision.adjusted,
             },
+            "watcherDiagnosis": watcher_result.get("watcher_diagnosis") or {},
+            "modelAttempts": [{
+                "model": str(item.get("model") or ""),
+                "elapsedMs": int(item.get("latency_ms") or 0),
+                "status": str(item.get("status") or ""),
+                "reason": str(item.get("cause") or ""),
+            } for item in watcher_result.get("watcher_attempt_details") or []],
             "guardHits": precontext.guard_hit_count(),
             "durationMs": self._elapsed_ms(context),
             "deliveryAcknowledged": bool(receipt.get("acknowledged")),
@@ -481,6 +573,50 @@ class ApprovalPipeline:
             _log.info(f" audit record failed: {e!r}")
             return False
 
+    async def _commit_guard_denial(
+        self,
+        context: dict,
+        *,
+        reason: str,
+        decided_by: str,
+        severity: str,
+        rule_hit: str | None = None,
+        event_extra: dict | None = None,
+    ) -> None:
+        """Deliver, publish and audit one deterministic guard rejection."""
+        host_id = context["host_id"]
+        tool_call_id = context["tool_call_id"]
+        receipt = await self._deliver_decision(
+            host_id, tool_call_id, "deny", reason,
+        )
+        await self._broadcast({
+            "type": "approval_resolved",
+            "toolCallId": tool_call_id,
+            "decision": "deny",
+            "hostId": host_id,
+            "reason": reason,
+            "auto": True,
+            "decidedBy": decided_by,
+            "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+            "deliveryApplied": bool(receipt.get("applied")),
+            "deliveryReason": str(receipt.get("reason") or ""),
+            "durationMs": self._elapsed_ms(context),
+            **(event_extra or {}),
+            **self._version_field(host_id, tool_call_id),
+        })
+        await self._audit_record({
+            **context,
+            "rule_hit": rule_hit,
+            "watcher_decision": None,
+            "severity": severity,
+            "confidence": None,
+            "watcher_reason": None,
+            "watcher_reasoning": None,
+            "final_action": "deny",
+            "final_reason": reason,
+            "decided_by": decided_by,
+        })
+
     async def _deliver_decision(
         self, host_id: str, tool_call_id: str, action: str, reason: str,
         decision_id: str = "", actor: str = "",
@@ -580,9 +716,10 @@ class ApprovalPipeline:
         if mtype == "approval_request":
             await self._handle_approval_request(host_id, data)
             return
-        if mtype == "approval_timeout":
-            await self.resolve_pointer_timeout(host_id, data.get("toolCallId") or "",
-                                               data.get("reason") or "")
+        if mtype == "approval_lease_expired":
+            await self.resolve_pointer_lease_expired(
+                host_id, data.get("toolCallId") or "", data.get("reason") or ""
+            )
             return
 
         raw_eff = self._resolve(host_id)
@@ -734,7 +871,7 @@ class ApprovalPipeline:
                     decision_id = backend_decision_id
                 else:
                     # Backend 断开期间没有任何权威裁决:接受 Pointer 终态
-                    # (Pointer 端 fail-closed 语义仍由自身 timeout/拒绝兜底)。
+                    # (Pointer 端 fail-closed 语义仍由自身租约失效/拒绝兜底)。
                     outcome, reason = pointer_outcome, str(
                         terminal.get("reason") or "Pointer 已在 Backend 断开期间完成裁决"
                     )
@@ -770,6 +907,17 @@ class ApprovalPipeline:
                 )
                 continue
 
+            if pending and (host_id, tool_call_id) in self._active_approvals:
+                progress = self._progress_state.get((host_id, tool_call_id))
+                if progress is not None and pending.get("leaseId"):
+                    progress["leaseId"] = str(pending["leaseId"])
+                    progress["sequence"] = max(
+                        int(progress.get("sequence") or 0),
+                        int(pending.get("leaseSequence") or 0),
+                    )
+                await self._update_approval_progress(host_id, tool_call_id)
+                continue
+
             reason = "Backend 重启后无法在 Pointer 找到有效审批 — fail-closed 自动拒绝"
             if pending:
                 await self._deliver_decision(host_id, tool_call_id, "deny", reason)
@@ -789,6 +937,9 @@ class ApprovalPipeline:
         # Pointer must never retain a call for which the authoritative backend
         # has no durable context. Close such an orphan fail-closed.
         for tool_call_id in pointer_pending.keys() - durable_ids:
+            if (host_id, tool_call_id) in self._active_approvals:
+                await self._update_approval_progress(host_id, tool_call_id)
+                continue
             await self._deliver_decision(
                 host_id, tool_call_id, "deny",
                 "Pointer 存在未登记审批 — fail-closed 自动拒绝",
@@ -804,7 +955,8 @@ class ApprovalPipeline:
             _log.warning("approval_request without toolCallId rejected for host %s", host_id[:8])
             return
         tool_call_id = request.tool_call_id
-        deadline = request.deadline
+        lease_id = request.lease_id
+        await self._start_approval_progress(host_id, tool_call_id, lease_id)
         # 地基:approval_request 通常只带 runId，用 SessionResolver 还原真实会话键，
         # 让跨步污点/合约/审计在整段对话(而非单个 run)上保持一致。
         run_id = request.run_id
@@ -836,8 +988,7 @@ class ApprovalPipeline:
             "run_id": run_id, "tool_call_id": tool_call_id,
             "session_source": session_source,
             "session_reliable": resolution.reliable and bool(resolution.session_id),
-            "_t0": t0, "_deadline": deadline,
-            "approval_timeout_ms": deadline.effective_timeout_ms,
+            "_t0": t0, "lease_id": lease_id,
         }
 
         # 1) Show card immediately — viewers see the tool call without waiting.
@@ -948,27 +1099,9 @@ class ApprovalPipeline:
         if hidden is not None:
             reason = f"[隐写拦截] 检测到不可见 Unicode 注入: {hidden[:200]}"
             _log.info(f" HiddenAscii deny {tool_call_id[:8]}: {hidden[:60]!r}")
-            receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
-            await self._broadcast({
-                "type": "approval_resolved",
-                "toolCallId": tool_call_id,
-                "decision": "deny",
-                "hostId": host_id,
-                "reason": reason,
-                "auto": True,
-                "decidedBy": "scanner",
-                "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                "deliveryApplied": bool(receipt.get("applied")),
-                "deliveryReason": str(receipt.get("reason") or ""),
-                "durationMs": self._elapsed_ms(actx),
-                **self._version_field(host_id, tool_call_id),
-            })
-            await self._audit_record({
-                **actx, "rule_hit": None,
-                "watcher_decision": None, "severity": "critical", "confidence": None,
-                "watcher_reason": None, "final_action": "deny", "final_reason": reason,
-                "decided_by": "scanner",
-            })
+            await self._commit_guard_denial(
+                actx, reason=reason, decided_by="scanner", severity="critical",
+            )
             return
 
         # 2) RulesEngine — deterministic pre-filter. A hit denies outright,
@@ -1026,31 +1159,17 @@ class ApprovalPipeline:
                 self._denied_resources.remember(
                     session_id, tool_name, args, hit.rule_id, hit.reason,
                 )
-                receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
-                await self._broadcast({
-                    "type": "approval_resolved",
-                    "toolCallId": tool_call_id,
-                    "decision": "deny",
-                    "hostId": host_id,
-                    "reason": reason,
-                    "auto": True,
-                    "decidedBy": "rules",
-                    "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                    "deliveryApplied": bool(receipt.get("applied")),
-                    "deliveryReason": str(receipt.get("reason") or ""),
-                    "durationMs": self._elapsed_ms(actx),
-                    "rule": {
+                await self._commit_guard_denial(
+                    actx,
+                    reason=reason,
+                    decided_by="rules",
+                    severity=hit.severity,
+                    rule_hit=hit.rule_id,
+                    event_extra={"rule": {
                         "id": hit.rule_id, "pattern": hit.pattern,
                         "source": hit.source, "version": hit.version,
-                    },
-                    **self._version_field(host_id, tool_call_id),
-                })
-                await self._audit_record({
-                    **actx, "rule_hit": hit.rule_id,
-                    "watcher_decision": None, "severity": hit.severity, "confidence": None,
-                    "watcher_reason": None, "final_action": "deny", "final_reason": reason,
-                    "decided_by": "rules",
-                })
+                    }},
+                )
                 return
 
         # 2.3) ContractGuard — AgentJudge 运行时合约检查（permission + obligation）。
@@ -1071,27 +1190,13 @@ class ApprovalPipeline:
                     await self._emit_skill_violation(host_id, tool_call_id, ghit)
                     if ghit.action == "deny":
                         reason = f"[Skill契约] {ghit.reason}"
-                        receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
-                        await self._broadcast({
-                            "type": "approval_resolved",
-                            "toolCallId": tool_call_id,
-                            "decision": "deny",
-                            "hostId": host_id,
-                            "reason": reason,
-                            "auto": True,
-                            "decidedBy": "contract",
-                            "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                            "deliveryApplied": bool(receipt.get("applied")),
-                            "deliveryReason": str(receipt.get("reason") or ""),
-                            "durationMs": self._elapsed_ms(actx),
-                            **self._version_field(host_id, tool_call_id),
-                        })
-                        await self._audit_record({
-                            **actx, "rule_hit": ghit.rule,
-                            "watcher_decision": None, "severity": "high", "confidence": None,
-                            "watcher_reason": None, "final_action": "deny", "final_reason": reason,
-                            "decided_by": "contract",
-                        })
+                        await self._commit_guard_denial(
+                            actx,
+                            reason=reason,
+                            decided_by="contract",
+                            severity="high",
+                            rule_hit=ghit.rule,
+                        )
                         return
                     else:  # inspect → 作为证据交给 Watcher。
                         precontext.contract_inspect_hits.append({
@@ -1123,22 +1228,13 @@ class ApprovalPipeline:
                                                bool(actx.get("session_reliable", True)), ts)
             if dlp_hit.action == "deny":
                 _log.info(f" DLP deny {tool_call_id[:8]}: {dlp_hit.reason}")
-                receipt = await self._deliver_decision(host_id, tool_call_id, "deny", reason)
-                await self._broadcast({
-                    "type": "approval_resolved", "toolCallId": tool_call_id, "decision": "deny",
-                    "hostId": host_id, "reason": reason, "auto": True, "decidedBy": "dataflow",
-                    "deliveryAcknowledged": bool(receipt.get("acknowledged")),
-                    "deliveryApplied": bool(receipt.get("applied")),
-                    "deliveryReason": str(receipt.get("reason") or ""),
-                    "durationMs": self._elapsed_ms(actx),
-                    **self._version_field(host_id, tool_call_id),
-                })
-                await self._audit_record({
-                    **actx, "rule_hit": dlp_hit.rule or None, "watcher_decision": None,
-                    "severity": dlp_hit.severity, "confidence": None, "watcher_reason": None,
-                    "watcher_reasoning": None, "final_action": "deny", "final_reason": reason,
-                    "decided_by": "dataflow",
-                })
+                await self._commit_guard_denial(
+                    actx,
+                    reason=reason,
+                    decided_by="dataflow",
+                    severity=dlp_hit.severity,
+                    rule_hit=dlp_hit.rule or None,
+                )
                 return
             _log.info(f" DLP inspect {tool_call_id[:8]}: {dlp_hit.reason} → PreContext")
             precontext.dataflow_inspect_hits.append({
@@ -1201,48 +1297,32 @@ class ApprovalPipeline:
                     tool_call_id[:8], mem_entry.get("session_id", "")[:8],
                 )
 
-        # Pointer owns the terminal deadline. Watcher consumes the remaining
-        # work budget; there is no second configurable timeout to drift from it.
         wcfg = eff.get("watcher", {})
-        watcher_budget = deadline.work_budget()
-        if watcher_budget <= 0.1:
-            self._record_timeout("watcher_deadline_budget", tool_call_id)
-            llm_result = {
-                "decision": FAIL_SAFE_DECISION,
-                "reason": "审批剩余时间不足以调用 Watcher —— 安全回退阻断",
-                "reasoning": "Pointer 的自动研判截止时间优先，已保留回传裁决的时间。",
-                "severity": "medium",
-                "confidence": 0.0,
-                "signals": ["watcher_deadline_budget"],
-                "review_priority": "critical",
-                "watcher_failure": "deadline_budget",
-            }
-        else:
-            watcher_tools = (
-                WatcherTools(
-                    rules=self._rules,
-                    contract_guard=self._contract_guard,
-                    dlp=self._dlp,
-                    history=self._history,
-                    active_contracts=self._active_contracts,
-                    cross_session=self._cross_session,
-                ).bind(
-                    session_id, host_id, tool_name, args, intent, eff, tool_call_id,
-                )
+        watcher_tools = (
+            WatcherTools(
+                rules=self._rules,
+                contract_guard=self._contract_guard,
+                dlp=self._dlp,
+                history=self._history,
+                active_contracts=self._active_contracts,
+                cross_session=self._cross_session,
+            ).bind(
+                session_id, host_id, tool_name, args, intent, eff, tool_call_id,
             )
-            llm_result = await self._watcher.evaluate(
-                session_id=session_id,
-                tool_name=tool_name,
-                args=args,
-                intent=intent,
-                model=(wcfg.get("model") or None),
-                enabled=bool(wcfg.get("enabled", True)),
-                timeout=watcher_budget,
-                precontext=precontext,
-                tools=watcher_tools,
-            )
-        if llm_result.get("watcher_failure") == "timeout":
-            self._record_timeout("watcher_timeout", tool_call_id)
+        )
+        llm_result = await self._watcher.evaluate(
+            session_id=session_id,
+            tool_name=tool_name,
+            args=args,
+            intent=intent,
+            model=(wcfg.get("model") or None),
+            enabled=bool(wcfg.get("enabled", True)),
+            precontext=precontext,
+            tools=watcher_tools,
+            progress=lambda update: self._update_approval_progress(
+                host_id, tool_call_id, update
+            ),
+        )
 
         llm_decision = llm_result.get("decision", FAIL_SAFE_DECISION)
         llm_reason = llm_result.get("reason", "")
@@ -1462,7 +1542,6 @@ class ApprovalPipeline:
                 "detail": {"note": "试运行未包含 Watcher 研判"},
             })
         else:
-            timeout = WATCHER_OFFLINE_BUDGET_S
             # 试运行与生产路径对齐：待深检命中收集进 PreContext，
             # 并注入调查工具,让 agent 试运行结果与真实链路可比。
             trial_precontext = PreContext()
@@ -1511,7 +1590,6 @@ class ApprovalPipeline:
                 session_id, tool_name, params, intent,
                 model=(wcfg.get("model") or None),
                 enabled=bool(wcfg.get("enabled", True)),
-                timeout=timeout,
                 precontext=trial_precontext,
                 tools=trial_tools,
             )
@@ -1620,24 +1698,21 @@ class ApprovalPipeline:
             "self_learning": self_learning,
         }
 
-    async def resolve_pointer_timeout(self, host_id: str, tool_call_id: str,
-                                      reason: str = "") -> bool:
-        """Mirror Pointer's terminal timeout into backend/UI state.
-
-        Pointer is the enforcement boundary and may time out while watcher is
-        still evaluating.  Once that happens the operation can no longer be
-        approved, so record the same fail-closed result without sending a
-        redundant decision back.
-        """
+    async def resolve_pointer_lease_expired(self, host_id: str, tool_call_id: str,
+                                           reason: str = "") -> bool:
+        """Mirror a lost Backend liveness lease into backend/UI state."""
         if not tool_call_id:
             return False
-        self._record_timeout("pointer_timeout", tool_call_id)
-        final_reason = reason or "Watcher 未在时限内完成研判 — fail-closed 自动拒绝"
+        key = (host_id, tool_call_id)
+        task = self._active_approvals.get(key)
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+        final_reason = reason or "Backend 保活中断 — fail-closed 自动拒绝"
         if host_id:
             await self._state_transition(
                 host_id, tool_call_id, ApprovalState.CLOSED, outcome="deny",
-                actor="pointer_timeout", reason=final_reason,
-                delivery_status="pointer_timeout",
+                actor="pointer_lease_expired", reason=final_reason,
+                delivery_status="pointer_lease_expired",
             )
         await self._broadcast({
             "type": "approval_resolved",
@@ -1646,7 +1721,31 @@ class ApprovalPipeline:
             "hostId": host_id,
             "reason": final_reason,
             "auto": True,
-            "decidedBy": "pointer_timeout",
+            "decidedBy": "pointer_lease_expired",
+            **self._version_field(host_id, tool_call_id),
+        })
+        return True
+
+    async def cancel_approval(self, host_id: str, tool_call_id: str,
+                              reason: str = "") -> bool:
+        key = (host_id, tool_call_id)
+        state = self._progress_state.get(key)
+        task = self._active_approvals.get(key)
+        if state is None or task is None or task.done():
+            return False
+        final_reason = reason or "用户取消了 Watcher 研判"
+        receipt = await self._deliver_decision(
+            host_id, tool_call_id, "deny", final_reason,
+            decision_id=str(uuid.uuid4()), actor="user_cancel",
+        )
+        task.cancel()
+        await self._broadcast({
+            "type": "approval_resolved", "toolCallId": tool_call_id,
+            "hostId": host_id, "decision": "deny", "reason": final_reason,
+            "auto": False, "decidedBy": "user_cancel",
+            "deliveryAcknowledged": bool(receipt.get("acknowledged")),
+            "deliveryApplied": bool(receipt.get("applied")),
+            "deliveryReason": str(receipt.get("reason") or ""),
             **self._version_field(host_id, tool_call_id),
         })
         return True

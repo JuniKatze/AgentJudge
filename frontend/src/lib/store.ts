@@ -62,6 +62,18 @@ export interface ToolEvent {
   escalated?: boolean
   reviewedBy?: string
   receivedAt?: number
+  progress?: {
+    sequence: number
+    phase: string
+    model: string
+    iteration: number
+    elapsedMs: number
+    modelElapsedMs: number
+    fallbackReason?: string
+    lastHeartbeatAt: string
+  }
+  modelAttempts?: Array<{ model: string; elapsedMs: number; status?: string; reason?: string }>
+  watcherDiagnosis?: { category?: string; summary?: string; queue_ms?: number }
   violation?: { kind: string; rule: string; skill: string; reason: string; evidence: string; action: string }
   createdAt: number
 }
@@ -192,7 +204,39 @@ export function reduce(state: EventState, msg: WsMessage): EventState {
             : msg.watcherDecision
               ? { ...it.analysis, decision: it.analysis?.decision || msg.watcherDecision, watcherDecision: msg.watcherDecision, reviewPriority: msg.reviewPriority ?? it.analysis?.reviewPriority }
               : it.analysis
-          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, reviewPriority: msg.reviewPriority ?? it.reviewPriority, guardHits: msg.guardHits ?? it.guardHits, rule: msg.rule || it.rule, analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason }
+          return { ...it, version: msg.version ?? it.version, status: 'resolved', decision: msg.decision, decisionReason: msg.reason, decidedBy: msg.decidedBy, auto: msg.auto, adjusted: msg.adjusted, reviewPriority: msg.reviewPriority ?? it.reviewPriority, guardHits: msg.guardHits ?? it.guardHits, rule: msg.rule || it.rule, analysis, durationMs: msg.durationMs ?? Math.max(0, Date.now() - (it.receivedAt ?? Date.now())), deliveryAcknowledged: msg.deliveryAcknowledged, deliveryApplied: msg.deliveryApplied, deliveryReason: msg.deliveryReason, watcherDiagnosis: msg.watcherDiagnosis ?? it.watcherDiagnosis, modelAttempts: msg.modelAttempts?.length ? msg.modelAttempts : it.modelAttempts }
+        }),
+      }
+
+    case 'approval_progress':
+      return {
+        ...state,
+        items: state.items.map((it) => {
+          if (it.kind !== 'tool' || it.toolCallId !== msg.toolCallId || it.status === 'resolved') return it
+          if (isStale(msg.type, msg.toolCallId, it.version, msg.version)) return it
+          if (it.progress && msg.sequence <= it.progress.sequence) return it
+          const attempts = [...(it.modelAttempts || [])]
+          if (msg.model) {
+            const existing = attempts.findIndex((attempt) => attempt.model === msg.model)
+            const next = { model: msg.model, elapsedMs: msg.modelElapsedMs, reason: msg.fallbackReason || undefined }
+            if (existing >= 0) attempts[existing] = { ...attempts[existing], ...next }
+            else attempts.push(next)
+          }
+          return {
+            ...it,
+            version: msg.version ?? it.version,
+            progress: {
+              sequence: msg.sequence,
+              phase: msg.phase,
+              model: msg.model,
+              iteration: msg.iteration,
+              elapsedMs: msg.elapsedMs,
+              modelElapsedMs: msg.modelElapsedMs,
+              fallbackReason: msg.fallbackReason,
+              lastHeartbeatAt: msg.lastHeartbeatAt,
+            },
+            modelAttempts: attempts,
+          }
         }),
       }
 

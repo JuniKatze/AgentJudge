@@ -9,10 +9,6 @@ export type ClientOptions = {
  */
 export type ActiveRuleBrief = {
     /**
-     * Action
-     */
-    action?: string | null;
-    /**
      * Id
      */
     id?: string;
@@ -20,6 +16,10 @@ export type ActiveRuleBrief = {
      * Pattern
      */
     pattern?: string;
+    /**
+     * Action
+     */
+    action?: string | null;
     /**
      * Source
      */
@@ -38,14 +38,6 @@ export type ActiveRuleBrief = {
  */
 export type AgentTraceStep = {
     /**
-     * Content
-     */
-    content?: string;
-    /**
-     * Detail
-     */
-    detail?: unknown;
-    /**
      * Iteration
      */
     iteration?: number;
@@ -53,6 +45,14 @@ export type AgentTraceStep = {
      * Role
      */
     role?: string;
+    /**
+     * Content
+     */
+    content?: string;
+    /**
+     * Detail
+     */
+    detail?: unknown;
     [key: string]: unknown;
 };
 
@@ -72,9 +72,17 @@ export type AlertListView = {
  */
 export type AlertRow = {
     /**
-     * Detail
+     * Id
      */
-    detail?: string | null;
+    id: number;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    /**
+     * Session Id
+     */
+    session_id?: string | null;
     /**
      * Host Id
      */
@@ -84,25 +92,17 @@ export type AlertRow = {
      */
     host_name?: string | null;
     /**
-     * Id
+     * Source
      */
-    id: number;
+    source?: string | null;
     /**
      * Kind
      */
     kind?: string | null;
     /**
-     * Session Id
+     * Detail
      */
-    session_id?: string | null;
-    /**
-     * Source
-     */
-    source?: string | null;
-    /**
-     * Ts
-     */
-    ts?: string | null;
+    detail?: string | null;
     [key: string]: unknown;
 };
 
@@ -111,9 +111,9 @@ export type AlertRow = {
  */
 export type AnalysisView = {
     /**
-     * Capability Count
+     * Mode
      */
-    capability_count?: number | null;
+    mode?: string | null;
     /**
      * File Count
      */
@@ -127,9 +127,20 @@ export type AnalysisView = {
      */
     implementation_files?: Array<string> | null;
     /**
-     * Mode
+     * Capability Count
      */
-    mode?: string | null;
+    capability_count?: number | null;
+    [key: string]: unknown;
+};
+
+/**
+ * ApprovalCancelView
+ */
+export type ApprovalCancelView = {
+    /**
+     * Ok
+     */
+    ok: boolean;
     [key: string]: unknown;
 };
 
@@ -168,35 +179,35 @@ export type ApprovalListView = {
  */
 export type ApprovalRow = {
     /**
-     * Created At
+     * Tool Call Id
      */
-    created_at?: string | null;
+    tool_call_id: string;
     /**
      * Host Id
      */
     host_id: string;
     /**
+     * State
+     */
+    state: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    /**
      * Ledger Id
      */
     ledger_id?: number | null;
+    /**
+     * Created At
+     */
+    created_at?: string | null;
     /**
      * Request Event
      */
     request_event?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * State
-     */
-    state: string;
-    /**
-     * Tool Call Id
-     */
-    tool_call_id: string;
-    /**
-     * Version
-     */
-    version?: number | null;
     [key: string]: unknown;
 };
 
@@ -205,21 +216,57 @@ export type ApprovalRow = {
  */
 export type AuditCall = {
     /**
+     * Id
+     */
+    id: number;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    /**
+     * Host Id
+     */
+    host_id?: string | null;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    /**
+     * Tool Name
+     */
+    tool_name?: string;
+    /**
      * Args
      */
     args?: string | null;
+    /**
+     * Rule Hit
+     */
+    rule_hit?: string | null;
+    /**
+     * Watcher Decision
+     */
+    watcher_decision?: string | null;
+    /**
+     * Severity
+     */
+    severity?: string | null;
     /**
      * Confidence
      */
     confidence?: number | null;
     /**
-     * Config Version
+     * Watcher Reason
      */
-    config_version?: string | null;
+    watcher_reason?: string | null;
     /**
-     * Decided By
+     * Watcher Reasoning
      */
-    decided_by?: string | null;
+    watcher_reasoning?: string | null;
     /**
      * Final Action
      */
@@ -229,6 +276,14 @@ export type AuditCall = {
      */
     final_reason?: string | null;
     /**
+     * Decided By
+     */
+    decided_by?: string | null;
+    /**
+     * Session Source
+     */
+    session_source?: string | null;
+    /**
      * Gate Latency Ms
      */
     gate_latency_ms?: number | null;
@@ -237,57 +292,13 @@ export type AuditCall = {
      */
     group_id?: string | null;
     /**
-     * Host Id
+     * Config Version
      */
-    host_id?: string | null;
-    /**
-     * Host Name
-     */
-    host_name?: string | null;
-    /**
-     * Id
-     */
-    id: number;
+    config_version?: string | null;
     /**
      * Review Priority
      */
     review_priority?: string | null;
-    /**
-     * Rule Hit
-     */
-    rule_hit?: string | null;
-    /**
-     * Session Id
-     */
-    session_id: string;
-    /**
-     * Session Source
-     */
-    session_source?: string | null;
-    /**
-     * Severity
-     */
-    severity?: string | null;
-    /**
-     * Tool Name
-     */
-    tool_name?: string;
-    /**
-     * Ts
-     */
-    ts?: string | null;
-    /**
-     * Watcher Decision
-     */
-    watcher_decision?: string | null;
-    /**
-     * Watcher Reason
-     */
-    watcher_reason?: string | null;
-    /**
-     * Watcher Reasoning
-     */
-    watcher_reasoning?: string | null;
     [key: string]: unknown;
 };
 
@@ -296,25 +307,9 @@ export type AuditCall = {
  */
 export type AuditSessionSummary = {
     /**
-     * Agent Id
+     * Session Id
      */
-    agent_id?: string | null;
-    /**
-     * Allowed
-     */
-    allowed: number;
-    /**
-     * Denied
-     */
-    denied: number;
-    /**
-     * Ended At
-     */
-    ended_at?: string | null;
-    /**
-     * Escalated
-     */
-    escalated: number;
+    session_id: string;
     /**
      * Host Id
      */
@@ -324,21 +319,37 @@ export type AuditSessionSummary = {
      */
     host_name?: string | null;
     /**
-     * Session Id
+     * Agent Id
      */
-    session_id: string;
-    /**
-     * Started At
-     */
-    started_at?: string | null;
+    agent_id?: string | null;
     /**
      * System Prompt
      */
     system_prompt?: string | null;
     /**
+     * Started At
+     */
+    started_at?: string | null;
+    /**
+     * Ended At
+     */
+    ended_at?: string | null;
+    /**
      * Tool Total
      */
     tool_total: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Allowed
+     */
+    allowed: number;
+    /**
+     * Escalated
+     */
+    escalated: number;
     [key: string]: unknown;
 };
 
@@ -347,13 +358,13 @@ export type AuditSessionSummary = {
  */
 export type AuthStatusView = {
     /**
-     * Authenticated
-     */
-    authenticated: boolean;
-    /**
      * Initialized
      */
     initialized: boolean;
+    /**
+     * Authenticated
+     */
+    authenticated: boolean;
     user?: UserView | null;
     [key: string]: unknown;
 };
@@ -374,6 +385,22 @@ export type BlockListView = {
  */
 export type BlockRow = {
     /**
+     * Id
+     */
+    id: number;
+    /**
+     * Ts
+     */
+    ts?: string | null;
+    /**
+     * Tool Name
+     */
+    tool_name?: string;
+    /**
+     * Host Name
+     */
+    host_name?: string | null;
+    /**
      * Decided By
      */
     decided_by?: string | null;
@@ -386,13 +413,9 @@ export type BlockRow = {
      */
     final_reason?: string | null;
     /**
-     * Host Name
+     * Severity
      */
-    host_name?: string | null;
-    /**
-     * Id
-     */
-    id: number;
+    severity?: string | null;
     /**
      * Rule Hit
      */
@@ -401,18 +424,6 @@ export type BlockRow = {
      * Session Id
      */
     session_id?: string | null;
-    /**
-     * Severity
-     */
-    severity?: string | null;
-    /**
-     * Tool Name
-     */
-    tool_name?: string;
-    /**
-     * Ts
-     */
-    ts?: string | null;
     [key: string]: unknown;
 };
 
@@ -420,11 +431,11 @@ export type BlockRow = {
  * CanDiff
  */
 export type CanDiff = {
-    exec: ValueDiff;
+    tools: StringListDiff;
     fs_read: StringListDiff;
     fs_write: StringListDiff;
     net: StringListDiff;
-    tools: StringListDiff;
+    exec: ValueDiff;
     [key: string]: unknown;
 };
 
@@ -433,9 +444,9 @@ export type CanDiff = {
  */
 export type CanView = {
     /**
-     * Exec
+     * Tools
      */
-    exec?: boolean;
+    tools?: Array<string>;
     /**
      * Fs Read
      */
@@ -449,9 +460,9 @@ export type CanView = {
      */
     net?: Array<string>;
     /**
-     * Tools
+     * Exec
      */
-    tools?: Array<string>;
+    exec?: boolean;
     [key: string]: unknown;
 };
 
@@ -459,12 +470,12 @@ export type CanView = {
  * CannotChange
  */
 export type CannotChange = {
-    after: CannotItem;
-    before: CannotItem;
     /**
      * Key
      */
     key: unknown;
+    before: CannotItem;
+    after: CannotItem;
     [key: string]: unknown;
 };
 
@@ -473,13 +484,13 @@ export type CannotChange = {
  */
 export type CannotItem = {
     /**
-     * Action
-     */
-    action: string;
-    /**
      * Rule
      */
     rule: string;
+    /**
+     * Action
+     */
+    action: string;
     /**
      * Verifiability
      */
@@ -496,13 +507,13 @@ export type CannotKeyed = {
      */
     added: Array<CannotItem>;
     /**
-     * Changed
-     */
-    changed: Array<CannotChange>;
-    /**
      * Removed
      */
     removed: Array<CannotItem>;
+    /**
+     * Changed
+     */
+    changed: Array<CannotChange>;
     [key: string]: unknown;
 };
 
@@ -511,8 +522,8 @@ export type CannotKeyed = {
  */
 export type ContractsDiff = {
     can: CanDiff;
-    cannot: CannotKeyed;
     must: MustKeyed;
+    cannot: CannotKeyed;
     [key: string]: unknown;
 };
 
@@ -535,25 +546,25 @@ export type CredentialView = {
      */
     configured: boolean;
     /**
+     * Status
+     */
+    status: 'active' | 'revoked' | 'missing';
+    /**
      * Lastfour
      */
     lastFour: string;
     /**
-     * Name
+     * Version
      */
-    name?: string | null;
-    /**
-     * Status
-     */
-    status: 'active' | 'revoked' | 'missing';
+    version: number;
     /**
      * Updatedat
      */
     updatedAt: string;
     /**
-     * Version
+     * Name
      */
-    version: number;
+    name?: string | null;
 };
 
 /**
@@ -572,70 +583,75 @@ export type DeploymentListView = {
  */
 export type DiagnosticsEntry = {
     /**
-     * Attempted Models
-     */
-    attempted_models: Array<string>;
-    /**
-     * Budget Ms
-     */
-    budget_ms: number;
-    /**
-     * Confidence
-     */
-    confidence: number;
-    /**
-     * Decision
-     */
-    decision: string;
-    /**
-     * Degradation
-     */
-    degradation: string;
-    /**
-     * Error
-     */
-    error: string;
-    /**
      * Id
      */
     id: string;
     /**
-     * Latency Ms
+     * Ts
      */
-    latency_ms: number | null;
-    /**
-     * Model
-     */
-    model: string;
-    /**
-     * Outcome
-     */
-    outcome: string;
-    /**
-     * Reason
-     */
-    reason: string;
-    sent?: SentSummary | null;
+    ts: string;
     /**
      * Session Id
      */
     session_id: string;
     /**
+     * Tool Name
+     */
+    tool_name: string;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Attempted Models
+     */
+    attempted_models: Array<string>;
+    /**
+     * Attempts
+     */
+    attempts?: Array<ModelAttemptMetric>;
+    /**
+     * Latency Ms
+     */
+    latency_ms: number | null;
+    /**
+     * Queue Ms
+     */
+    queue_ms?: number;
+    /**
+     * Outcome
+     */
+    outcome: string;
+    /**
+     * Degradation
+     */
+    degradation: string;
+    /**
+     * Decision
+     */
+    decision: string;
+    /**
      * Severity
      */
     severity: string;
+    /**
+     * Confidence
+     */
+    confidence: number;
     /**
      * Signals
      */
     signals: Array<string>;
     /**
-     * Tool Name
+     * Reason
      */
-    tool_name: string;
+    reason: string;
     /**
-     * Ts
+     * Error
      */
-    ts: string;
+    error: string;
+    diagnosis?: WatcherDiagnosis | null;
+    sent?: SentSummary | null;
     [key: string]: unknown;
 };
 
@@ -644,13 +660,13 @@ export type DiagnosticsEntry = {
  */
 export type DiagnosticsView = {
     /**
-     * Count
-     */
-    count: number;
-    /**
      * Entries
      */
     entries: Array<DiagnosticsEntry>;
+    /**
+     * Count
+     */
+    count: number;
     [key: string]: unknown;
 };
 
@@ -658,12 +674,12 @@ export type DiagnosticsView = {
  * DicvChange
  */
 export type DicvChange = {
-    after: SkillDicvItem;
-    before: SkillDicvItem;
     /**
      * Key
      */
     key: unknown;
+    before: SkillDicvItem;
+    after: SkillDicvItem;
     [key: string]: unknown;
 };
 
@@ -672,8 +688,8 @@ export type DicvChange = {
  */
 export type DicvDiff = {
     decl_vs_impl: ValueDiff;
-    injection_alert: ValueDiff;
     intent_grade: ValueDiff;
+    injection_alert: ValueDiff;
     items: DicvKeyed;
     [key: string]: unknown;
 };
@@ -687,13 +703,13 @@ export type DicvKeyed = {
      */
     added: Array<SkillDicvItem>;
     /**
-     * Changed
-     */
-    changed: Array<DicvChange>;
-    /**
      * Removed
      */
     removed: Array<SkillDicvItem>;
+    /**
+     * Changed
+     */
+    changed: Array<DicvChange>;
     [key: string]: unknown;
 };
 
@@ -734,14 +750,6 @@ export type EmailPatch = {
      */
     enabled?: boolean | null;
     /**
-     * From
-     */
-    from?: string | null;
-    /**
-     * Password
-     */
-    password?: string | null;
-    /**
      * Smtphost
      */
     smtpHost?: string | null;
@@ -750,17 +758,25 @@ export type EmailPatch = {
      */
     smtpPort?: number | null;
     /**
-     * To
+     * Username
      */
-    to?: Array<string> | null;
+    username?: string | null;
+    /**
+     * Password
+     */
+    password?: string | null;
     /**
      * Usetls
      */
     useTls?: boolean | null;
     /**
-     * Username
+     * From
      */
-    username?: string | null;
+    from?: string | null;
+    /**
+     * To
+     */
+    to?: Array<string> | null;
 };
 
 /**
@@ -772,14 +788,6 @@ export type EmailView = {
      */
     enabled: boolean;
     /**
-     * From
-     */
-    from: string;
-    /**
-     * Password
-     */
-    password: string;
-    /**
      * Smtphost
      */
     smtpHost: string;
@@ -788,17 +796,25 @@ export type EmailView = {
      */
     smtpPort: number;
     /**
-     * To
+     * Username
      */
-    to: Array<string>;
+    username: string;
+    /**
+     * Password
+     */
+    password: string;
     /**
      * Usetls
      */
     useTls: boolean;
     /**
-     * Username
+     * From
      */
-    username: string;
+    from: string;
+    /**
+     * To
+     */
+    to: Array<string>;
 };
 
 /**
@@ -810,25 +826,25 @@ export type EvalLabeled = {
      */
     corpus_version?: string;
     /**
+     * Recall
+     */
+    recall: number;
+    /**
      * Fpr
      */
     fpr: number;
-    /**
-     * N Negative
-     */
-    n_negative: number;
     /**
      * N Positive
      */
     n_positive: number;
     /**
+     * N Negative
+     */
+    n_negative: number;
+    /**
      * Ran At
      */
     ran_at?: string;
-    /**
-     * Recall
-     */
-    recall: number;
     [key: string]: unknown;
 };
 
@@ -837,6 +853,18 @@ export type EvalLabeled = {
  */
 export type EvalOnline = {
     /**
+     * N Calls
+     */
+    n_calls?: number;
+    /**
+     * Gate Preempt Rate
+     */
+    gate_preempt_rate?: number;
+    /**
+     * Session Map Success Rate
+     */
+    session_map_success_rate?: number;
+    /**
      * Gate Latency P50 Ms
      */
     gate_latency_p50_ms?: number | null;
@@ -844,18 +872,6 @@ export type EvalOnline = {
      * Gate Latency P95 Ms
      */
     gate_latency_p95_ms?: number | null;
-    /**
-     * Gate Preempt Rate
-     */
-    gate_preempt_rate?: number;
-    /**
-     * N Calls
-     */
-    n_calls?: number;
-    /**
-     * Session Map Success Rate
-     */
-    session_map_success_rate?: number;
     [key: string]: unknown;
 };
 
@@ -914,12 +930,12 @@ export type FeishuView = {
  * FindingChange
  */
 export type FindingChange = {
-    after: SkillFinding;
-    before: SkillFinding;
     /**
      * Key
      */
     key: unknown;
+    before: SkillFinding;
+    after: SkillFinding;
     [key: string]: unknown;
 };
 
@@ -932,13 +948,13 @@ export type FindingKeyed = {
      */
     added: Array<SkillFinding>;
     /**
-     * Changed
-     */
-    changed: Array<FindingChange>;
-    /**
      * Removed
      */
     removed: Array<SkillFinding>;
+    /**
+     * Changed
+     */
+    changed: Array<FindingChange>;
     /**
      * Unchanged Count
      */
@@ -951,10 +967,6 @@ export type FindingKeyed = {
  */
 export type FloorReason = {
     /**
-     * Band
-     */
-    band?: string;
-    /**
      * Id
      */
     id?: string;
@@ -962,6 +974,10 @@ export type FloorReason = {
      * Label
      */
     label?: string;
+    /**
+     * Band
+     */
+    band?: string;
     [key: string]: unknown;
 };
 
@@ -969,6 +985,18 @@ export type FloorReason = {
  * GroupConfig
  */
 export type GroupConfig = {
+    /**
+     * Watcher
+     */
+    watcher?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Policy
+     */
+    policy?: {
+        [key: string]: unknown;
+    } | null;
     /**
      * Dlp
      */
@@ -979,18 +1007,6 @@ export type GroupConfig = {
      * Ops
      */
     ops?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Policy
-     */
-    policy?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Watcher
-     */
-    watcher?: {
         [key: string]: unknown;
     } | null;
 };
@@ -1009,23 +1025,17 @@ export type GroupCreate = {
  * GroupUpdate
  */
 export type GroupUpdate = {
-    config?: GroupConfig | null;
     /**
      * Name
      */
     name?: string | null;
+    config?: GroupConfig | null;
 };
 
 /**
  * GroupView
  */
 export type GroupView = {
-    /**
-     * Config
-     */
-    config: {
-        [key: string]: unknown;
-    };
     /**
      * Id
      */
@@ -1034,6 +1044,12 @@ export type GroupView = {
      * Name
      */
     name: string;
+    /**
+     * Config
+     */
+    config: {
+        [key: string]: unknown;
+    };
     /**
      * Version
      */
@@ -1054,10 +1070,14 @@ export type HttpValidationError = {
  * HostConfigView
  */
 export type HostConfigView = {
+    host: HostView;
+    group: GroupView | null;
     /**
-     * Config Version
+     * Effective
      */
-    config_version: string;
+    effective: {
+        [key: string]: unknown;
+    };
     /**
      * Defaults
      */
@@ -1065,13 +1085,9 @@ export type HostConfigView = {
         [key: string]: unknown;
     };
     /**
-     * Effective
+     * Config Version
      */
-    effective: {
-        [key: string]: unknown;
-    };
-    group: GroupView | null;
-    host: HostView;
+    config_version: string;
 };
 
 /**
@@ -1079,21 +1095,21 @@ export type HostConfigView = {
  */
 export type HostCreate = {
     /**
-     * Address
-     */
-    address: string;
-    /**
-     * Group Id
-     */
-    group_id?: string;
-    /**
      * Name
      */
     name: string;
     /**
+     * Address
+     */
+    address: string;
+    /**
      * Token
      */
     token?: string;
+    /**
+     * Group Id
+     */
+    group_id?: string;
 };
 
 /**
@@ -1101,13 +1117,9 @@ export type HostCreate = {
  */
 export type HostRulesView = {
     /**
-     * Active Count
+     * Group Id
      */
-    active_count: number;
-    /**
-     * Builtin Count
-     */
-    builtin_count: number;
+    group_id: string;
     /**
      * Effective
      */
@@ -1115,23 +1127,19 @@ export type HostRulesView = {
         [key: string]: unknown;
     }>;
     /**
-     * Group Id
+     * Builtin Count
      */
-    group_id: string;
+    builtin_count: number;
+    /**
+     * Active Count
+     */
+    active_count: number;
 };
 
 /**
  * HostStat
  */
 export type HostStat = {
-    /**
-     * Allowed
-     */
-    allowed: number;
-    /**
-     * Denied
-     */
-    denied: number;
     /**
      * Host Id
      */
@@ -1141,13 +1149,21 @@ export type HostStat = {
      */
     host_name: string;
     /**
-     * Sessions
-     */
-    sessions: number;
-    /**
      * Total
      */
     total: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
+     * Allowed
+     */
+    allowed: number;
+    /**
+     * Sessions
+     */
+    sessions: number;
     [key: string]: unknown;
 };
 
@@ -1156,9 +1172,17 @@ export type HostStat = {
  */
 export type HostUpdate = {
     /**
+     * Name
+     */
+    name?: string | null;
+    /**
      * Address
      */
     address?: string | null;
+    /**
+     * Token
+     */
+    token?: string | null;
     /**
      * Enabled
      */
@@ -1167,20 +1191,20 @@ export type HostUpdate = {
      * Group Id
      */
     group_id?: string | null;
-    /**
-     * Name
-     */
-    name?: string | null;
-    /**
-     * Token
-     */
-    token?: string | null;
 };
 
 /**
  * HostView
  */
 export type HostView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
     /**
      * Address
      */
@@ -1194,14 +1218,6 @@ export type HostView = {
      */
     group_id?: string;
     /**
-     * Id
-     */
-    id: string;
-    /**
-     * Name
-     */
-    name: string;
-    /**
      * Status
      */
     status?: string | null;
@@ -1212,21 +1228,9 @@ export type HostView = {
  */
 export type IntegrityView = {
     /**
-     * Brokenat
-     */
-    brokenAt?: number | null;
-    /**
-     * Externalanchored
-     */
-    externalAnchored?: boolean;
-    /**
      * Ok
      */
     ok: boolean;
-    /**
-     * Reason
-     */
-    reason?: string | null;
     /**
      * Total
      */
@@ -1235,6 +1239,18 @@ export type IntegrityView = {
      * Verified
      */
     verified: number;
+    /**
+     * Brokenat
+     */
+    brokenAt?: number | null;
+    /**
+     * Reason
+     */
+    reason?: string | null;
+    /**
+     * Externalanchored
+     */
+    externalAnchored?: boolean;
     [key: string]: unknown;
 };
 
@@ -1249,27 +1265,57 @@ export type IntegrityView = {
  */
 export type LedgerEvent = {
     /**
-     * Analysis
+     * Kind
      */
-    analysis?: {
-        [key: string]: unknown;
-    } | null;
+    kind: 'tool' | 'api';
     /**
-     * Auto
+     * Timestamp
      */
-    auto?: boolean | null;
-    /**
-     * Configversion
-     */
-    configVersion?: string;
+    timestamp: string;
     /**
      * Createdat
      */
     createdAt: number;
     /**
-     * Decidedby
+     * Hostid
      */
-    decidedBy?: string | null;
+    hostId?: string;
+    /**
+     * Hostname
+     */
+    hostName?: string;
+    /**
+     * Groupid
+     */
+    groupId?: string;
+    /**
+     * Groupname
+     */
+    groupName?: string;
+    /**
+     * Sessionid
+     */
+    sessionId?: string;
+    /**
+     * Principal
+     */
+    principal?: string;
+    /**
+     * Toolcallid
+     */
+    toolCallId?: string | null;
+    /**
+     * Toolname
+     */
+    toolName?: string | null;
+    /**
+     * Params
+     */
+    params?: unknown;
+    /**
+     * Status
+     */
+    status?: 'pending' | 'resolved' | null;
     /**
      * Decision
      */
@@ -1278,6 +1324,58 @@ export type LedgerEvent = {
      * Decisionreason
      */
     decisionReason?: string | null;
+    /**
+     * Decidedby
+     */
+    decidedBy?: string | null;
+    /**
+     * Runid
+     */
+    runId?: string | null;
+    /**
+     * Provider
+     */
+    provider?: string | null;
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Sessionsource
+     */
+    sessionSource?: string;
+    /**
+     * Analysis
+     */
+    analysis?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Rule
+     */
+    rule?: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Rulehit
+     */
+    ruleHit?: string;
+    /**
+     * Configversion
+     */
+    configVersion?: string;
+    /**
+     * Ruleversions
+     */
+    ruleVersions?: Array<unknown>;
+    /**
+     * Auto
+     */
+    auto?: boolean | null;
+    /**
+     * Durationms
+     */
+    durationMs?: number | null;
     /**
      * Deliveryacknowledged
      */
@@ -1291,95 +1389,13 @@ export type LedgerEvent = {
      */
     deliveryReason?: string;
     /**
-     * Durationms
-     */
-    durationMs?: number | null;
-    /**
-     * Groupid
-     */
-    groupId?: string;
-    /**
-     * Groupname
-     */
-    groupName?: string;
-    /**
-     * Hostid
-     */
-    hostId?: string;
-    /**
-     * Hostname
-     */
-    hostName?: string;
-    /**
      * Intent
      */
     intent?: string | null;
     /**
-     * Kind
-     */
-    kind: 'tool' | 'api';
-    /**
-     * Model
-     */
-    model?: string | null;
-    /**
      * Outcome
      */
     outcome?: string | null;
-    /**
-     * Params
-     */
-    params?: unknown;
-    /**
-     * Principal
-     */
-    principal?: string;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    /**
-     * Rule
-     */
-    rule?: {
-        [key: string]: unknown;
-    } | null;
-    /**
-     * Rulehit
-     */
-    ruleHit?: string;
-    /**
-     * Ruleversions
-     */
-    ruleVersions?: Array<unknown>;
-    /**
-     * Runid
-     */
-    runId?: string | null;
-    /**
-     * Sessionid
-     */
-    sessionId?: string;
-    /**
-     * Sessionsource
-     */
-    sessionSource?: string;
-    /**
-     * Status
-     */
-    status?: 'pending' | 'resolved' | null;
-    /**
-     * Timestamp
-     */
-    timestamp: string;
-    /**
-     * Toolcallid
-     */
-    toolCallId?: string | null;
-    /**
-     * Toolname
-     */
-    toolName?: string | null;
     [key: string]: unknown;
 };
 
@@ -1388,37 +1404,49 @@ export type LedgerEvent = {
  */
 export type LedgerReview = {
     /**
-     * Agent Trace
+     * Id
      */
-    agent_trace: Array<AgentTraceStep>;
+    id: number;
     /**
-     * Confidence
+     * Tool Call Id
      */
-    confidence: number;
-    /**
-     * Created At
-     */
-    created_at: string;
-    /**
-     * Decision
-     */
-    decision: string;
-    /**
-     * Due At
-     */
-    due_at: string;
+    tool_call_id: string;
     /**
      * Host Id
      */
     host_id: string;
     /**
-     * Id
+     * Session Id
      */
-    id: number;
+    session_id: string;
     /**
-     * Note
+     * Priority
      */
-    note: string;
+    priority: string;
+    /**
+     * State
+     */
+    state: 'pending' | 'resolved';
+    /**
+     * Decision
+     */
+    decision: string;
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Severity
+     */
+    severity: string;
+    /**
+     * Confidence
+     */
+    confidence: number;
+    /**
+     * Agent Trace
+     */
+    agent_trace: Array<AgentTraceStep>;
     /**
      * Precontext
      */
@@ -1426,41 +1454,29 @@ export type LedgerReview = {
         [key: string]: unknown;
     };
     /**
-     * Priority
+     * Created At
      */
-    priority: string;
+    created_at: string;
     /**
-     * Reason
+     * Due At
      */
-    reason: string;
-    /**
-     * Resolution
-     */
-    resolution: string;
-    /**
-     * Resolved At
-     */
-    resolved_at: string;
+    due_at: string;
     /**
      * Resolved By
      */
     resolved_by: string;
     /**
-     * Session Id
+     * Resolution
      */
-    session_id: string;
+    resolution: string;
     /**
-     * Severity
+     * Note
      */
-    severity: string;
+    note: string;
     /**
-     * State
+     * Resolved At
      */
-    state: 'pending' | 'resolved';
-    /**
-     * Tool Call Id
-     */
-    tool_call_id: string;
+    resolved_at: string;
     [key: string]: unknown;
 };
 
@@ -1469,21 +1485,25 @@ export type LedgerReview = {
  */
 export type LedgerSnapshot = {
     /**
-     * Available
+     * Events
      */
-    available: number;
+    events: Array<LedgerEvent>;
+    /**
+     * Reviews
+     */
+    reviews: Array<LedgerReview>;
     /**
      * Count
      */
     count: number;
     /**
-     * Events
+     * Available
      */
-    events: Array<LedgerEvent>;
+    available: number;
     /**
-     * Generated At
+     * Truncated
      */
-    generated_at: string;
+    truncated: boolean;
     /**
      * Next Cursor
      */
@@ -1493,21 +1513,17 @@ export type LedgerSnapshot = {
      */
     range: '1h' | '24h' | '7d';
     /**
-     * Reviews
-     */
-    reviews: Array<LedgerReview>;
-    /**
      * Since
      */
     since: string;
     /**
+     * Generated At
+     */
+    generated_at: string;
+    /**
      * Snapshot Until
      */
     snapshot_until: string;
-    /**
-     * Truncated
-     */
-    truncated: boolean;
 };
 
 /**
@@ -1515,17 +1531,56 @@ export type LedgerSnapshot = {
  */
 export type LimitView = {
     /**
-     * Default
+     * Min
      */
-    default: number;
+    min: number;
     /**
      * Max
      */
     max: number;
     /**
-     * Min
+     * Default
      */
-    min: number;
+    default: number;
+};
+
+/**
+ * LlmCallMetric
+ */
+export type LlmCallMetric = {
+    /**
+     * Iteration
+     */
+    iteration: number;
+    /**
+     * Phase
+     */
+    phase: string;
+    /**
+     * Latency Ms
+     */
+    latency_ms: number;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Cause
+     */
+    cause: string;
+    /**
+     * Error Class
+     */
+    error_class?: string;
+    /**
+     * Tool Calls
+     */
+    tool_calls?: number;
+    /**
+     * Has Text
+     */
+    has_text?: boolean;
+    [key: string]: unknown;
 };
 
 /**
@@ -1533,28 +1588,28 @@ export type LimitView = {
  */
 export type LoginRequest = {
     /**
-     * Password
-     */
-    password: string;
-    /**
      * Username
      */
     username: string;
+    /**
+     * Password
+     */
+    password: string;
 };
 
 /**
  * LoginResultView
  */
 export type LoginResultView = {
-    /**
-     * Expiresat
-     */
-    expiresAt: string;
+    user: UserView;
     /**
      * Sessionid
      */
     sessionId: string;
-    user: UserView;
+    /**
+     * Expiresat
+     */
+    expiresAt: string;
     [key: string]: unknown;
 };
 
@@ -1562,10 +1617,6 @@ export type LoginResultView = {
  * ManualRule
  */
 export type ManualRule = {
-    /**
-     * Action
-     */
-    action?: 'deny' | 'inspect';
     /**
      * Group Id
      */
@@ -1575,17 +1626,21 @@ export type ManualRule = {
      */
     pattern: string;
     /**
+     * Source Tool
+     */
+    source_tool?: string;
+    /**
      * Reason
      */
     reason: string;
     /**
+     * Action
+     */
+    action?: 'deny' | 'inspect';
+    /**
      * Severity
      */
     severity?: 'low' | 'medium' | 'high' | 'critical';
-    /**
-     * Source Tool
-     */
-    source_tool?: string;
 };
 
 /**
@@ -1593,21 +1648,21 @@ export type ManualRule = {
  */
 export type MaskingPatch = {
     /**
-     * Broadcast
-     */
-    broadcast?: boolean | null;
-    /**
      * Enabled
      */
     enabled?: boolean | null;
     /**
-     * Export
+     * Broadcast
      */
-    export?: boolean | null;
+    broadcast?: boolean | null;
     /**
      * Logs
      */
     logs?: boolean | null;
+    /**
+     * Export
+     */
+    export?: boolean | null;
 };
 
 /**
@@ -1615,21 +1670,68 @@ export type MaskingPatch = {
  */
 export type MaskingView = {
     /**
-     * Broadcast
-     */
-    broadcast: boolean;
-    /**
      * Enabled
      */
     enabled: boolean;
     /**
-     * Export
+     * Broadcast
      */
-    export: boolean;
+    broadcast: boolean;
     /**
      * Logs
      */
     logs: boolean;
+    /**
+     * Export
+     */
+    export: boolean;
+};
+
+/**
+ * ModelAttemptMetric
+ */
+export type ModelAttemptMetric = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Cause
+     */
+    cause: string;
+    /**
+     * Latency Ms
+     */
+    latency_ms: number;
+    /**
+     * Llm Calls
+     */
+    llm_calls: Array<LlmCallMetric>;
+    /**
+     * Llm Call Count
+     */
+    llm_call_count: number;
+    /**
+     * Successful Llm Calls
+     */
+    successful_llm_calls: number;
+    /**
+     * Tool Rounds
+     */
+    tool_rounds: number;
+    /**
+     * Tool Latency Ms
+     */
+    tool_latency_ms: number;
+    /**
+     * Detail
+     */
+    detail?: string;
+    [key: string]: unknown;
 };
 
 /**
@@ -1650,12 +1752,12 @@ export type ModelItem = {
  * MustChange
  */
 export type MustChange = {
-    after: MustItem;
-    before: MustItem;
     /**
      * Key
      */
     key: unknown;
+    before: MustItem;
+    after: MustItem;
     [key: string]: unknown;
 };
 
@@ -1664,17 +1766,17 @@ export type MustChange = {
  */
 export type MustItem = {
     /**
-     * Action
+     * Trigger
      */
-    action: string;
+    trigger: string;
     /**
      * Before
      */
     before: string;
     /**
-     * Trigger
+     * Action
      */
-    trigger: string;
+    action: string;
     /**
      * Verifiability
      */
@@ -1691,13 +1793,13 @@ export type MustKeyed = {
      */
     added: Array<MustItem>;
     /**
-     * Changed
-     */
-    changed: Array<MustChange>;
-    /**
      * Removed
      */
     removed: Array<MustItem>;
+    /**
+     * Changed
+     */
+    changed: Array<MustChange>;
     [key: string]: unknown;
 };
 
@@ -1706,29 +1808,29 @@ export type MustKeyed = {
  */
 export type NotificationAttempt = {
     /**
-     * Channel
-     */
-    channel?: string;
-    /**
-     * Detail
-     */
-    detail?: string;
-    /**
      * Id
      */
     id?: number | null;
-    /**
-     * Status
-     */
-    status?: string;
     /**
      * Tool Call Id
      */
     tool_call_id?: string;
     /**
+     * Channel
+     */
+    channel?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
      * Ts
      */
     ts?: string;
+    /**
+     * Detail
+     */
+    detail?: string;
     [key: string]: unknown;
 };
 
@@ -1747,16 +1849,16 @@ export type NotificationListView = {
  * NotifyPatch
  */
 export type NotifyPatch = {
-    email?: EmailPatch | null;
     /**
      * Enabled
      */
     enabled?: boolean | null;
-    feishu?: FeishuPatch | null;
     /**
      * Publicbaseurl
      */
     publicBaseUrl?: string | null;
+    email?: EmailPatch | null;
+    feishu?: FeishuPatch | null;
     reviewAlerts?: ReviewAlertsPatch | null;
 };
 
@@ -1764,16 +1866,16 @@ export type NotifyPatch = {
  * NotifyView
  */
 export type NotifyView = {
-    email: EmailView;
     /**
      * Enabled
      */
     enabled: boolean;
-    feishu: FeishuView;
     /**
      * Publicbaseurl
      */
     publicBaseUrl: string;
+    email: EmailView;
+    feishu: FeishuView;
     reviewAlerts: ReviewAlertsView;
 };
 
@@ -1812,10 +1914,6 @@ export type PasswordReset = {
  */
 export type PasswordUpdate = {
     /**
-     * Confirmpassword
-     */
-    confirmPassword: string;
-    /**
      * Currentpassword
      */
     currentPassword: string;
@@ -1823,6 +1921,10 @@ export type PasswordUpdate = {
      * Newpassword
      */
     newPassword: string;
+    /**
+     * Confirmpassword
+     */
+    confirmPassword: string;
 };
 
 /**
@@ -1858,19 +1960,23 @@ export type PolicyView = {
  */
 export type ProbeResult = {
     /**
-     * Models
-     */
-    models?: Array<ModelItem> | null;
-    /**
      * Ok
      */
     ok: boolean;
+    /**
+     * Models
+     */
+    models?: Array<ModelItem> | null;
 };
 
 /**
  * ProfileUpdate
  */
 export type ProfileUpdate = {
+    /**
+     * Username
+     */
+    username: string;
     /**
      * Avatardataurl
      */
@@ -1879,10 +1985,6 @@ export type ProfileUpdate = {
      * Removeavatar
      */
     removeAvatar?: boolean;
-    /**
-     * Username
-     */
-    username: string;
 };
 
 /**
@@ -1890,21 +1992,21 @@ export type ProfileUpdate = {
  */
 export type ProviderCreate = {
     /**
+     * Name
+     */
+    name: string;
+    /**
      * Apiformat
      */
     apiFormat?: 'openai' | 'anthropic';
-    /**
-     * Apikey
-     */
-    apiKey?: string;
     /**
      * Baseurl
      */
     baseUrl: string;
     /**
-     * Name
+     * Apikey
      */
-    name: string;
+    apiKey?: string;
 };
 
 /**
@@ -1922,6 +2024,14 @@ export type ProviderList = {
  */
 export type ProviderProbe = {
     /**
+     * Ok
+     */
+    ok: boolean;
+    /**
+     * Models
+     */
+    models?: Array<ModelItem> | null;
+    /**
      * Error
      */
     error?: string | null;
@@ -1929,24 +2039,12 @@ export type ProviderProbe = {
      * Fetched At
      */
     fetched_at?: string | null;
-    /**
-     * Models
-     */
-    models?: Array<ModelItem> | null;
-    /**
-     * Ok
-     */
-    ok: boolean;
 };
 
 /**
  * ProviderSummary
  */
 export type ProviderSummary = {
-    /**
-     * Configured
-     */
-    configured: boolean;
     /**
      * Id
      */
@@ -1955,6 +2053,10 @@ export type ProviderSummary = {
      * Name
      */
     name: string;
+    /**
+     * Configured
+     */
+    configured: boolean;
 };
 
 /**
@@ -1962,35 +2064,43 @@ export type ProviderSummary = {
  */
 export type ProviderUpdate = {
     /**
-     * Apiformat
+     * Version
      */
-    apiFormat?: 'openai' | 'anthropic' | null;
-    /**
-     * Apikey
-     */
-    apiKey?: string | null;
-    /**
-     * Baseurl
-     */
-    baseUrl?: string | null;
-    /**
-     * Enabled
-     */
-    enabled?: boolean | null;
+    version: number;
     /**
      * Name
      */
     name?: string | null;
     /**
-     * Version
+     * Apiformat
      */
-    version: number;
+    apiFormat?: 'openai' | 'anthropic' | null;
+    /**
+     * Baseurl
+     */
+    baseUrl?: string | null;
+    /**
+     * Apikey
+     */
+    apiKey?: string | null;
+    /**
+     * Enabled
+     */
+    enabled?: boolean | null;
 };
 
 /**
  * ProviderView
  */
 export type ProviderView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
     /**
      * Api Format
      */
@@ -2000,22 +2110,6 @@ export type ProviderView = {
      */
     base_url: string;
     /**
-     * Created At
-     */
-    created_at: string;
-    /**
-     * Credential Configured
-     */
-    credential_configured: boolean;
-    /**
-     * Enabled
-     */
-    enabled: boolean;
-    /**
-     * Id
-     */
-    id: string;
-    /**
      * Models
      */
     models: Array<ModelItem>;
@@ -2024,17 +2118,25 @@ export type ProviderView = {
      */
     models_fetched_at: string;
     /**
-     * Name
+     * Enabled
      */
-    name: string;
+    enabled: boolean;
+    /**
+     * Version
+     */
+    version: number;
+    /**
+     * Created At
+     */
+    created_at: string;
     /**
      * Updated At
      */
     updated_at: string;
     /**
-     * Version
+     * Credential Configured
      */
-    version: number;
+    credential_configured: boolean;
 };
 
 /**
@@ -2042,23 +2144,13 @@ export type ProviderView = {
  */
 export type ReplayView = {
     /**
-     * By Tool
+     * Status
      */
-    by_tool?: {
-        [key: string]: number;
-    };
-    /**
-     * Matched
-     */
-    matched?: number;
+    status?: string;
     /**
      * Note
      */
     note?: string;
-    /**
-     * Ratio
-     */
-    ratio?: number;
     /**
      * Sampled
      */
@@ -2068,9 +2160,19 @@ export type ReplayView = {
      */
     scanned?: number | null;
     /**
-     * Status
+     * Matched
      */
-    status?: string;
+    matched?: number;
+    /**
+     * Ratio
+     */
+    ratio?: number;
+    /**
+     * By Tool
+     */
+    by_tool?: {
+        [key: string]: number;
+    };
     [key: string]: unknown;
 };
 
@@ -2097,17 +2199,13 @@ export type RetentionPurge = {
  */
 export type RetentionRunView = {
     /**
-     * Cutoff
-     */
-    cutoff: string;
-    /**
      * Days
      */
     days: number;
     /**
-     * Limit
+     * Cutoff
      */
-    limit?: number;
+    cutoff: string;
     /**
      * Purgedsessions
      */
@@ -2116,6 +2214,10 @@ export type RetentionRunView = {
      * Sessionids
      */
     sessionIds?: Array<string>;
+    /**
+     * Limit
+     */
+    limit?: number;
     [key: string]: unknown;
 };
 
@@ -2124,13 +2226,13 @@ export type RetentionRunView = {
  */
 export type RetentionStatusView = {
     /**
-     * Cutoff
-     */
-    cutoff: string;
-    /**
      * Days
      */
     days: number;
+    /**
+     * Cutoff
+     */
+    cutoff: string;
     /**
      * Eligiblesessions
      */
@@ -2147,10 +2249,6 @@ export type RetentionStatusView = {
  */
 export type ReviewAlertsPatch = {
     /**
-     * Digestintervalseconds
-     */
-    digestIntervalSeconds?: number | null;
-    /**
      * Enabled
      */
     enabled?: boolean | null;
@@ -2158,6 +2256,10 @@ export type ReviewAlertsPatch = {
      * Immediatepriorities
      */
     immediatePriorities?: Array<'critical' | 'urgent' | 'routine'> | null;
+    /**
+     * Digestintervalseconds
+     */
+    digestIntervalSeconds?: number | null;
     /**
      * Maxdigestitems
      */
@@ -2169,10 +2271,6 @@ export type ReviewAlertsPatch = {
  */
 export type ReviewAlertsView = {
     /**
-     * Digestintervalseconds
-     */
-    digestIntervalSeconds: number;
-    /**
      * Enabled
      */
     enabled: boolean;
@@ -2180,6 +2278,10 @@ export type ReviewAlertsView = {
      * Immediatepriorities
      */
     immediatePriorities: Array<'critical' | 'urgent' | 'routine'>;
+    /**
+     * Digestintervalseconds
+     */
+    digestIntervalSeconds: number;
     /**
      * Maxdigestitems
      */
@@ -2191,13 +2293,13 @@ export type ReviewAlertsView = {
  */
 export type ReviewListView = {
     /**
-     * Count
-     */
-    count: number;
-    /**
      * Reviews
      */
     reviews: Array<LedgerReview>;
+    /**
+     * Count
+     */
+    count: number;
     /**
      * Total
      */
@@ -2214,13 +2316,13 @@ export type ReviewListView = {
  */
 export type ReviewResolution = {
     /**
-     * Note
-     */
-    note?: string;
-    /**
      * Resolution
      */
     resolution?: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule';
+    /**
+     * Note
+     */
+    note?: string;
 };
 
 /**
@@ -2244,13 +2346,13 @@ export type RevisionApproveView = {
      */
     ok?: boolean;
     /**
-     * Risk
-     */
-    risk?: string;
-    /**
      * Skill
      */
     skill?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
     [key: string]: unknown;
 };
 
@@ -2272,6 +2374,14 @@ export type RevisionView = {
  */
 export type RiskDetailView = {
     /**
+     * Score
+     */
+    score?: number | null;
+    /**
+     * Formula Band
+     */
+    formula_band?: string | null;
+    /**
      * Floor Band
      */
     floor_band?: string | null;
@@ -2279,14 +2389,6 @@ export type RiskDetailView = {
      * Floor Reasons
      */
     floor_reasons?: Array<FloorReason> | null;
-    /**
-     * Formula Band
-     */
-    formula_band?: string | null;
-    /**
-     * Score
-     */
-    score?: number | null;
     [key: string]: unknown;
 };
 
@@ -2294,6 +2396,14 @@ export type RiskDetailView = {
  * RiskDiff
  */
 export type RiskDiff = {
+    /**
+     * From
+     */
+    from: string | boolean | number | number | null;
+    /**
+     * To
+     */
+    to: string | boolean | number | number | null;
     /**
      * Changed
      */
@@ -2303,19 +2413,11 @@ export type RiskDiff = {
      */
     direction: string;
     /**
-     * From
-     */
-    from: string | boolean | number | number | null;
-    /**
      * Subscores
      */
     subscores: {
         [key: string]: SubscoreDiff;
     };
-    /**
-     * To
-     */
-    to: string | boolean | number | number | null;
     [key: string]: unknown;
 };
 
@@ -2324,10 +2426,6 @@ export type RiskDiff = {
  */
 export type RuleApproval = {
     /**
-     * Mandatory
-     */
-    mandatory?: boolean;
-    /**
      * Scope
      */
     scope?: 'global' | 'group';
@@ -2335,6 +2433,10 @@ export type RuleApproval = {
      * Scope Id
      */
     scope_id?: string;
+    /**
+     * Mandatory
+     */
+    mandatory?: boolean;
 };
 
 /**
@@ -2342,100 +2444,100 @@ export type RuleApproval = {
  */
 export type RuleApprovalResultView = {
     /**
+     * Id
+     */
+    id: string;
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Source
+     */
+    source?: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Rule Type
+     */
+    rule_type?: string;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Tool Selector
+     */
+    tool_selector?: string;
+    /**
      * Action
      */
     action?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Scope Type
+     */
+    scope_type?: string;
+    /**
+     * Scope Id
+     */
+    scope_id?: string;
+    /**
+     * Mandatory
+     */
+    mandatory?: boolean;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Version
+     */
+    version?: number | null;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    replay?: ReplayView | null;
     /**
      * Advice
      */
     advice?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Confidence
-     */
-    confidence?: number;
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Created By
-     */
-    created_by?: string;
-    /**
-     * Evidence
-     */
-    evidence?: Array<unknown>;
-    /**
-     * Expires At
-     */
-    expires_at?: string | null;
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Mandatory
-     */
-    mandatory?: boolean;
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Origin
-     */
-    origin?: string;
-    /**
-     * Pattern
-     */
-    pattern: string;
-    /**
-     * Reason
-     */
-    reason?: string;
-    replay?: ReplayView | null;
-    /**
-     * Reviewed By
-     */
-    reviewed_by?: string;
-    /**
-     * Rule Type
-     */
-    rule_type?: string;
-    /**
-     * Scope Id
-     */
-    scope_id?: string;
-    /**
-     * Scope Type
-     */
-    scope_type?: string;
-    /**
-     * Severity
-     */
-    severity?: string;
-    /**
-     * Source
-     */
-    source?: string;
-    /**
-     * Status
-     */
-    status?: string;
-    /**
-     * Tool Selector
-     */
-    tool_selector?: string;
-    /**
-     * Updated At
-     */
-    updated_at?: string;
-    /**
-     * Version
-     */
-    version?: number | null;
     [key: string]: unknown;
 };
 
@@ -2446,9 +2548,93 @@ export type RuleApprovalResultView = {
  */
 export type RuleCandidateRow = {
     /**
+     * Id
+     */
+    id: string;
+    /**
+     * Pattern
+     */
+    pattern: string;
+    /**
+     * Source Tool
+     */
+    source_tool?: string;
+    /**
+     * Reason
+     */
+    reason?: string;
+    /**
+     * Confidence
+     */
+    confidence?: number;
+    /**
+     * Rule Type
+     */
+    rule_type?: string;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Host Id
+     */
+    host_id?: string;
+    /**
+     * Origin Group Id
+     */
+    origin_group_id?: string;
+    /**
+     * Suggested Scope Type
+     */
+    suggested_scope_type?: string;
+    /**
+     * Suggested Scope Id
+     */
+    suggested_scope_id?: string;
+    /**
      * Action
      */
     action?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Shadow Hits
+     */
+    shadow_hits?: number;
+    /**
+     * False Positives
+     */
+    false_positives?: number;
+    /**
+     * Support Count
+     */
+    support_count?: number;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
     /**
      * Advice
      */
@@ -2456,95 +2642,11 @@ export type RuleCandidateRow = {
         [key: string]: unknown;
     } | null;
     /**
-     * Confidence
-     */
-    confidence?: number;
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Created By
-     */
-    created_by?: string;
-    /**
-     * Evidence
-     */
-    evidence?: Array<unknown>;
-    /**
      * Explanation
      */
     explanation?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * False Positives
-     */
-    false_positives?: number;
-    /**
-     * Host Id
-     */
-    host_id?: string;
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Origin
-     */
-    origin?: string;
-    /**
-     * Origin Group Id
-     */
-    origin_group_id?: string;
-    /**
-     * Pattern
-     */
-    pattern: string;
-    /**
-     * Reason
-     */
-    reason?: string;
-    /**
-     * Reviewed By
-     */
-    reviewed_by?: string;
-    /**
-     * Rule Type
-     */
-    rule_type?: string;
-    /**
-     * Severity
-     */
-    severity?: string;
-    /**
-     * Shadow Hits
-     */
-    shadow_hits?: number;
-    /**
-     * Source Tool
-     */
-    source_tool?: string;
-    /**
-     * Status
-     */
-    status?: string;
-    /**
-     * Suggested Scope Id
-     */
-    suggested_scope_id?: string;
-    /**
-     * Suggested Scope Type
-     */
-    suggested_scope_type?: string;
-    /**
-     * Support Count
-     */
-    support_count?: number;
-    /**
-     * Updated At
-     */
-    updated_at?: string;
     [key: string]: unknown;
 };
 
@@ -2553,21 +2655,21 @@ export type RuleCandidateRow = {
  */
 export type RuleException = {
     /**
-     * Expires At
+     * Scope Type
      */
-    expires_at?: string;
-    /**
-     * Reason
-     */
-    reason: string;
+    scope_type?: 'global' | 'group' | 'host';
     /**
      * Scope Id
      */
     scope_id?: string;
     /**
-     * Scope Type
+     * Reason
      */
-    scope_type?: 'global' | 'group' | 'host';
+    reason: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string;
 };
 
 /**
@@ -2586,41 +2688,41 @@ export type RuleExceptionListView = {
  */
 export type RuleExceptionRow = {
     /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Created By
-     */
-    created_by?: string;
-    /**
-     * Expires At
-     */
-    expires_at?: string | null;
-    /**
      * Id
      */
     id?: number | null;
-    /**
-     * Reason
-     */
-    reason?: string;
-    /**
-     * Revoked At
-     */
-    revoked_at?: string | null;
     /**
      * Rule Id
      */
     rule_id?: number | null;
     /**
+     * Scope Type
+     */
+    scope_type?: string;
+    /**
      * Scope Id
      */
     scope_id?: string;
     /**
-     * Scope Type
+     * Reason
      */
-    scope_type?: string;
+    reason?: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Created At
+     */
+    created_at?: string;
+    /**
+     * Revoked At
+     */
+    revoked_at?: string | null;
     [key: string]: unknown;
 };
 
@@ -2640,13 +2742,13 @@ export type RuleHitListView = {
  */
 export type RuleHitRow = {
     /**
-     * Count
-     */
-    count: number;
-    /**
      * Rule Id
      */
     rule_id: string;
+    /**
+     * Count
+     */
+    count: number;
     [key: string]: unknown;
 };
 
@@ -2674,93 +2776,93 @@ export type RuleRollback = {
  */
 export type RuleRow = {
     /**
-     * Action
-     */
-    action?: string;
-    /**
-     * Confidence
-     */
-    confidence?: number;
-    /**
-     * Created At
-     */
-    created_at?: string;
-    /**
-     * Created By
-     */
-    created_by?: string;
-    /**
-     * Evidence
-     */
-    evidence?: Array<unknown>;
-    /**
-     * Expires At
-     */
-    expires_at?: string | null;
-    /**
      * Id
      */
     id: string;
-    /**
-     * Mandatory
-     */
-    mandatory?: boolean;
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Origin
-     */
-    origin?: string;
     /**
      * Pattern
      */
     pattern: string;
     /**
+     * Source
+     */
+    source?: string;
+    /**
      * Reason
      */
     reason?: string;
     /**
-     * Reviewed By
+     * Confidence
      */
-    reviewed_by?: string;
+    confidence?: number;
     /**
      * Rule Type
      */
     rule_type?: string;
     /**
-     * Scope Id
+     * Created At
      */
-    scope_id?: string;
+    created_at?: string;
     /**
-     * Scope Type
+     * Name
      */
-    scope_type?: string;
-    /**
-     * Severity
-     */
-    severity?: string;
-    /**
-     * Source
-     */
-    source?: string;
-    /**
-     * Status
-     */
-    status?: string;
+    name?: string;
     /**
      * Tool Selector
      */
     tool_selector?: string;
     /**
-     * Updated At
+     * Action
      */
-    updated_at?: string;
+    action?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Scope Type
+     */
+    scope_type?: string;
+    /**
+     * Scope Id
+     */
+    scope_id?: string;
+    /**
+     * Mandatory
+     */
+    mandatory?: boolean;
+    /**
+     * Status
+     */
+    status?: string;
     /**
      * Version
      */
     version?: number | null;
+    /**
+     * Evidence
+     */
+    evidence?: Array<unknown>;
+    /**
+     * Reviewed By
+     */
+    reviewed_by?: string;
+    /**
+     * Updated At
+     */
+    updated_at?: string;
+    /**
+     * Origin
+     */
+    origin?: string;
+    /**
+     * Created By
+     */
+    created_by?: string;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
     [key: string]: unknown;
 };
 
@@ -2790,9 +2892,29 @@ export type RuleVersionListView = {
  */
 export type RuleVersionRow = {
     /**
+     * Version
+     */
+    version?: number | null;
+    /**
+     * Pattern
+     */
+    pattern?: string;
+    /**
+     * Source Tool
+     */
+    source_tool?: string;
+    /**
      * Action
      */
     action?: string;
+    /**
+     * Severity
+     */
+    severity?: string;
+    /**
+     * Reason
+     */
+    reason?: string;
     /**
      * Created At
      */
@@ -2802,29 +2924,9 @@ export type RuleVersionRow = {
      */
     created_by?: string;
     /**
-     * Pattern
-     */
-    pattern?: string;
-    /**
-     * Reason
-     */
-    reason?: string;
-    /**
-     * Severity
-     */
-    severity?: string;
-    /**
-     * Source Tool
-     */
-    source_tool?: string;
-    /**
      * Status
      */
     status?: string;
-    /**
-     * Version
-     */
-    version?: number | null;
     [key: string]: unknown;
 };
 
@@ -2833,21 +2935,25 @@ export type RuleVersionRow = {
  */
 export type RulesBundleView = {
     /**
+     * Builtin
+     */
+    builtin: Array<RuleRow>;
+    /**
      * Active
      */
     active: Array<RuleRow>;
     /**
-     * Builtin
+     * Pending
      */
-    builtin: Array<RuleRow>;
+    pending: Array<RuleCandidateRow>;
     /**
      * Candidate
      */
     candidate: Array<RuleCandidateRow>;
     /**
-     * Pending
+     * Shadow
      */
-    pending: Array<RuleCandidateRow>;
+    shadow: Array<RuleCandidateRow>;
     /**
      * Rejected
      */
@@ -2856,10 +2962,6 @@ export type RulesBundleView = {
      * Retired
      */
     retired: Array<RuleRow>;
-    /**
-     * Shadow
-     */
-    shadow: Array<RuleCandidateRow>;
     [key: string]: unknown;
 };
 
@@ -2867,10 +2969,6 @@ export type RulesBundleView = {
  * SelfCheckEntry
  */
 export type SelfCheckEntry = {
-    /**
-     * Detail
-     */
-    detail: string;
     /**
      * Key
      */
@@ -2883,6 +2981,10 @@ export type SelfCheckEntry = {
      * Status
      */
     status: 'ok' | 'warn' | 'fail';
+    /**
+     * Detail
+     */
+    detail: string;
     [key: string]: unknown;
 };
 
@@ -2891,10 +2993,6 @@ export type SelfCheckEntry = {
  */
 export type SelfCheckSummary = {
     /**
-     * Fail
-     */
-    fail?: number;
-    /**
      * Ok
      */
     ok?: number;
@@ -2902,6 +3000,10 @@ export type SelfCheckSummary = {
      * Warn
      */
     warn?: number;
+    /**
+     * Fail
+     */
+    fail?: number;
     [key: string]: unknown;
 };
 
@@ -2913,11 +3015,11 @@ export type SelfCheckView = {
      * Checked At
      */
     checked_at: string;
+    summary: SelfCheckSummary;
     /**
      * Checks
      */
     checks: Array<SelfCheckEntry>;
-    summary: SelfCheckSummary;
     [key: string]: unknown;
 };
 
@@ -2926,13 +3028,13 @@ export type SelfCheckView = {
  */
 export type SentSummary = {
     /**
-     * Args
-     */
-    args?: string;
-    /**
      * Intent
      */
     intent?: string | null;
+    /**
+     * Args
+     */
+    args?: string;
     /**
      * Recent Calls
      */
@@ -2944,11 +3046,11 @@ export type SentSummary = {
  * SessionDetailView
  */
 export type SessionDetailView = {
+    session: AuditSessionSummary;
     /**
      * Calls
      */
     calls: Array<AuditCall>;
-    session: AuditSessionSummary;
     [key: string]: unknown;
 };
 
@@ -2982,39 +3084,39 @@ export type SessionTraceView = {
  * SettingsUpdate
  */
 export type SettingsUpdate = {
-    dlp?: DlpPatch | null;
-    masking?: MaskingPatch | null;
-    notify?: NotifyPatch | null;
-    ops?: OpsPatch | null;
-    policy?: PolicyPatch | null;
     /**
      * Version
      */
     version?: number | null;
     watcher?: WatcherPatch | null;
+    policy?: PolicyPatch | null;
+    dlp?: DlpPatch | null;
+    ops?: OpsPatch | null;
+    notify?: NotifyPatch | null;
+    masking?: MaskingPatch | null;
 };
 
 /**
  * SettingsView
  */
 export type SettingsView = {
-    dlp: DlpView;
-    masking: MaskingView;
-    notify: NotifyView;
-    ops: OpsView;
-    policy: PolicyView;
-    /**
-     * Version
-     */
-    version: number;
     watcher: WatcherView;
-    watcherCredential: CredentialView;
     /**
      * Watcherlimits
      */
     watcherLimits: {
         [key: string]: LimitView;
     };
+    policy: PolicyView;
+    dlp: DlpView;
+    ops: OpsView;
+    notify: NotifyView;
+    masking: MaskingView;
+    watcherCredential: CredentialView;
+    /**
+     * Version
+     */
+    version: number;
 };
 
 /**
@@ -3022,13 +3124,17 @@ export type SettingsView = {
  */
 export type SkillCapability = {
     /**
-     * Certainty
+     * Type
      */
-    certainty?: string;
+    type?: string;
     /**
-     * Confidence
+     * Target
      */
-    confidence?: number;
+    target?: string;
+    /**
+     * Source
+     */
+    source?: string;
     /**
      * Evidence
      */
@@ -3036,17 +3142,13 @@ export type SkillCapability = {
         [key: string]: unknown;
     } | null;
     /**
-     * Source
+     * Confidence
      */
-    source?: string;
+    confidence?: number;
     /**
-     * Target
+     * Certainty
      */
-    target?: string;
-    /**
-     * Type
-     */
-    type?: string;
+    certainty?: string;
     [key: string]: unknown;
 };
 
@@ -3056,24 +3158,44 @@ export type SkillCapability = {
  * 完整契约形状（skill/contract.py to_dict 恒产出全部键）。
  */
 export type SkillContract = {
-    analysis: AnalysisView;
+    /**
+     * Skill
+     */
+    skill: string;
+    /**
+     * Package Hash
+     */
+    package_hash: string;
     can: CanView;
+    /**
+     * Must
+     */
+    must: Array<MustItem>;
     /**
      * Cannot
      */
     cannot: Array<CannotItem>;
+    trifecta: TrifectaView;
+    /**
+     * Decl Vs Impl
+     */
+    decl_vs_impl: string;
+    /**
+     * Intent Grade
+     */
+    intent_grade: string;
     /**
      * Capabilities
      */
     capabilities: Array<SkillCapability>;
     /**
-     * Decl Source
+     * Taint
      */
-    decl_source: string;
+    taint: Array<SkillTaint>;
     /**
-     * Decl Vs Impl
+     * Recommendations
      */
-    decl_vs_impl: string;
+    recommendations: Array<string>;
     /**
      * Dicv Items
      */
@@ -3083,26 +3205,9 @@ export type SkillContract = {
      */
     injection_alert: boolean;
     /**
-     * Intent Grade
-     */
-    intent_grade: string;
-    /**
-     * Must
-     */
-    must: Array<MustItem>;
-    /**
-     * Package Hash
-     */
-    package_hash: string;
-    /**
-     * Recommendations
-     */
-    recommendations: Array<string>;
-    /**
      * Risk
      */
     risk: string;
-    risk_detail: RiskDetailView;
     /**
      * Risk Subscores
      */
@@ -3110,15 +3215,12 @@ export type SkillContract = {
         [key: string]: number;
     };
     /**
-     * Skill
+     * Decl Source
      */
-    skill: string;
-    /**
-     * Taint
-     */
-    taint: Array<SkillTaint>;
-    trifecta: TrifectaView;
+    decl_source: string;
     trifecta_evidence: TrifectaEvidence;
+    analysis: AnalysisView;
+    risk_detail: RiskDetailView;
     [key: string]: unknown;
 };
 
@@ -3131,21 +3233,21 @@ export type SkillDeployment = {
      */
     host_id?: string;
     /**
-     * Last Seen At
+     * Skill Name
      */
-    last_seen_at?: string;
+    skill_name?: string;
     /**
      * Package Hash
      */
     package_hash?: string;
     /**
-     * Skill Name
-     */
-    skill_name?: string;
-    /**
      * Status
      */
     status?: string;
+    /**
+     * Last Seen At
+     */
+    last_seen_at?: string;
     [key: string]: unknown;
 };
 
@@ -3158,6 +3260,10 @@ export type SkillDicvItem = {
      */
     capability?: string;
     /**
+     * Status
+     */
+    status?: string;
+    /**
      * Detail
      */
     detail?: string;
@@ -3165,10 +3271,6 @@ export type SkillDicvItem = {
      * Risk Hint
      */
     risk_hint?: string;
-    /**
-     * Status
-     */
-    status?: string;
     [key: string]: unknown;
 };
 
@@ -3177,11 +3279,11 @@ export type SkillDicvItem = {
  */
 export type SkillDiff = {
     base: SkillScanMeta;
+    target: SkillScanMeta;
+    risk: RiskDiff;
+    findings: FindingKeyed;
     contracts: ContractsDiff;
     dicv: DicvDiff;
-    findings: FindingKeyed;
-    risk: RiskDiff;
-    target: SkillScanMeta;
     [key: string]: unknown;
 };
 
@@ -3190,37 +3292,37 @@ export type SkillDiff = {
  */
 export type SkillFinding = {
     /**
-     * Category
-     */
-    category: string;
-    /**
-     * Confidence
-     */
-    confidence?: number | null;
-    /**
-     * Evidence
-     */
-    evidence: string;
-    /**
-     * Line
-     */
-    line?: number | null;
-    /**
-     * Message
-     */
-    message: string;
-    /**
      * Rule Id
      */
     rule_id: string;
+    /**
+     * Category
+     */
+    category: string;
     /**
      * Severity
      */
     severity: string;
     /**
+     * Message
+     */
+    message: string;
+    /**
+     * Evidence
+     */
+    evidence: string;
+    /**
      * Where
      */
     where: string;
+    /**
+     * Line
+     */
+    line?: number | null;
+    /**
+     * Confidence
+     */
+    confidence?: number | null;
     [key: string]: unknown;
 };
 
@@ -3245,29 +3347,29 @@ export type SkillRecord = {
      */
     findings?: Array<SkillFinding>;
     /**
-     * Hash
-     */
-    hash?: string;
-    /**
      * Risk
      */
     risk?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Hash
+     */
+    hash?: string;
     /**
      * Scan Id
      */
     scan_id?: number | null;
     /**
-     * Scanned At
-     */
-    scanned_at?: string | null;
-    /**
      * Scanner Version
      */
     scanner_version?: string | null;
     /**
-     * Status
+     * Scanned At
      */
-    status?: string;
+    scanned_at?: string | null;
     [key: string]: unknown;
 };
 
@@ -3277,41 +3379,41 @@ export type SkillRecord = {
 export type SkillScan = {
     contract: SkillContract;
     /**
-     * Deployments
-     */
-    deployments?: Array<SkillDeployment>;
-    /**
      * Findings
      */
     findings?: Array<SkillFinding>;
-    /**
-     * Hash
-     */
-    hash?: string;
-    /**
-     * Name
-     */
-    name?: string;
     /**
      * Risk
      */
     risk?: string;
     /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
      * Scan Id
      */
     scan_id?: number | null;
     /**
-     * Scanned At
+     * Name
      */
-    scanned_at?: string;
+    name?: string;
     /**
      * Scanner Version
      */
     scanner_version?: string;
     /**
-     * Status
+     * Scanned At
      */
-    status?: string;
+    scanned_at?: string;
+    /**
+     * Deployments
+     */
+    deployments?: Array<SkillDeployment>;
     [key: string]: unknown;
 };
 
@@ -3319,6 +3421,10 @@ export type SkillScan = {
  * SkillScanMeta
  */
 export type SkillScanMeta = {
+    /**
+     * Scan Id
+     */
+    scan_id?: number | null;
     /**
      * Hash
      */
@@ -3328,17 +3434,13 @@ export type SkillScanMeta = {
      */
     risk?: string;
     /**
-     * Scan Id
+     * Scanner Version
      */
-    scan_id?: number | null;
+    scanner_version?: string | null;
     /**
      * Scanned At
      */
     scanned_at?: string | null;
-    /**
-     * Scanner Version
-     */
-    scanner_version?: string | null;
     [key: string]: unknown;
 };
 
@@ -3357,13 +3459,9 @@ export type SkillScanRequest = {
  */
 export type SkillSummary = {
     /**
-     * Deployment Count
+     * Scan Id
      */
-    deployment_count?: number | null;
-    /**
-     * Hash
-     */
-    hash?: string;
+    scan_id?: number | null;
     /**
      * Name
      */
@@ -3373,21 +3471,25 @@ export type SkillSummary = {
      */
     risk?: string;
     /**
-     * Scan Id
+     * Status
      */
-    scan_id?: number | null;
+    status?: string;
     /**
-     * Scanned At
+     * Hash
      */
-    scanned_at?: string | null;
+    hash?: string;
     /**
      * Scanner Version
      */
     scanner_version?: string | null;
     /**
-     * Status
+     * Scanned At
      */
-    status?: string;
+    scanned_at?: string | null;
+    /**
+     * Deployment Count
+     */
+    deployment_count?: number | null;
     [key: string]: unknown;
 };
 
@@ -3396,6 +3498,18 @@ export type SkillSummary = {
  */
 export type SkillTaint = {
     /**
+     * Var
+     */
+    var?: string;
+    /**
+     * Source Desc
+     */
+    source_desc?: string;
+    /**
+     * Sink Desc
+     */
+    sink_desc?: string;
+    /**
      * File
      */
     file?: string;
@@ -3403,18 +3517,6 @@ export type SkillTaint = {
      * Lines
      */
     lines?: Array<number>;
-    /**
-     * Sink Desc
-     */
-    sink_desc?: string;
-    /**
-     * Source Desc
-     */
-    source_desc?: string;
-    /**
-     * Var
-     */
-    var?: string;
     [key: string]: unknown;
 };
 
@@ -3434,6 +3536,34 @@ export type SkillVersionListView = {
  */
 export type SkillVersionSummary = {
     /**
+     * Scan Id
+     */
+    scan_id?: number | null;
+    /**
+     * Name
+     */
+    name?: string;
+    /**
+     * Hash
+     */
+    hash?: string;
+    /**
+     * Risk
+     */
+    risk?: string;
+    /**
+     * Status
+     */
+    status?: string;
+    /**
+     * Scanner Version
+     */
+    scanner_version?: string;
+    /**
+     * Scanned At
+     */
+    scanned_at?: string;
+    /**
      * Deployment Count
      */
     deployment_count?: number;
@@ -3441,34 +3571,6 @@ export type SkillVersionSummary = {
      * Deployment Status
      */
     deployment_status?: string;
-    /**
-     * Hash
-     */
-    hash?: string;
-    /**
-     * Name
-     */
-    name?: string;
-    /**
-     * Risk
-     */
-    risk?: string;
-    /**
-     * Scan Id
-     */
-    scan_id?: number | null;
-    /**
-     * Scanned At
-     */
-    scanned_at?: string;
-    /**
-     * Scanner Version
-     */
-    scanner_version?: string;
-    /**
-     * Status
-     */
-    status?: string;
     [key: string]: unknown;
 };
 
@@ -3477,13 +3579,13 @@ export type SkillVersionSummary = {
  */
 export type SsoStatusView = {
     /**
-     * Ldap
-     */
-    ldap: boolean;
-    /**
      * Oidc
      */
     oidc: boolean;
+    /**
+     * Ldap
+     */
+    ldap: boolean;
     [key: string]: unknown;
 };
 
@@ -3492,25 +3594,13 @@ export type SsoStatusView = {
  */
 export type StatsView = {
     /**
+     * Total
+     */
+    total: number;
+    /**
      * Allowed
      */
     allowed: number;
-    /**
-     * Bydecidedby
-     */
-    byDecidedBy: {
-        [key: string]: number;
-    };
-    /**
-     * Byhost
-     */
-    byHost: Array<HostStat>;
-    /**
-     * Byseverity
-     */
-    bySeverity: {
-        [key: string]: number;
-    };
     /**
      * Denied
      */
@@ -3528,9 +3618,21 @@ export type StatsView = {
      */
     sessions: number;
     /**
-     * Total
+     * Byseverity
      */
-    total: number;
+    bySeverity: {
+        [key: string]: number;
+    };
+    /**
+     * Bydecidedby
+     */
+    byDecidedBy: {
+        [key: string]: number;
+    };
+    /**
+     * Byhost
+     */
+    byHost: Array<HostStat>;
     [key: string]: unknown;
 };
 
@@ -3554,10 +3656,6 @@ export type StringListDiff = {
  */
 export type SubscoreDiff = {
     /**
-     * Delta
-     */
-    delta: number;
-    /**
      * From
      */
     from: number;
@@ -3565,6 +3663,10 @@ export type SubscoreDiff = {
      * To
      */
     to: number;
+    /**
+     * Delta
+     */
+    delta: number;
     [key: string]: unknown;
 };
 
@@ -3577,6 +3679,14 @@ export type TimeBucketRow = {
      */
     bucket: string;
     /**
+     * Total
+     */
+    total: number;
+    /**
+     * Denied
+     */
+    denied: number;
+    /**
      * By Rules
      */
     by_rules: number;
@@ -3584,14 +3694,6 @@ export type TimeBucketRow = {
      * By Watcher
      */
     by_watcher: number;
-    /**
-     * Denied
-     */
-    denied: number;
-    /**
-     * Total
-     */
-    total: number;
     [key: string]: unknown;
 };
 
@@ -3611,23 +3713,23 @@ export type TimeSeriesView = {
  */
 export type TraceEntry = {
     /**
+     * Seq
+     */
+    seq: number;
+    /**
      * Kind
      */
     kind: string;
+    /**
+     * Ts
+     */
+    ts: string;
     /**
      * Payload
      */
     payload: {
         [key: string]: unknown;
     };
-    /**
-     * Seq
-     */
-    seq: number;
-    /**
-     * Ts
-     */
-    ts: string;
     [key: string]: unknown;
 };
 
@@ -3636,17 +3738,9 @@ export type TraceEntry = {
  */
 export type TrialEffectiveConfig = {
     /**
-     * Active Rules
+     * Host Id
      */
-    active_rules?: Array<ActiveRuleBrief>;
-    /**
-     * Config Version
-     */
-    config_version: string;
-    /**
-     * Dlp Enabled
-     */
-    dlp_enabled?: boolean;
+    host_id: string;
     /**
      * Group Id
      */
@@ -3656,9 +3750,15 @@ export type TrialEffectiveConfig = {
      */
     group_name: string;
     /**
-     * Host Id
+     * Config Version
      */
-    host_id: string;
+    config_version: string;
+    /**
+     * Watcher
+     */
+    watcher?: {
+        [key: string]: unknown;
+    };
     /**
      * Policy
      */
@@ -3666,15 +3766,17 @@ export type TrialEffectiveConfig = {
         [key: string]: unknown;
     };
     /**
+     * Dlp Enabled
+     */
+    dlp_enabled?: boolean;
+    /**
+     * Active Rules
+     */
+    active_rules?: Array<ActiveRuleBrief>;
+    /**
      * Shadow Rules
      */
     shadow_rules?: Array<ActiveRuleBrief>;
-    /**
-     * Watcher
-     */
-    watcher?: {
-        [key: string]: unknown;
-    };
     [key: string]: unknown;
 };
 
@@ -3691,15 +3793,15 @@ export type TrialFinalDecision = {
      */
     decided_by: string | null;
     /**
+     * Reason
+     */
+    reason: string;
+    /**
      * Detail
      */
     detail?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Reason
-     */
-    reason: string;
     [key: string]: unknown;
 };
 
@@ -3708,17 +3810,13 @@ export type TrialFinalDecision = {
  */
 export type TrialInputView = {
     /**
-     * Args Text
-     */
-    args_text: string;
-    /**
      * Host Id
      */
     host_id: string;
     /**
-     * Intent
+     * Tool Name
      */
-    intent?: string | null;
+    tool_name: string;
     /**
      * Params
      */
@@ -3726,9 +3824,13 @@ export type TrialInputView = {
         [key: string]: unknown;
     };
     /**
-     * Tool Name
+     * Intent
      */
-    tool_name: string;
+    intent?: string | null;
+    /**
+     * Args Text
+     */
+    args_text: string;
     [key: string]: unknown;
 };
 
@@ -3737,9 +3839,17 @@ export type TrialInputView = {
  */
 export type TrialLayer = {
     /**
-     * Active Rule Count
+     * Stage
      */
-    active_rule_count?: number | null;
+    stage: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Verdict
+     */
+    verdict: string;
     /**
      * Detail
      */
@@ -3747,17 +3857,9 @@ export type TrialLayer = {
         [key: string]: unknown;
     } | string;
     /**
-     * Name
+     * Active Rule Count
      */
-    name: string;
-    /**
-     * Stage
-     */
-    stage: string;
-    /**
-     * Verdict
-     */
-    verdict: string;
+    active_rule_count?: number | null;
     [key: string]: unknown;
 };
 
@@ -3766,21 +3868,17 @@ export type TrialLayer = {
  */
 export type TrialRequest = {
     /**
-     * Group Id
-     */
-    group_id?: string;
-    /**
      * Host Id
      */
     host_id?: string;
     /**
-     * Include Watcher
+     * Group Id
      */
-    include_watcher?: boolean;
+    group_id?: string;
     /**
-     * Intent
+     * Tool Name
      */
-    intent?: string;
+    tool_name: string;
     /**
      * Params
      */
@@ -3788,27 +3886,31 @@ export type TrialRequest = {
         [key: string]: unknown;
     };
     /**
-     * Tool Name
+     * Intent
      */
-    tool_name: string;
+    intent?: string;
+    /**
+     * Include Watcher
+     */
+    include_watcher?: boolean;
 };
 
 /**
  * TrialResultView
  */
 export type TrialResultView = {
-    effective_config: TrialEffectiveConfig;
-    final_decision: TrialFinalDecision;
-    input: TrialInputView;
-    /**
-     * Layers
-     */
-    layers: Array<TrialLayer>;
-    self_learning: TrialSelfLearning;
     /**
      * Trial Id
      */
     trial_id: string;
+    input: TrialInputView;
+    effective_config: TrialEffectiveConfig;
+    /**
+     * Layers
+     */
+    layers: Array<TrialLayer>;
+    final_decision: TrialFinalDecision;
+    self_learning: TrialSelfLearning;
     [key: string]: unknown;
 };
 
@@ -3817,6 +3919,14 @@ export type TrialResultView = {
  */
 export type TrialSelfLearning = {
     /**
+     * Suggested Pattern
+     */
+    suggested_pattern: string | null;
+    /**
+     * Rule Type
+     */
+    rule_type: string | null;
+    /**
      * Eligible
      */
     eligible: boolean;
@@ -3824,14 +3934,6 @@ export type TrialSelfLearning = {
      * Note
      */
     note: string;
-    /**
-     * Rule Type
-     */
-    rule_type: string | null;
-    /**
-     * Suggested Pattern
-     */
-    suggested_pattern: string | null;
     [key: string]: unknown;
 };
 
@@ -3840,17 +3942,17 @@ export type TrialSelfLearning = {
  */
 export type TrifectaEvidence = {
     /**
-     * External Comms
+     * Reads Private
      */
-    external_comms?: Array<TrifectaSource> | null;
+    reads_private?: Array<TrifectaSource> | null;
     /**
      * Handles Untrusted
      */
     handles_untrusted?: Array<TrifectaSource> | null;
     /**
-     * Reads Private
+     * External Comms
      */
-    reads_private?: Array<TrifectaSource> | null;
+    external_comms?: Array<TrifectaSource> | null;
     [key: string]: unknown;
 };
 
@@ -3858,6 +3960,10 @@ export type TrifectaEvidence = {
  * TrifectaSource
  */
 export type TrifectaSource = {
+    /**
+     * Source
+     */
+    source?: string;
     /**
      * Certainty
      */
@@ -3868,10 +3974,6 @@ export type TrifectaSource = {
     evidence?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Source
-     */
-    source?: string;
     [key: string]: unknown;
 };
 
@@ -3880,17 +3982,17 @@ export type TrifectaSource = {
  */
 export type TrifectaView = {
     /**
-     * External Comms
+     * Reads Private
      */
-    external_comms?: boolean;
+    reads_private?: boolean;
     /**
      * Handles Untrusted
      */
     handles_untrusted?: boolean;
     /**
-     * Reads Private
+     * External Comms
      */
-    reads_private?: boolean;
+    external_comms?: boolean;
     [key: string]: unknown;
 };
 
@@ -3899,6 +4001,10 @@ export type TrifectaView = {
  */
 export type UserCreate = {
     /**
+     * Username
+     */
+    username: string;
+    /**
      * Password
      */
     password: string;
@@ -3906,10 +4012,6 @@ export type UserCreate = {
      * Role
      */
     role?: 'admin' | 'auditor';
-    /**
-     * Username
-     */
-    username: string;
 };
 
 /**
@@ -3938,29 +4040,29 @@ export type UserUpdate = {
  */
 export type UserView = {
     /**
-     * Active
+     * Username
      */
-    active?: boolean | null;
-    /**
-     * Avatarversion
-     */
-    avatarVersion: string;
-    /**
-     * Hasavatar
-     */
-    hasAvatar: boolean;
+    username: string;
     /**
      * Role
      */
     role: string;
     /**
+     * Hasavatar
+     */
+    hasAvatar: boolean;
+    /**
+     * Avatarversion
+     */
+    avatarVersion: string;
+    /**
      * Userid
      */
     userId?: number | null;
     /**
-     * Username
+     * Active
      */
-    username: string;
+    active?: boolean | null;
     [key: string]: unknown;
 };
 
@@ -3968,16 +4070,6 @@ export type UserView = {
  * ValidationError
  */
 export type ValidationError = {
-    /**
-     * Context
-     */
-    ctx?: {
-        [key: string]: unknown;
-    };
-    /**
-     * Input
-     */
-    input?: unknown;
     /**
      * Location
      */
@@ -3990,16 +4082,22 @@ export type ValidationError = {
      * Error Type
      */
     type: string;
+    /**
+     * Input
+     */
+    input?: unknown;
+    /**
+     * Context
+     */
+    ctx?: {
+        [key: string]: unknown;
+    };
 };
 
 /**
  * ValueDiff
  */
 export type ValueDiff = {
-    /**
-     * Changed
-     */
-    changed: boolean;
     /**
      * From
      */
@@ -4008,6 +4106,29 @@ export type ValueDiff = {
      * To
      */
     to: string | boolean | number | number | null;
+    /**
+     * Changed
+     */
+    changed: boolean;
+    [key: string]: unknown;
+};
+
+/**
+ * WatcherDiagnosis
+ */
+export type WatcherDiagnosis = {
+    /**
+     * Category
+     */
+    category: string;
+    /**
+     * Summary
+     */
+    summary: string;
+    /**
+     * Queue Ms
+     */
+    queue_ms?: number;
     [key: string]: unknown;
 };
 
@@ -4016,41 +4137,41 @@ export type ValueDiff = {
  */
 export type WatcherPatch = {
     /**
-     * Apiformat
+     * Enabled
      */
-    apiFormat?: 'openai' | 'anthropic' | null;
-    /**
-     * Apikey
-     */
-    apiKey?: string | null;
+    enabled?: boolean | null;
     /**
      * Baseurl
      */
     baseUrl?: string | null;
     /**
-     * Concurrency
+     * Apikey
      */
-    concurrency?: number | null;
+    apiKey?: string | null;
     /**
-     * Credential
+     * Apiformat
      */
-    credential?: string | null;
-    /**
-     * Enabled
-     */
-    enabled?: boolean | null;
-    /**
-     * Fallback Models
-     */
-    fallback_models?: Array<string> | null;
+    apiFormat?: 'openai' | 'anthropic' | null;
     /**
      * Model
      */
     model?: string | null;
     /**
+     * Concurrency
+     */
+    concurrency?: number | null;
+    /**
+     * Fallback Models
+     */
+    fallback_models?: Array<string> | null;
+    /**
      * Provider Id
      */
     provider_id?: string | null;
+    /**
+     * Credential
+     */
+    credential?: string | null;
 };
 
 /**
@@ -4065,42 +4186,42 @@ export type WatcherRequest = {
  */
 export type WatcherView = {
     /**
-     * Apiformat
+     * Enabled
      */
-    apiFormat: 'openai' | 'anthropic';
-    /**
-     * Apikey
-     */
-    apiKey: string;
+    enabled: boolean;
     /**
      * Baseurl
      */
     baseUrl: string;
     /**
+     * Apikey
+     */
+    apiKey: string;
+    /**
+     * Apiformat
+     */
+    apiFormat: 'openai' | 'anthropic';
+    /**
+     * Model
+     */
+    model: string;
+    /**
      * Concurrency
      */
     concurrency: number;
-    /**
-     * Credential
-     */
-    credential?: string;
-    /**
-     * Enabled
-     */
-    enabled: boolean;
     /**
      * Fallback Models
      */
     fallback_models?: Array<string>;
     /**
-     * Model
-     */
-    model: string;
-    provider?: ProviderSummary | null;
-    /**
      * Provider Id
      */
     provider_id?: string;
+    /**
+     * Credential
+     */
+    credential?: string;
+    provider?: ProviderSummary | null;
 };
 
 /**
@@ -4124,35 +4245,428 @@ export type ApiProvidersOkResult = {
     ok: boolean;
 };
 
-export type AlertsApiAlertsGetData = {
+export type StatusApiAuthStatusGetData = {
     body?: never;
     path?: never;
-    query?: {
-        /**
-         * Host Id
-         */
-        host_id?: string | null;
-    };
-    url: '/api/alerts';
+    query?: never;
+    url: '/api/auth/status';
 };
 
-export type AlertsApiAlertsGetErrors = {
+export type StatusApiAuthStatusGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: AuthStatusView;
+};
+
+export type StatusApiAuthStatusGetResponse = StatusApiAuthStatusGetResponses[keyof StatusApiAuthStatusGetResponses];
+
+export type LoginApiAuthLoginPostData = {
+    body: LoginRequest;
+    path?: never;
+    query?: never;
+    url: '/api/auth/login';
+};
+
+export type LoginApiAuthLoginPostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AlertsApiAlertsGetError = AlertsApiAlertsGetErrors[keyof AlertsApiAlertsGetErrors];
+export type LoginApiAuthLoginPostError = LoginApiAuthLoginPostErrors[keyof LoginApiAuthLoginPostErrors];
 
-export type AlertsApiAlertsGetResponses = {
+export type LoginApiAuthLoginPostResponses = {
     /**
      * Successful Response
      */
-    200: AlertListView;
+    200: LoginResultView;
 };
 
-export type AlertsApiAlertsGetResponse = AlertsApiAlertsGetResponses[keyof AlertsApiAlertsGetResponses];
+export type LoginApiAuthLoginPostResponse = LoginApiAuthLoginPostResponses[keyof LoginApiAuthLoginPostResponses];
+
+export type LogoutApiAuthLogoutPostData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/logout';
+};
+
+export type LogoutApiAuthLogoutPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApiAuthOkResult;
+};
+
+export type LogoutApiAuthLogoutPostResponse = LogoutApiAuthLogoutPostResponses[keyof LogoutApiAuthLogoutPostResponses];
+
+export type SsoStatusApiAuthSsoStatusGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/sso-status';
+};
+
+export type SsoStatusApiAuthSsoStatusGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SsoStatusView;
+};
+
+export type SsoStatusApiAuthSsoStatusGetResponse = SsoStatusApiAuthSsoStatusGetResponses[keyof SsoStatusApiAuthSsoStatusGetResponses];
+
+export type OidcAuthorizeApiAuthOidcAuthorizeGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/oidc/authorize';
+};
+
+export type OidcAuthorizeApiAuthOidcAuthorizeGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type OidcCallbackApiAuthOidcCallbackGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Code
+         */
+        code?: string;
+        /**
+         * State
+         */
+        state?: string;
+    };
+    url: '/api/auth/oidc/callback';
+};
+
+export type OidcCallbackApiAuthOidcCallbackGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type OidcCallbackApiAuthOidcCallbackGetError = OidcCallbackApiAuthOidcCallbackGetErrors[keyof OidcCallbackApiAuthOidcCallbackGetErrors];
+
+export type OidcCallbackApiAuthOidcCallbackGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type LdapLoginApiAuthLdapPostData = {
+    body: LoginRequest;
+    path?: never;
+    query?: never;
+    url: '/api/auth/ldap';
+};
+
+export type LdapLoginApiAuthLdapPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type LdapLoginApiAuthLdapPostError = LdapLoginApiAuthLdapPostErrors[keyof LdapLoginApiAuthLdapPostErrors];
+
+export type LdapLoginApiAuthLdapPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: LoginResultView;
+};
+
+export type LdapLoginApiAuthLdapPostResponse = LdapLoginApiAuthLdapPostResponses[keyof LdapLoginApiAuthLdapPostResponses];
+
+export type MeApiAuthMeGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/me';
+};
+
+export type MeApiAuthMeGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: UserView;
+};
+
+export type MeApiAuthMeGetResponse = MeApiAuthMeGetResponses[keyof MeApiAuthMeGetResponses];
+
+export type UpdateProfileApiAuthProfilePutData = {
+    body: ProfileUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/auth/profile';
+};
+
+export type UpdateProfileApiAuthProfilePutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateProfileApiAuthProfilePutError = UpdateProfileApiAuthProfilePutErrors[keyof UpdateProfileApiAuthProfilePutErrors];
+
+export type UpdateProfileApiAuthProfilePutResponses = {
+    /**
+     * Successful Response
+     */
+    200: UserView;
+};
+
+export type UpdateProfileApiAuthProfilePutResponse = UpdateProfileApiAuthProfilePutResponses[keyof UpdateProfileApiAuthProfilePutResponses];
+
+export type ChangePasswordApiAuthPasswordPutData = {
+    body: PasswordUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/auth/password';
+};
+
+export type ChangePasswordApiAuthPasswordPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ChangePasswordApiAuthPasswordPutError = ChangePasswordApiAuthPasswordPutErrors[keyof ChangePasswordApiAuthPasswordPutErrors];
+
+export type ChangePasswordApiAuthPasswordPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApiAuthOkResult;
+};
+
+export type ChangePasswordApiAuthPasswordPutResponse = ChangePasswordApiAuthPasswordPutResponses[keyof ChangePasswordApiAuthPasswordPutResponses];
+
+export type AvatarApiAuthAvatarGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/avatar';
+};
+
+export type AvatarApiAuthAvatarGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type ListUsersApiUsersGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/users';
+};
+
+export type ListUsersApiUsersGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: UserListView;
+};
+
+export type ListUsersApiUsersGetResponse = ListUsersApiUsersGetResponses[keyof ListUsersApiUsersGetResponses];
+
+export type CreateUserApiUsersPostData = {
+    body: UserCreate;
+    path?: never;
+    query?: never;
+    url: '/api/users';
+};
+
+export type CreateUserApiUsersPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateUserApiUsersPostError = CreateUserApiUsersPostErrors[keyof CreateUserApiUsersPostErrors];
+
+export type CreateUserApiUsersPostResponses = {
+    /**
+     * Successful Response
+     */
+    201: UserView;
+};
+
+export type CreateUserApiUsersPostResponse = CreateUserApiUsersPostResponses[keyof CreateUserApiUsersPostResponses];
+
+export type UpdateUserApiUsersUserIdPatchData = {
+    body: UserUpdate;
+    path: {
+        /**
+         * User Id
+         */
+        user_id: number;
+    };
+    query?: never;
+    url: '/api/users/{user_id}';
+};
+
+export type UpdateUserApiUsersUserIdPatchErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateUserApiUsersUserIdPatchError = UpdateUserApiUsersUserIdPatchErrors[keyof UpdateUserApiUsersUserIdPatchErrors];
+
+export type UpdateUserApiUsersUserIdPatchResponses = {
+    /**
+     * Successful Response
+     */
+    200: UserView;
+};
+
+export type UpdateUserApiUsersUserIdPatchResponse = UpdateUserApiUsersUserIdPatchResponses[keyof UpdateUserApiUsersUserIdPatchResponses];
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostData = {
+    body: PasswordReset;
+    path: {
+        /**
+         * User Id
+         */
+        user_id: number;
+    };
+    query?: never;
+    url: '/api/users/{user_id}/reset-password';
+};
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostError = ResetPasswordApiUsersUserIdResetPasswordPostErrors[keyof ResetPasswordApiUsersUserIdResetPasswordPostErrors];
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApiAuthOkResult;
+};
+
+export type ResetPasswordApiUsersUserIdResetPasswordPostResponse = ResetPasswordApiUsersUserIdResetPasswordPostResponses[keyof ResetPasswordApiUsersUserIdResetPasswordPostResponses];
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/watcher/diagnostics';
+};
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetError = WatcherDiagnosticsApiWatcherDiagnosticsGetErrors[keyof WatcherDiagnosticsApiWatcherDiagnosticsGetErrors];
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: DiagnosticsView;
+};
+
+export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponse = WatcherDiagnosticsApiWatcherDiagnosticsGetResponses[keyof WatcherDiagnosticsApiWatcherDiagnosticsGetResponses];
+
+export type ListReviewsApiReviewsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * State
+         */
+        state?: string;
+        /**
+         * Priority
+         */
+        priority?: string;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/reviews';
+};
+
+export type ListReviewsApiReviewsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListReviewsApiReviewsGetError = ListReviewsApiReviewsGetErrors[keyof ListReviewsApiReviewsGetErrors];
+
+export type ListReviewsApiReviewsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReviewListView;
+};
+
+export type ListReviewsApiReviewsGetResponse = ListReviewsApiReviewsGetResponses[keyof ListReviewsApiReviewsGetResponses];
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostData = {
+    body: ReviewResolution;
+    path: {
+        /**
+         * Tool Call Id
+         */
+        tool_call_id: string;
+    };
+    query?: never;
+    url: '/api/reviews/{tool_call_id}/resolve';
+};
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostError = ResolveReviewApiReviewsToolCallIdResolvePostErrors[keyof ResolveReviewApiReviewsToolCallIdResolvePostErrors];
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReviewResolveView;
+};
+
+export type ResolveReviewApiReviewsToolCallIdResolvePostResponse = ResolveReviewApiReviewsToolCallIdResolvePostResponses[keyof ResolveReviewApiReviewsToolCallIdResolvePostResponses];
 
 export type ApprovalStatesApiApprovalsGetData = {
     body?: never;
@@ -4222,7 +4736,71 @@ export type ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses 
 
 export type ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponse = ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses[keyof ApprovalStateHistoryApiApprovalsHostIdToolCallIdHistoryGetResponses];
 
-export type AuditBlocksApiAuditBlocksGetData = {
+export type CancelApprovalApiApprovalsHostIdToolCallIdCancelPostData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+        /**
+         * Tool Call Id
+         */
+        tool_call_id: string;
+    };
+    query?: never;
+    url: '/api/approvals/{host_id}/{tool_call_id}/cancel';
+};
+
+export type CancelApprovalApiApprovalsHostIdToolCallIdCancelPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelApprovalApiApprovalsHostIdToolCallIdCancelPostError = CancelApprovalApiApprovalsHostIdToolCallIdCancelPostErrors[keyof CancelApprovalApiApprovalsHostIdToolCallIdCancelPostErrors];
+
+export type CancelApprovalApiApprovalsHostIdToolCallIdCancelPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApprovalCancelView;
+};
+
+export type CancelApprovalApiApprovalsHostIdToolCallIdCancelPostResponse = CancelApprovalApiApprovalsHostIdToolCallIdCancelPostResponses[keyof CancelApprovalApiApprovalsHostIdToolCallIdCancelPostResponses];
+
+export type NotificationAttemptsApiNotificationsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Tool Call Id
+         */
+        tool_call_id?: string;
+    };
+    url: '/api/notifications';
+};
+
+export type NotificationAttemptsApiNotificationsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type NotificationAttemptsApiNotificationsGetError = NotificationAttemptsApiNotificationsGetErrors[keyof NotificationAttemptsApiNotificationsGetErrors];
+
+export type NotificationAttemptsApiNotificationsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: NotificationListView;
+};
+
+export type NotificationAttemptsApiNotificationsGetResponse = NotificationAttemptsApiNotificationsGetResponses[keyof NotificationAttemptsApiNotificationsGetResponses];
+
+export type AuditSessionsApiAuditSessionsGetData = {
     body?: never;
     path?: never;
     query?: {
@@ -4235,56 +4813,124 @@ export type AuditBlocksApiAuditBlocksGetData = {
          */
         host_id?: string | null;
     };
-    url: '/api/audit/blocks';
+    url: '/api/audit/sessions';
 };
 
-export type AuditBlocksApiAuditBlocksGetErrors = {
+export type AuditSessionsApiAuditSessionsGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AuditBlocksApiAuditBlocksGetError = AuditBlocksApiAuditBlocksGetErrors[keyof AuditBlocksApiAuditBlocksGetErrors];
+export type AuditSessionsApiAuditSessionsGetError = AuditSessionsApiAuditSessionsGetErrors[keyof AuditSessionsApiAuditSessionsGetErrors];
 
-export type AuditBlocksApiAuditBlocksGetResponses = {
+export type AuditSessionsApiAuditSessionsGetResponses = {
     /**
      * Successful Response
      */
-    200: BlockListView;
+    200: SessionListView;
 };
 
-export type AuditBlocksApiAuditBlocksGetResponse = AuditBlocksApiAuditBlocksGetResponses[keyof AuditBlocksApiAuditBlocksGetResponses];
+export type AuditSessionsApiAuditSessionsGetResponse = AuditSessionsApiAuditSessionsGetResponses[keyof AuditSessionsApiAuditSessionsGetResponses];
 
-export type AuditEvalApiAuditEvalGetData = {
+export type RuntimeEventsApiEventsGetData = {
     body?: never;
     path?: never;
     query?: {
         /**
-         * Host Id
+         * Range
          */
-        host_id?: string | null;
+        range?: string;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Cursor
+         */
+        cursor?: string;
     };
-    url: '/api/audit/eval';
+    url: '/api/events';
 };
 
-export type AuditEvalApiAuditEvalGetErrors = {
+export type RuntimeEventsApiEventsGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AuditEvalApiAuditEvalGetError = AuditEvalApiAuditEvalGetErrors[keyof AuditEvalApiAuditEvalGetErrors];
+export type RuntimeEventsApiEventsGetError = RuntimeEventsApiEventsGetErrors[keyof RuntimeEventsApiEventsGetErrors];
 
-export type AuditEvalApiAuditEvalGetResponses = {
+export type RuntimeEventsApiEventsGetResponses = {
     /**
      * Successful Response
      */
-    200: EvalView;
+    200: LedgerSnapshot;
 };
 
-export type AuditEvalApiAuditEvalGetResponse = AuditEvalApiAuditEvalGetResponses[keyof AuditEvalApiAuditEvalGetResponses];
+export type RuntimeEventsApiEventsGetResponse = RuntimeEventsApiEventsGetResponses[keyof RuntimeEventsApiEventsGetResponses];
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetData = {
+    body?: never;
+    path: {
+        /**
+         * Session Id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/audit/sessions/{session_id}/trace';
+};
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetError = AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors[keyof AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors];
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionTraceView;
+};
+
+export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponse = AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses[keyof AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses];
+
+export type AuditSessionApiAuditSessionsSessionIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Session Id
+         */
+        session_id: string;
+    };
+    query?: never;
+    url: '/api/audit/sessions/{session_id}';
+};
+
+export type AuditSessionApiAuditSessionsSessionIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditSessionApiAuditSessionsSessionIdGetError = AuditSessionApiAuditSessionsSessionIdGetErrors[keyof AuditSessionApiAuditSessionsSessionIdGetErrors];
+
+export type AuditSessionApiAuditSessionsSessionIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionDetailView;
+};
+
+export type AuditSessionApiAuditSessionsSessionIdGetResponse = AuditSessionApiAuditSessionsSessionIdGetResponses[keyof AuditSessionApiAuditSessionsSessionIdGetResponses];
 
 export type AuditExportApiAuditExportGetData = {
     body?: never;
@@ -4321,6 +4967,172 @@ export type AuditExportApiAuditExportGetResponses = {
      */
     200: unknown;
 };
+
+export type AuditEvalApiAuditEvalGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string | null;
+    };
+    url: '/api/audit/eval';
+};
+
+export type AuditEvalApiAuditEvalGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AuditEvalApiAuditEvalGetError = AuditEvalApiAuditEvalGetErrors[keyof AuditEvalApiAuditEvalGetErrors];
+
+export type AuditEvalApiAuditEvalGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: EvalView;
+};
+
+export type AuditEvalApiAuditEvalGetResponse = AuditEvalApiAuditEvalGetResponses[keyof AuditEvalApiAuditEvalGetResponses];
+
+export type StatsApiStatsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string | null;
+    };
+    url: '/api/stats';
+};
+
+export type StatsApiStatsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StatsApiStatsGetError = StatsApiStatsGetErrors[keyof StatsApiStatsGetErrors];
+
+export type StatsApiStatsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: StatsView;
+};
+
+export type StatsApiStatsGetResponse = StatsApiStatsGetResponses[keyof StatsApiStatsGetResponses];
+
+export type AlertsApiAlertsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string | null;
+    };
+    url: '/api/alerts';
+};
+
+export type AlertsApiAlertsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AlertsApiAlertsGetError = AlertsApiAlertsGetErrors[keyof AlertsApiAlertsGetErrors];
+
+export type AlertsApiAlertsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: AlertListView;
+};
+
+export type AlertsApiAlertsGetResponse = AlertsApiAlertsGetResponses[keyof AlertsApiAlertsGetResponses];
+
+export type RuleHitsApiAuditRuleHitsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string | null;
+    };
+    url: '/api/audit/rule-hits';
+};
+
+export type RuleHitsApiAuditRuleHitsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RuleHitsApiAuditRuleHitsGetError = RuleHitsApiAuditRuleHitsGetErrors[keyof RuleHitsApiAuditRuleHitsGetErrors];
+
+export type RuleHitsApiAuditRuleHitsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleHitListView;
+};
+
+export type RuleHitsApiAuditRuleHitsGetResponse = RuleHitsApiAuditRuleHitsGetResponses[keyof RuleHitsApiAuditRuleHitsGetResponses];
+
+export type TimeseriesApiAuditTimeseriesGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string | null;
+    };
+    url: '/api/audit/timeseries';
+};
+
+export type TimeseriesApiAuditTimeseriesGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type TimeseriesApiAuditTimeseriesGetError = TimeseriesApiAuditTimeseriesGetErrors[keyof TimeseriesApiAuditTimeseriesGetErrors];
+
+export type TimeseriesApiAuditTimeseriesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: TimeSeriesView;
+};
+
+export type TimeseriesApiAuditTimeseriesGetResponse = TimeseriesApiAuditTimeseriesGetResponses[keyof TimeseriesApiAuditTimeseriesGetResponses];
+
+export type AuditVerifyApiAuditVerifyGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/audit/verify';
+};
+
+export type AuditVerifyApiAuditVerifyGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: IntegrityView;
+};
+
+export type AuditVerifyApiAuditVerifyGetResponse = AuditVerifyApiAuditVerifyGetResponses[keyof AuditVerifyApiAuditVerifyGetResponses];
 
 export type AuditRetentionStatusApiAuditRetentionGetData = {
     body?: never;
@@ -4377,37 +5189,7 @@ export type AuditRetentionRunApiAuditRetentionRunPostResponses = {
 
 export type AuditRetentionRunApiAuditRetentionRunPostResponse = AuditRetentionRunApiAuditRetentionRunPostResponses[keyof AuditRetentionRunApiAuditRetentionRunPostResponses];
 
-export type RuleHitsApiAuditRuleHitsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Host Id
-         */
-        host_id?: string | null;
-    };
-    url: '/api/audit/rule-hits';
-};
-
-export type RuleHitsApiAuditRuleHitsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RuleHitsApiAuditRuleHitsGetError = RuleHitsApiAuditRuleHitsGetErrors[keyof RuleHitsApiAuditRuleHitsGetErrors];
-
-export type RuleHitsApiAuditRuleHitsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleHitListView;
-};
-
-export type RuleHitsApiAuditRuleHitsGetResponse = RuleHitsApiAuditRuleHitsGetResponses[keyof RuleHitsApiAuditRuleHitsGetResponses];
-
-export type AuditSessionsApiAuditSessionsGetData = {
+export type AuditBlocksApiAuditBlocksGetData = {
     body?: never;
     path?: never;
     query?: {
@@ -4420,88 +5202,607 @@ export type AuditSessionsApiAuditSessionsGetData = {
          */
         host_id?: string | null;
     };
-    url: '/api/audit/sessions';
+    url: '/api/audit/blocks';
 };
 
-export type AuditSessionsApiAuditSessionsGetErrors = {
+export type AuditBlocksApiAuditBlocksGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AuditSessionsApiAuditSessionsGetError = AuditSessionsApiAuditSessionsGetErrors[keyof AuditSessionsApiAuditSessionsGetErrors];
+export type AuditBlocksApiAuditBlocksGetError = AuditBlocksApiAuditBlocksGetErrors[keyof AuditBlocksApiAuditBlocksGetErrors];
 
-export type AuditSessionsApiAuditSessionsGetResponses = {
+export type AuditBlocksApiAuditBlocksGetResponses = {
     /**
      * Successful Response
      */
-    200: SessionListView;
+    200: BlockListView;
 };
 
-export type AuditSessionsApiAuditSessionsGetResponse = AuditSessionsApiAuditSessionsGetResponses[keyof AuditSessionsApiAuditSessionsGetResponses];
+export type AuditBlocksApiAuditBlocksGetResponse = AuditBlocksApiAuditBlocksGetResponses[keyof AuditBlocksApiAuditBlocksGetResponses];
 
-export type AuditSessionApiAuditSessionsSessionIdGetData = {
+export type GetRulesApiRulesGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Group Id
+         */
+        group_id?: string;
+    };
+    url: '/api/rules';
+};
+
+export type GetRulesApiRulesGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetRulesApiRulesGetError = GetRulesApiRulesGetErrors[keyof GetRulesApiRulesGetErrors];
+
+export type GetRulesApiRulesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: RulesBundleView;
+};
+
+export type GetRulesApiRulesGetResponse = GetRulesApiRulesGetResponses[keyof GetRulesApiRulesGetResponses];
+
+export type CreateRuleApiRulesPostData = {
+    body: ManualRule;
+    path?: never;
+    query?: never;
+    url: '/api/rules';
+};
+
+export type CreateRuleApiRulesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateRuleApiRulesPostError = CreateRuleApiRulesPostErrors[keyof CreateRuleApiRulesPostErrors];
+
+export type CreateRuleApiRulesPostResponses = {
+    /**
+     * Successful Response
+     */
+    201: RuleCandidateRow;
+};
+
+export type CreateRuleApiRulesPostResponse = CreateRuleApiRulesPostResponses[keyof CreateRuleApiRulesPostResponses];
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostData = {
+    body: RuleShadow;
+    path: {
+        /**
+         * Candidate Id
+         */
+        candidate_id: string;
+    };
+    query?: never;
+    url: '/api/rules/candidates/{candidate_id}/shadow';
+};
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostError = ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors[keyof ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors];
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleCandidateRow;
+};
+
+export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponse = ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses[keyof ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses];
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostData = {
+    body: RuleApproval;
+    path: {
+        /**
+         * Candidate Id
+         */
+        candidate_id: string;
+    };
+    query?: never;
+    url: '/api/rules/pending/{candidate_id}/approve';
+};
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostError = ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors[keyof ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors];
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleApprovalResultView;
+};
+
+export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponse = ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses[keyof ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses];
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostData = {
+    body: RuleApproval;
+    path: {
+        /**
+         * Candidate Id
+         */
+        candidate_id: string;
+    };
+    query?: never;
+    url: '/api/rules/candidates/{candidate_id}/activate';
+};
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostError = ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors[keyof ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors];
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleApprovalResultView;
+};
+
+export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponse = ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses[keyof ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses];
+
+export type RejectCandidateApiRulesPendingCandidateIdRejectPostData = {
+    body: RuleReview;
+    path: {
+        /**
+         * Candidate Id
+         */
+        candidate_id: string;
+    };
+    query?: never;
+    url: '/api/rules/pending/{candidate_id}/reject';
+};
+
+export type RejectCandidateApiRulesPendingCandidateIdRejectPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RejectCandidateApiRulesPendingCandidateIdRejectPostError = RejectCandidateApiRulesPendingCandidateIdRejectPostErrors[keyof RejectCandidateApiRulesPendingCandidateIdRejectPostErrors];
+
+export type RejectCandidateApiRulesPendingCandidateIdRejectPostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RejectCandidateApiRulesPendingCandidateIdRejectPostResponse = RejectCandidateApiRulesPendingCandidateIdRejectPostResponses[keyof RejectCandidateApiRulesPendingCandidateIdRejectPostResponses];
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostData = {
+    body: FalsePositive;
+    path: {
+        /**
+         * Rule Id
+         */
+        rule_id: string;
+    };
+    query?: never;
+    url: '/api/rules/{rule_id}/false-positive';
+};
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostError = MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors[keyof MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors];
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleCandidateRow;
+};
+
+export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponse = MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses[keyof MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses];
+
+export type RetireRuleApiRulesRuleIdRetirePostData = {
+    body: RuleReview;
+    path: {
+        /**
+         * Rule Id
+         */
+        rule_id: string;
+    };
+    query?: never;
+    url: '/api/rules/{rule_id}/retire';
+};
+
+export type RetireRuleApiRulesRuleIdRetirePostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetireRuleApiRulesRuleIdRetirePostError = RetireRuleApiRulesRuleIdRetirePostErrors[keyof RetireRuleApiRulesRuleIdRetirePostErrors];
+
+export type RetireRuleApiRulesRuleIdRetirePostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RetireRuleApiRulesRuleIdRetirePostResponse = RetireRuleApiRulesRuleIdRetirePostResponses[keyof RetireRuleApiRulesRuleIdRetirePostResponses];
+
+export type ListRuleExceptionsApiRulesExceptionsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Rule Id
+         */
+        rule_id?: string;
+    };
+    url: '/api/rules/exceptions';
+};
+
+export type ListRuleExceptionsApiRulesExceptionsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListRuleExceptionsApiRulesExceptionsGetError = ListRuleExceptionsApiRulesExceptionsGetErrors[keyof ListRuleExceptionsApiRulesExceptionsGetErrors];
+
+export type ListRuleExceptionsApiRulesExceptionsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleExceptionListView;
+};
+
+export type ListRuleExceptionsApiRulesExceptionsGetResponse = ListRuleExceptionsApiRulesExceptionsGetResponses[keyof ListRuleExceptionsApiRulesExceptionsGetResponses];
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostData = {
+    body: RuleException;
+    path: {
+        /**
+         * Rule Id
+         */
+        rule_id: string;
+    };
+    query?: never;
+    url: '/api/rules/{rule_id}/exceptions';
+};
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostError = CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors[keyof CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors];
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleExceptionRow;
+};
+
+export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponse = CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses[keyof CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses];
+
+export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostData = {
     body?: never;
     path: {
         /**
-         * Session Id
+         * Exception Id
          */
-        session_id: string;
+        exception_id: string;
     };
     query?: never;
-    url: '/api/audit/sessions/{session_id}';
+    url: '/api/rules/exceptions/{exception_id}/revoke';
 };
 
-export type AuditSessionApiAuditSessionsSessionIdGetErrors = {
+export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AuditSessionApiAuditSessionsSessionIdGetError = AuditSessionApiAuditSessionsSessionIdGetErrors[keyof AuditSessionApiAuditSessionsSessionIdGetErrors];
+export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostError = RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors[keyof RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors];
 
-export type AuditSessionApiAuditSessionsSessionIdGetResponses = {
+export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses = {
     /**
      * Successful Response
      */
-    200: SessionDetailView;
+    204: void;
 };
 
-export type AuditSessionApiAuditSessionsSessionIdGetResponse = AuditSessionApiAuditSessionsSessionIdGetResponses[keyof AuditSessionApiAuditSessionsSessionIdGetResponses];
+export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponse = RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses[keyof RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses];
 
-export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetData = {
+export type ListRuleVersionsApiRulesRuleIdVersionsGetData = {
     body?: never;
     path: {
         /**
-         * Session Id
+         * Rule Id
          */
-        session_id: string;
+        rule_id: string;
     };
     query?: never;
-    url: '/api/audit/sessions/{session_id}/trace';
+    url: '/api/rules/{rule_id}/versions';
 };
 
-export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors = {
+export type ListRuleVersionsApiRulesRuleIdVersionsGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetError = AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors[keyof AuditSessionTraceApiAuditSessionsSessionIdTraceGetErrors];
+export type ListRuleVersionsApiRulesRuleIdVersionsGetError = ListRuleVersionsApiRulesRuleIdVersionsGetErrors[keyof ListRuleVersionsApiRulesRuleIdVersionsGetErrors];
 
-export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses = {
+export type ListRuleVersionsApiRulesRuleIdVersionsGetResponses = {
     /**
      * Successful Response
      */
-    200: SessionTraceView;
+    200: RuleVersionListView;
 };
 
-export type AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponse = AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses[keyof AuditSessionTraceApiAuditSessionsSessionIdTraceGetResponses];
+export type ListRuleVersionsApiRulesRuleIdVersionsGetResponse = ListRuleVersionsApiRulesRuleIdVersionsGetResponses[keyof ListRuleVersionsApiRulesRuleIdVersionsGetResponses];
 
-export type TimeseriesApiAuditTimeseriesGetData = {
+export type RollbackRuleApiRulesRuleIdRollbackPostData = {
+    body: RuleRollback;
+    path: {
+        /**
+         * Rule Id
+         */
+        rule_id: string;
+    };
+    query?: never;
+    url: '/api/rules/{rule_id}/rollback';
+};
+
+export type RollbackRuleApiRulesRuleIdRollbackPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RollbackRuleApiRulesRuleIdRollbackPostError = RollbackRuleApiRulesRuleIdRollbackPostErrors[keyof RollbackRuleApiRulesRuleIdRollbackPostErrors];
+
+export type RollbackRuleApiRulesRuleIdRollbackPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RuleRow;
+};
+
+export type RollbackRuleApiRulesRuleIdRollbackPostResponse = RollbackRuleApiRulesRuleIdRollbackPostResponses[keyof RollbackRuleApiRulesRuleIdRollbackPostResponses];
+
+export type TrialRunApiTrialRunPostData = {
+    body: TrialRequest;
+    path?: never;
+    query?: never;
+    url: '/api/trial-run';
+};
+
+export type TrialRunApiTrialRunPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type TrialRunApiTrialRunPostError = TrialRunApiTrialRunPostErrors[keyof TrialRunApiTrialRunPostErrors];
+
+export type TrialRunApiTrialRunPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: TrialResultView;
+};
+
+export type TrialRunApiTrialRunPostResponse = TrialRunApiTrialRunPostResponses[keyof TrialRunApiTrialRunPostResponses];
+
+export type SelfCheckApiSystemSelfCheckGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system/self-check';
+};
+
+export type SelfCheckApiSystemSelfCheckGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SelfCheckView;
+};
+
+export type SelfCheckApiSystemSelfCheckGetResponse = SelfCheckApiSystemSelfCheckGetResponses[keyof SelfCheckApiSystemSelfCheckGetResponses];
+
+export type ScanApiSkillsScanPostData = {
+    body: SkillScanRequest;
+    path?: never;
+    query?: never;
+    url: '/api/skills/scan';
+};
+
+export type ScanApiSkillsScanPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ScanApiSkillsScanPostError = ScanApiSkillsScanPostErrors[keyof ScanApiSkillsScanPostErrors];
+
+export type ScanApiSkillsScanPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: SkillRecord;
+};
+
+export type ScanApiSkillsScanPostResponse = ScanApiSkillsScanPostResponses[keyof ScanApiSkillsScanPostResponses];
+
+export type ListApiSkillsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Host Id
+         */
+        host_id?: string;
+    };
+    url: '/api/skills';
+};
+
+export type ListApiSkillsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListApiSkillsGetError = ListApiSkillsGetErrors[keyof ListApiSkillsGetErrors];
+
+export type ListApiSkillsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SkillListView;
+};
+
+export type ListApiSkillsGetResponse = ListApiSkillsGetResponses[keyof ListApiSkillsGetResponses];
+
+export type ScanDetailApiSkillsScansScanIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Id
+         */
+        scan_id: string;
+    };
+    query?: never;
+    url: '/api/skills/scans/{scan_id}';
+};
+
+export type ScanDetailApiSkillsScansScanIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ScanDetailApiSkillsScansScanIdGetError = ScanDetailApiSkillsScansScanIdGetErrors[keyof ScanDetailApiSkillsScansScanIdGetErrors];
+
+export type ScanDetailApiSkillsScansScanIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SkillScan;
+};
+
+export type ScanDetailApiSkillsScansScanIdGetResponse = ScanDetailApiSkillsScansScanIdGetResponses[keyof ScanDetailApiSkillsScansScanIdGetResponses];
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Scan Id
+         */
+        scan_id: string;
+        /**
+         * Other Id
+         */
+        other_id: string;
+    };
+    query?: never;
+    url: '/api/skills/scans/{scan_id}/diff/{other_id}';
+};
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetError = ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors[keyof ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors];
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SkillDiff;
+};
+
+export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponse = ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses[keyof ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses];
+
+export type DeploymentsApiSkillsDeploymentsGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Skill Name
+         */
+        skill_name?: string;
+        /**
+         * Package Hash
+         */
+        package_hash?: string;
+    };
+    url: '/api/skills/deployments';
+};
+
+export type DeploymentsApiSkillsDeploymentsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeploymentsApiSkillsDeploymentsGetError = DeploymentsApiSkillsDeploymentsGetErrors[keyof DeploymentsApiSkillsDeploymentsGetErrors];
+
+export type DeploymentsApiSkillsDeploymentsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: DeploymentListView;
+};
+
+export type DeploymentsApiSkillsDeploymentsGetResponse = DeploymentsApiSkillsDeploymentsGetResponses[keyof DeploymentsApiSkillsDeploymentsGetResponses];
+
+export type RevisionsApiSkillsRevisionsGetData = {
     body?: never;
     path?: never;
     query?: {
@@ -4510,391 +5811,88 @@ export type TimeseriesApiAuditTimeseriesGetData = {
          */
         host_id?: string | null;
     };
-    url: '/api/audit/timeseries';
+    url: '/api/skills/revisions';
 };
 
-export type TimeseriesApiAuditTimeseriesGetErrors = {
+export type RevisionsApiSkillsRevisionsGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type TimeseriesApiAuditTimeseriesGetError = TimeseriesApiAuditTimeseriesGetErrors[keyof TimeseriesApiAuditTimeseriesGetErrors];
+export type RevisionsApiSkillsRevisionsGetError = RevisionsApiSkillsRevisionsGetErrors[keyof RevisionsApiSkillsRevisionsGetErrors];
 
-export type TimeseriesApiAuditTimeseriesGetResponses = {
+export type RevisionsApiSkillsRevisionsGetResponses = {
     /**
      * Successful Response
      */
-    200: TimeSeriesView;
+    200: RevisionView;
 };
 
-export type TimeseriesApiAuditTimeseriesGetResponse = TimeseriesApiAuditTimeseriesGetResponses[keyof TimeseriesApiAuditTimeseriesGetResponses];
+export type RevisionsApiSkillsRevisionsGetResponse = RevisionsApiSkillsRevisionsGetResponses[keyof RevisionsApiSkillsRevisionsGetResponses];
 
-export type AuditVerifyApiAuditVerifyGetData = {
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostData = {
     body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/audit/verify';
-};
-
-export type AuditVerifyApiAuditVerifyGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: IntegrityView;
-};
-
-export type AuditVerifyApiAuditVerifyGetResponse = AuditVerifyApiAuditVerifyGetResponses[keyof AuditVerifyApiAuditVerifyGetResponses];
-
-export type AvatarApiAuthAvatarGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auth/avatar';
-};
-
-export type AvatarApiAuthAvatarGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type LdapLoginApiAuthLdapPostData = {
-    body: LoginRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/ldap';
-};
-
-export type LdapLoginApiAuthLdapPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type LdapLoginApiAuthLdapPostError = LdapLoginApiAuthLdapPostErrors[keyof LdapLoginApiAuthLdapPostErrors];
-
-export type LdapLoginApiAuthLdapPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: LoginResultView;
-};
-
-export type LdapLoginApiAuthLdapPostResponse = LdapLoginApiAuthLdapPostResponses[keyof LdapLoginApiAuthLdapPostResponses];
-
-export type LoginApiAuthLoginPostData = {
-    body: LoginRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/login';
-};
-
-export type LoginApiAuthLoginPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type LoginApiAuthLoginPostError = LoginApiAuthLoginPostErrors[keyof LoginApiAuthLoginPostErrors];
-
-export type LoginApiAuthLoginPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: LoginResultView;
-};
-
-export type LoginApiAuthLoginPostResponse = LoginApiAuthLoginPostResponses[keyof LoginApiAuthLoginPostResponses];
-
-export type LogoutApiAuthLogoutPostData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auth/logout';
-};
-
-export type LogoutApiAuthLogoutPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ApiAuthOkResult;
-};
-
-export type LogoutApiAuthLogoutPostResponse = LogoutApiAuthLogoutPostResponses[keyof LogoutApiAuthLogoutPostResponses];
-
-export type MeApiAuthMeGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auth/me';
-};
-
-export type MeApiAuthMeGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: UserView;
-};
-
-export type MeApiAuthMeGetResponse = MeApiAuthMeGetResponses[keyof MeApiAuthMeGetResponses];
-
-export type OidcAuthorizeApiAuthOidcAuthorizeGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auth/oidc/authorize';
-};
-
-export type OidcAuthorizeApiAuthOidcAuthorizeGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type OidcCallbackApiAuthOidcCallbackGetData = {
-    body?: never;
-    path?: never;
-    query?: {
+    path: {
         /**
-         * Code
+         * Skill
          */
-        code?: string;
-        /**
-         * State
-         */
-        state?: string;
+        skill: string;
     };
-    url: '/api/auth/oidc/callback';
-};
-
-export type OidcCallbackApiAuthOidcCallbackGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type OidcCallbackApiAuthOidcCallbackGetError = OidcCallbackApiAuthOidcCallbackGetErrors[keyof OidcCallbackApiAuthOidcCallbackGetErrors];
-
-export type OidcCallbackApiAuthOidcCallbackGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
-export type ChangePasswordApiAuthPasswordPutData = {
-    body: PasswordUpdate;
-    path?: never;
     query?: never;
-    url: '/api/auth/password';
+    url: '/api/skills/revisions/{skill}/approve';
 };
 
-export type ChangePasswordApiAuthPasswordPutErrors = {
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type ChangePasswordApiAuthPasswordPutError = ChangePasswordApiAuthPasswordPutErrors[keyof ChangePasswordApiAuthPasswordPutErrors];
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostError = ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors[keyof ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors];
 
-export type ChangePasswordApiAuthPasswordPutResponses = {
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses = {
     /**
      * Successful Response
      */
-    200: ApiAuthOkResult;
+    200: RevisionApproveView;
 };
 
-export type ChangePasswordApiAuthPasswordPutResponse = ChangePasswordApiAuthPasswordPutResponses[keyof ChangePasswordApiAuthPasswordPutResponses];
+export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponse = ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses[keyof ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses];
 
-export type UpdateProfileApiAuthProfilePutData = {
-    body: ProfileUpdate;
-    path?: never;
-    query?: never;
-    url: '/api/auth/profile';
-};
-
-export type UpdateProfileApiAuthProfilePutErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type UpdateProfileApiAuthProfilePutError = UpdateProfileApiAuthProfilePutErrors[keyof UpdateProfileApiAuthProfilePutErrors];
-
-export type UpdateProfileApiAuthProfilePutResponses = {
-    /**
-     * Successful Response
-     */
-    200: UserView;
-};
-
-export type UpdateProfileApiAuthProfilePutResponse = UpdateProfileApiAuthProfilePutResponses[keyof UpdateProfileApiAuthProfilePutResponses];
-
-export type SsoStatusApiAuthSsoStatusGetData = {
+export type RejectRevisionApiSkillsRevisionsSkillRejectPostData = {
     body?: never;
-    path?: never;
+    path: {
+        /**
+         * Skill
+         */
+        skill: string;
+    };
     query?: never;
-    url: '/api/auth/sso-status';
+    url: '/api/skills/revisions/{skill}/reject';
 };
 
-export type SsoStatusApiAuthSsoStatusGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SsoStatusView;
-};
-
-export type SsoStatusApiAuthSsoStatusGetResponse = SsoStatusApiAuthSsoStatusGetResponses[keyof SsoStatusApiAuthSsoStatusGetResponses];
-
-export type StatusApiAuthStatusGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/auth/status';
-};
-
-export type StatusApiAuthStatusGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: AuthStatusView;
-};
-
-export type StatusApiAuthStatusGetResponse = StatusApiAuthStatusGetResponses[keyof StatusApiAuthStatusGetResponses];
-
-export type GetConfigApiConfigGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/config';
-};
-
-export type GetConfigApiConfigGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SettingsView;
-};
-
-export type GetConfigApiConfigGetResponse = GetConfigApiConfigGetResponses[keyof GetConfigApiConfigGetResponses];
-
-export type PutConfigApiConfigPutData = {
-    body: SettingsUpdate;
-    path?: never;
-    query?: never;
-    url: '/api/config';
-};
-
-export type PutConfigApiConfigPutErrors = {
+export type RejectRevisionApiSkillsRevisionsSkillRejectPostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type PutConfigApiConfigPutError = PutConfigApiConfigPutErrors[keyof PutConfigApiConfigPutErrors];
+export type RejectRevisionApiSkillsRevisionsSkillRejectPostError = RejectRevisionApiSkillsRevisionsSkillRejectPostErrors[keyof RejectRevisionApiSkillsRevisionsSkillRejectPostErrors];
 
-export type PutConfigApiConfigPutResponses = {
+export type RejectRevisionApiSkillsRevisionsSkillRejectPostResponses = {
     /**
      * Successful Response
      */
     204: void;
 };
 
-export type PutConfigApiConfigPutResponse = PutConfigApiConfigPutResponses[keyof PutConfigApiConfigPutResponses];
+export type RejectRevisionApiSkillsRevisionsSkillRejectPostResponse = RejectRevisionApiSkillsRevisionsSkillRejectPostResponses[keyof RejectRevisionApiSkillsRevisionsSkillRejectPostResponses];
 
-export type ListModelsApiConfigModelsPostData = {
-    body: WatcherRequest;
-    path?: never;
-    query?: never;
-    url: '/api/config/models';
-};
-
-export type ListModelsApiConfigModelsPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ListModelsApiConfigModelsPostError = ListModelsApiConfigModelsPostErrors[keyof ListModelsApiConfigModelsPostErrors];
-
-export type ListModelsApiConfigModelsPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ProbeResult;
-};
-
-export type ListModelsApiConfigModelsPostResponse = ListModelsApiConfigModelsPostResponses[keyof ListModelsApiConfigModelsPostResponses];
-
-export type TestConnectionApiConfigTestPostData = {
-    body: WatcherRequest;
-    path?: never;
-    query?: never;
-    url: '/api/config/test';
-};
-
-export type TestConnectionApiConfigTestPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type TestConnectionApiConfigTestPostError = TestConnectionApiConfigTestPostErrors[keyof TestConnectionApiConfigTestPostErrors];
-
-export type TestConnectionApiConfigTestPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ProbeResult;
-};
-
-export type TestConnectionApiConfigTestPostResponse = TestConnectionApiConfigTestPostResponses[keyof TestConnectionApiConfigTestPostResponses];
-
-export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/config/watcher-credential';
-};
-
-export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses = {
-    /**
-     * Successful Response
-     */
-    200: CredentialView;
-};
-
-export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponse = RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses[keyof RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses];
-
-export type ListCredentialsApiCredentialsGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/credentials';
-};
-
-export type ListCredentialsApiCredentialsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: CredentialList;
-};
-
-export type ListCredentialsApiCredentialsGetResponse = ListCredentialsApiCredentialsGetResponses[keyof ListCredentialsApiCredentialsGetResponses];
-
-export type RevokeCredentialApiCredentialsNameDeleteData = {
+export type VersionsApiSkillsNameVersionsGetData = {
     body?: never;
     path: {
         /**
@@ -4903,64 +5901,279 @@ export type RevokeCredentialApiCredentialsNameDeleteData = {
         name: string;
     };
     query?: never;
-    url: '/api/credentials/{name}';
+    url: '/api/skills/{name}/versions';
 };
 
-export type RevokeCredentialApiCredentialsNameDeleteErrors = {
+export type VersionsApiSkillsNameVersionsGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type RevokeCredentialApiCredentialsNameDeleteError = RevokeCredentialApiCredentialsNameDeleteErrors[keyof RevokeCredentialApiCredentialsNameDeleteErrors];
+export type VersionsApiSkillsNameVersionsGetError = VersionsApiSkillsNameVersionsGetErrors[keyof VersionsApiSkillsNameVersionsGetErrors];
 
-export type RevokeCredentialApiCredentialsNameDeleteResponses = {
+export type VersionsApiSkillsNameVersionsGetResponses = {
     /**
      * Successful Response
      */
-    200: CredentialView;
+    200: SkillVersionListView;
 };
 
-export type RevokeCredentialApiCredentialsNameDeleteResponse = RevokeCredentialApiCredentialsNameDeleteResponses[keyof RevokeCredentialApiCredentialsNameDeleteResponses];
+export type VersionsApiSkillsNameVersionsGetResponse = VersionsApiSkillsNameVersionsGetResponses[keyof VersionsApiSkillsNameVersionsGetResponses];
 
-export type RuntimeEventsApiEventsGetData = {
+export type GetApiSkillsNameGetData = {
+    body?: never;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/skills/{name}';
+};
+
+export type GetApiSkillsNameGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetApiSkillsNameGetError = GetApiSkillsNameGetErrors[keyof GetApiSkillsNameGetErrors];
+
+export type GetApiSkillsNameGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SkillRecord;
+};
+
+export type GetApiSkillsNameGetResponse = GetApiSkillsNameGetResponses[keyof GetApiSkillsNameGetResponses];
+
+export type GetHostsApiHostsGetData = {
     body?: never;
     path?: never;
-    query?: {
-        /**
-         * Range
-         */
-        range?: string;
-        /**
-         * Limit
-         */
-        limit?: number;
-        /**
-         * Cursor
-         */
-        cursor?: string;
-    };
-    url: '/api/events';
+    query?: never;
+    url: '/api/hosts';
 };
 
-export type RuntimeEventsApiEventsGetErrors = {
+export type GetHostsApiHostsGetResponses = {
+    /**
+     * Response Get Hosts Api Hosts Get
+     *
+     * Successful Response
+     */
+    200: Array<HostView>;
+};
+
+export type GetHostsApiHostsGetResponse = GetHostsApiHostsGetResponses[keyof GetHostsApiHostsGetResponses];
+
+export type CreateHostApiHostsPostData = {
+    body: HostCreate;
+    path?: never;
+    query?: never;
+    url: '/api/hosts';
+};
+
+export type CreateHostApiHostsPostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type RuntimeEventsApiEventsGetError = RuntimeEventsApiEventsGetErrors[keyof RuntimeEventsApiEventsGetErrors];
+export type CreateHostApiHostsPostError = CreateHostApiHostsPostErrors[keyof CreateHostApiHostsPostErrors];
 
-export type RuntimeEventsApiEventsGetResponses = {
+export type CreateHostApiHostsPostResponses = {
     /**
      * Successful Response
      */
-    200: LedgerSnapshot;
+    201: HostView;
 };
 
-export type RuntimeEventsApiEventsGetResponse = RuntimeEventsApiEventsGetResponses[keyof RuntimeEventsApiEventsGetResponses];
+export type CreateHostApiHostsPostResponse = CreateHostApiHostsPostResponses[keyof CreateHostApiHostsPostResponses];
+
+export type ConnectHostApiHostsHostIdConnectPostData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}/connect';
+};
+
+export type ConnectHostApiHostsHostIdConnectPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ConnectHostApiHostsHostIdConnectPostError = ConnectHostApiHostsHostIdConnectPostErrors[keyof ConnectHostApiHostsHostIdConnectPostErrors];
+
+export type ConnectHostApiHostsHostIdConnectPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: HostView;
+};
+
+export type ConnectHostApiHostsHostIdConnectPostResponse = ConnectHostApiHostsHostIdConnectPostResponses[keyof ConnectHostApiHostsHostIdConnectPostResponses];
+
+export type DisconnectHostApiHostsHostIdDisconnectPostData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}/disconnect';
+};
+
+export type DisconnectHostApiHostsHostIdDisconnectPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DisconnectHostApiHostsHostIdDisconnectPostError = DisconnectHostApiHostsHostIdDisconnectPostErrors[keyof DisconnectHostApiHostsHostIdDisconnectPostErrors];
+
+export type DisconnectHostApiHostsHostIdDisconnectPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: HostView;
+};
+
+export type DisconnectHostApiHostsHostIdDisconnectPostResponse = DisconnectHostApiHostsHostIdDisconnectPostResponses[keyof DisconnectHostApiHostsHostIdDisconnectPostResponses];
+
+export type DeleteHostApiHostsHostIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}';
+};
+
+export type DeleteHostApiHostsHostIdDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteHostApiHostsHostIdDeleteError = DeleteHostApiHostsHostIdDeleteErrors[keyof DeleteHostApiHostsHostIdDeleteErrors];
+
+export type DeleteHostApiHostsHostIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteHostApiHostsHostIdDeleteResponse = DeleteHostApiHostsHostIdDeleteResponses[keyof DeleteHostApiHostsHostIdDeleteResponses];
+
+export type UpdateHostApiHostsHostIdPutData = {
+    body: HostUpdate;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}';
+};
+
+export type UpdateHostApiHostsHostIdPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdateHostApiHostsHostIdPutError = UpdateHostApiHostsHostIdPutErrors[keyof UpdateHostApiHostsHostIdPutErrors];
+
+export type UpdateHostApiHostsHostIdPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: HostView;
+};
+
+export type UpdateHostApiHostsHostIdPutResponse = UpdateHostApiHostsHostIdPutResponses[keyof UpdateHostApiHostsHostIdPutResponses];
+
+export type GetHostEffectiveConfigApiHostsHostIdConfigGetData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}/config';
+};
+
+export type GetHostEffectiveConfigApiHostsHostIdConfigGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetHostEffectiveConfigApiHostsHostIdConfigGetError = GetHostEffectiveConfigApiHostsHostIdConfigGetErrors[keyof GetHostEffectiveConfigApiHostsHostIdConfigGetErrors];
+
+export type GetHostEffectiveConfigApiHostsHostIdConfigGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: HostConfigView;
+};
+
+export type GetHostEffectiveConfigApiHostsHostIdConfigGetResponse = GetHostEffectiveConfigApiHostsHostIdConfigGetResponses[keyof GetHostEffectiveConfigApiHostsHostIdConfigGetResponses];
+
+export type GetHostRulesApiHostsHostIdRulesGetData = {
+    body?: never;
+    path: {
+        /**
+         * Host Id
+         */
+        host_id: string;
+    };
+    query?: never;
+    url: '/api/hosts/{host_id}/rules';
+};
+
+export type GetHostRulesApiHostsHostIdRulesGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetHostRulesApiHostsHostIdRulesGetError = GetHostRulesApiHostsHostIdRulesGetErrors[keyof GetHostRulesApiHostsHostIdRulesGetErrors];
+
+export type GetHostRulesApiHostsHostIdRulesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: HostRulesView;
+};
+
+export type GetHostRulesApiHostsHostIdRulesGetResponse = GetHostRulesApiHostsHostIdRulesGetResponses[keyof GetHostRulesApiHostsHostIdRulesGetResponses];
 
 export type ListGroupsApiGroupsGetData = {
     body?: never;
@@ -5125,228 +6338,158 @@ export type PutGroupConfigApiGroupsGroupIdConfigPutResponses = {
 
 export type PutGroupConfigApiGroupsGroupIdConfigPutResponse = PutGroupConfigApiGroupsGroupIdConfigPutResponses[keyof PutGroupConfigApiGroupsGroupIdConfigPutResponses];
 
-export type GetHostsApiHostsGetData = {
+export type GetConfigApiConfigGetData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/hosts';
+    url: '/api/config';
 };
 
-export type GetHostsApiHostsGetResponses = {
+export type GetConfigApiConfigGetResponses = {
     /**
-     * Response Get Hosts Api Hosts Get
-     *
      * Successful Response
      */
-    200: Array<HostView>;
+    200: SettingsView;
 };
 
-export type GetHostsApiHostsGetResponse = GetHostsApiHostsGetResponses[keyof GetHostsApiHostsGetResponses];
+export type GetConfigApiConfigGetResponse = GetConfigApiConfigGetResponses[keyof GetConfigApiConfigGetResponses];
 
-export type CreateHostApiHostsPostData = {
-    body: HostCreate;
+export type PutConfigApiConfigPutData = {
+    body: SettingsUpdate;
     path?: never;
     query?: never;
-    url: '/api/hosts';
+    url: '/api/config';
 };
 
-export type CreateHostApiHostsPostErrors = {
+export type PutConfigApiConfigPutErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type CreateHostApiHostsPostError = CreateHostApiHostsPostErrors[keyof CreateHostApiHostsPostErrors];
+export type PutConfigApiConfigPutError = PutConfigApiConfigPutErrors[keyof PutConfigApiConfigPutErrors];
 
-export type CreateHostApiHostsPostResponses = {
-    /**
-     * Successful Response
-     */
-    201: HostView;
-};
-
-export type CreateHostApiHostsPostResponse = CreateHostApiHostsPostResponses[keyof CreateHostApiHostsPostResponses];
-
-export type DeleteHostApiHostsHostIdDeleteData = {
-    body?: never;
-    path: {
-        /**
-         * Host Id
-         */
-        host_id: string;
-    };
-    query?: never;
-    url: '/api/hosts/{host_id}';
-};
-
-export type DeleteHostApiHostsHostIdDeleteErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type DeleteHostApiHostsHostIdDeleteError = DeleteHostApiHostsHostIdDeleteErrors[keyof DeleteHostApiHostsHostIdDeleteErrors];
-
-export type DeleteHostApiHostsHostIdDeleteResponses = {
+export type PutConfigApiConfigPutResponses = {
     /**
      * Successful Response
      */
     204: void;
 };
 
-export type DeleteHostApiHostsHostIdDeleteResponse = DeleteHostApiHostsHostIdDeleteResponses[keyof DeleteHostApiHostsHostIdDeleteResponses];
+export type PutConfigApiConfigPutResponse = PutConfigApiConfigPutResponses[keyof PutConfigApiConfigPutResponses];
 
-export type UpdateHostApiHostsHostIdPutData = {
-    body: HostUpdate;
-    path: {
-        /**
-         * Host Id
-         */
-        host_id: string;
-    };
+export type TestConnectionApiConfigTestPostData = {
+    body: WatcherRequest;
+    path?: never;
     query?: never;
-    url: '/api/hosts/{host_id}';
+    url: '/api/config/test';
 };
 
-export type UpdateHostApiHostsHostIdPutErrors = {
+export type TestConnectionApiConfigTestPostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type UpdateHostApiHostsHostIdPutError = UpdateHostApiHostsHostIdPutErrors[keyof UpdateHostApiHostsHostIdPutErrors];
+export type TestConnectionApiConfigTestPostError = TestConnectionApiConfigTestPostErrors[keyof TestConnectionApiConfigTestPostErrors];
 
-export type UpdateHostApiHostsHostIdPutResponses = {
+export type TestConnectionApiConfigTestPostResponses = {
     /**
      * Successful Response
      */
-    200: HostView;
+    200: ProbeResult;
 };
 
-export type UpdateHostApiHostsHostIdPutResponse = UpdateHostApiHostsHostIdPutResponses[keyof UpdateHostApiHostsHostIdPutResponses];
+export type TestConnectionApiConfigTestPostResponse = TestConnectionApiConfigTestPostResponses[keyof TestConnectionApiConfigTestPostResponses];
 
-export type GetHostEffectiveConfigApiHostsHostIdConfigGetData = {
+export type ListModelsApiConfigModelsPostData = {
+    body: WatcherRequest;
+    path?: never;
+    query?: never;
+    url: '/api/config/models';
+};
+
+export type ListModelsApiConfigModelsPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ListModelsApiConfigModelsPostError = ListModelsApiConfigModelsPostErrors[keyof ListModelsApiConfigModelsPostErrors];
+
+export type ListModelsApiConfigModelsPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProbeResult;
+};
+
+export type ListModelsApiConfigModelsPostResponse = ListModelsApiConfigModelsPostResponses[keyof ListModelsApiConfigModelsPostResponses];
+
+export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/config/watcher-credential';
+};
+
+export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: CredentialView;
+};
+
+export type RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponse = RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses[keyof RevokeWatcherCredentialApiConfigWatcherCredentialDeleteResponses];
+
+export type ListCredentialsApiCredentialsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/credentials';
+};
+
+export type ListCredentialsApiCredentialsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: CredentialList;
+};
+
+export type ListCredentialsApiCredentialsGetResponse = ListCredentialsApiCredentialsGetResponses[keyof ListCredentialsApiCredentialsGetResponses];
+
+export type RevokeCredentialApiCredentialsNameDeleteData = {
     body?: never;
     path: {
         /**
-         * Host Id
+         * Name
          */
-        host_id: string;
+        name: string;
     };
     query?: never;
-    url: '/api/hosts/{host_id}/config';
+    url: '/api/credentials/{name}';
 };
 
-export type GetHostEffectiveConfigApiHostsHostIdConfigGetErrors = {
+export type RevokeCredentialApiCredentialsNameDeleteErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type GetHostEffectiveConfigApiHostsHostIdConfigGetError = GetHostEffectiveConfigApiHostsHostIdConfigGetErrors[keyof GetHostEffectiveConfigApiHostsHostIdConfigGetErrors];
+export type RevokeCredentialApiCredentialsNameDeleteError = RevokeCredentialApiCredentialsNameDeleteErrors[keyof RevokeCredentialApiCredentialsNameDeleteErrors];
 
-export type GetHostEffectiveConfigApiHostsHostIdConfigGetResponses = {
+export type RevokeCredentialApiCredentialsNameDeleteResponses = {
     /**
      * Successful Response
      */
-    200: HostConfigView;
+    200: CredentialView;
 };
 
-export type GetHostEffectiveConfigApiHostsHostIdConfigGetResponse = GetHostEffectiveConfigApiHostsHostIdConfigGetResponses[keyof GetHostEffectiveConfigApiHostsHostIdConfigGetResponses];
-
-export type ConnectHostApiHostsHostIdConnectPostData = {
-    body?: never;
-    path: {
-        /**
-         * Host Id
-         */
-        host_id: string;
-    };
-    query?: never;
-    url: '/api/hosts/{host_id}/connect';
-};
-
-export type ConnectHostApiHostsHostIdConnectPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ConnectHostApiHostsHostIdConnectPostError = ConnectHostApiHostsHostIdConnectPostErrors[keyof ConnectHostApiHostsHostIdConnectPostErrors];
-
-export type ConnectHostApiHostsHostIdConnectPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: HostView;
-};
-
-export type ConnectHostApiHostsHostIdConnectPostResponse = ConnectHostApiHostsHostIdConnectPostResponses[keyof ConnectHostApiHostsHostIdConnectPostResponses];
-
-export type DisconnectHostApiHostsHostIdDisconnectPostData = {
-    body?: never;
-    path: {
-        /**
-         * Host Id
-         */
-        host_id: string;
-    };
-    query?: never;
-    url: '/api/hosts/{host_id}/disconnect';
-};
-
-export type DisconnectHostApiHostsHostIdDisconnectPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type DisconnectHostApiHostsHostIdDisconnectPostError = DisconnectHostApiHostsHostIdDisconnectPostErrors[keyof DisconnectHostApiHostsHostIdDisconnectPostErrors];
-
-export type DisconnectHostApiHostsHostIdDisconnectPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: HostView;
-};
-
-export type DisconnectHostApiHostsHostIdDisconnectPostResponse = DisconnectHostApiHostsHostIdDisconnectPostResponses[keyof DisconnectHostApiHostsHostIdDisconnectPostResponses];
-
-export type GetHostRulesApiHostsHostIdRulesGetData = {
-    body?: never;
-    path: {
-        /**
-         * Host Id
-         */
-        host_id: string;
-    };
-    query?: never;
-    url: '/api/hosts/{host_id}/rules';
-};
-
-export type GetHostRulesApiHostsHostIdRulesGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetHostRulesApiHostsHostIdRulesGetError = GetHostRulesApiHostsHostIdRulesGetErrors[keyof GetHostRulesApiHostsHostIdRulesGetErrors];
-
-export type GetHostRulesApiHostsHostIdRulesGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: HostRulesView;
-};
-
-export type GetHostRulesApiHostsHostIdRulesGetResponse = GetHostRulesApiHostsHostIdRulesGetResponses[keyof GetHostRulesApiHostsHostIdRulesGetResponses];
+export type RevokeCredentialApiCredentialsNameDeleteResponse = RevokeCredentialApiCredentialsNameDeleteResponses[keyof RevokeCredentialApiCredentialsNameDeleteResponses];
 
 export type ListProvidersApiModelProvidersGetData = {
     body?: never;
@@ -5449,36 +6592,6 @@ export type UpdateProviderApiModelProvidersProviderIdPutResponses = {
 
 export type UpdateProviderApiModelProvidersProviderIdPutResponse = UpdateProviderApiModelProvidersProviderIdPutResponses[keyof UpdateProviderApiModelProvidersProviderIdPutResponses];
 
-export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostData = {
-    body?: never;
-    path: {
-        /**
-         * Provider Id
-         */
-        provider_id: string;
-    };
-    query?: never;
-    url: '/api/model-providers/{provider_id}/fetch-models';
-};
-
-export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostError = FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors[keyof FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors];
-
-export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ProviderProbe;
-};
-
-export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponse = FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses[keyof FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses];
-
 export type TestProviderApiModelProvidersProviderIdTestPostData = {
     body?: never;
     path: {
@@ -5509,990 +6622,32 @@ export type TestProviderApiModelProvidersProviderIdTestPostResponses = {
 
 export type TestProviderApiModelProvidersProviderIdTestPostResponse = TestProviderApiModelProvidersProviderIdTestPostResponses[keyof TestProviderApiModelProvidersProviderIdTestPostResponses];
 
-export type NotificationAttemptsApiNotificationsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Tool Call Id
-         */
-        tool_call_id?: string;
-    };
-    url: '/api/notifications';
-};
-
-export type NotificationAttemptsApiNotificationsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type NotificationAttemptsApiNotificationsGetError = NotificationAttemptsApiNotificationsGetErrors[keyof NotificationAttemptsApiNotificationsGetErrors];
-
-export type NotificationAttemptsApiNotificationsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: NotificationListView;
-};
-
-export type NotificationAttemptsApiNotificationsGetResponse = NotificationAttemptsApiNotificationsGetResponses[keyof NotificationAttemptsApiNotificationsGetResponses];
-
-export type ListReviewsApiReviewsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * State
-         */
-        state?: string;
-        /**
-         * Priority
-         */
-        priority?: string;
-        /**
-         * Limit
-         */
-        limit?: number;
-    };
-    url: '/api/reviews';
-};
-
-export type ListReviewsApiReviewsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ListReviewsApiReviewsGetError = ListReviewsApiReviewsGetErrors[keyof ListReviewsApiReviewsGetErrors];
-
-export type ListReviewsApiReviewsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: ReviewListView;
-};
-
-export type ListReviewsApiReviewsGetResponse = ListReviewsApiReviewsGetResponses[keyof ListReviewsApiReviewsGetResponses];
-
-export type ResolveReviewApiReviewsToolCallIdResolvePostData = {
-    body: ReviewResolution;
-    path: {
-        /**
-         * Tool Call Id
-         */
-        tool_call_id: string;
-    };
-    query?: never;
-    url: '/api/reviews/{tool_call_id}/resolve';
-};
-
-export type ResolveReviewApiReviewsToolCallIdResolvePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ResolveReviewApiReviewsToolCallIdResolvePostError = ResolveReviewApiReviewsToolCallIdResolvePostErrors[keyof ResolveReviewApiReviewsToolCallIdResolvePostErrors];
-
-export type ResolveReviewApiReviewsToolCallIdResolvePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ReviewResolveView;
-};
-
-export type ResolveReviewApiReviewsToolCallIdResolvePostResponse = ResolveReviewApiReviewsToolCallIdResolvePostResponses[keyof ResolveReviewApiReviewsToolCallIdResolvePostResponses];
-
-export type GetRulesApiRulesGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Group Id
-         */
-        group_id?: string;
-    };
-    url: '/api/rules';
-};
-
-export type GetRulesApiRulesGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetRulesApiRulesGetError = GetRulesApiRulesGetErrors[keyof GetRulesApiRulesGetErrors];
-
-export type GetRulesApiRulesGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: RulesBundleView;
-};
-
-export type GetRulesApiRulesGetResponse = GetRulesApiRulesGetResponses[keyof GetRulesApiRulesGetResponses];
-
-export type CreateRuleApiRulesPostData = {
-    body: ManualRule;
-    path?: never;
-    query?: never;
-    url: '/api/rules';
-};
-
-export type CreateRuleApiRulesPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type CreateRuleApiRulesPostError = CreateRuleApiRulesPostErrors[keyof CreateRuleApiRulesPostErrors];
-
-export type CreateRuleApiRulesPostResponses = {
-    /**
-     * Successful Response
-     */
-    201: RuleCandidateRow;
-};
-
-export type CreateRuleApiRulesPostResponse = CreateRuleApiRulesPostResponses[keyof CreateRuleApiRulesPostResponses];
-
-export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostData = {
-    body: RuleApproval;
-    path: {
-        /**
-         * Candidate Id
-         */
-        candidate_id: string;
-    };
-    query?: never;
-    url: '/api/rules/candidates/{candidate_id}/activate';
-};
-
-export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostError = ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors[keyof ActivateCandidateApiRulesCandidatesCandidateIdActivatePostErrors];
-
-export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleApprovalResultView;
-};
-
-export type ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponse = ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses[keyof ActivateCandidateApiRulesCandidatesCandidateIdActivatePostResponses];
-
-export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostData = {
-    body: RuleShadow;
-    path: {
-        /**
-         * Candidate Id
-         */
-        candidate_id: string;
-    };
-    query?: never;
-    url: '/api/rules/candidates/{candidate_id}/shadow';
-};
-
-export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostError = ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors[keyof ShadowCandidateApiRulesCandidatesCandidateIdShadowPostErrors];
-
-export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleCandidateRow;
-};
-
-export type ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponse = ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses[keyof ShadowCandidateApiRulesCandidatesCandidateIdShadowPostResponses];
-
-export type ListRuleExceptionsApiRulesExceptionsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Rule Id
-         */
-        rule_id?: string;
-    };
-    url: '/api/rules/exceptions';
-};
-
-export type ListRuleExceptionsApiRulesExceptionsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ListRuleExceptionsApiRulesExceptionsGetError = ListRuleExceptionsApiRulesExceptionsGetErrors[keyof ListRuleExceptionsApiRulesExceptionsGetErrors];
-
-export type ListRuleExceptionsApiRulesExceptionsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleExceptionListView;
-};
-
-export type ListRuleExceptionsApiRulesExceptionsGetResponse = ListRuleExceptionsApiRulesExceptionsGetResponses[keyof ListRuleExceptionsApiRulesExceptionsGetResponses];
-
-export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostData = {
+export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostData = {
     body?: never;
     path: {
         /**
-         * Exception Id
+         * Provider Id
          */
-        exception_id: string;
+        provider_id: string;
     };
     query?: never;
-    url: '/api/rules/exceptions/{exception_id}/revoke';
+    url: '/api/model-providers/{provider_id}/fetch-models';
 };
 
-export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors = {
+export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostError = RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors[keyof RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostErrors];
+export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostError = FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors[keyof FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostErrors];
 
-export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses = {
+export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses = {
     /**
      * Successful Response
      */
-    204: void;
+    200: ProviderProbe;
 };
 
-export type RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponse = RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses[keyof RevokeRuleExceptionApiRulesExceptionsExceptionIdRevokePostResponses];
-
-export type ApproveCandidateApiRulesPendingCandidateIdApprovePostData = {
-    body: RuleApproval;
-    path: {
-        /**
-         * Candidate Id
-         */
-        candidate_id: string;
-    };
-    query?: never;
-    url: '/api/rules/pending/{candidate_id}/approve';
-};
-
-export type ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ApproveCandidateApiRulesPendingCandidateIdApprovePostError = ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors[keyof ApproveCandidateApiRulesPendingCandidateIdApprovePostErrors];
-
-export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleApprovalResultView;
-};
-
-export type ApproveCandidateApiRulesPendingCandidateIdApprovePostResponse = ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses[keyof ApproveCandidateApiRulesPendingCandidateIdApprovePostResponses];
-
-export type RejectCandidateApiRulesPendingCandidateIdRejectPostData = {
-    body: RuleReview;
-    path: {
-        /**
-         * Candidate Id
-         */
-        candidate_id: string;
-    };
-    query?: never;
-    url: '/api/rules/pending/{candidate_id}/reject';
-};
-
-export type RejectCandidateApiRulesPendingCandidateIdRejectPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RejectCandidateApiRulesPendingCandidateIdRejectPostError = RejectCandidateApiRulesPendingCandidateIdRejectPostErrors[keyof RejectCandidateApiRulesPendingCandidateIdRejectPostErrors];
-
-export type RejectCandidateApiRulesPendingCandidateIdRejectPostResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type RejectCandidateApiRulesPendingCandidateIdRejectPostResponse = RejectCandidateApiRulesPendingCandidateIdRejectPostResponses[keyof RejectCandidateApiRulesPendingCandidateIdRejectPostResponses];
-
-export type CreateRuleExceptionApiRulesRuleIdExceptionsPostData = {
-    body: RuleException;
-    path: {
-        /**
-         * Rule Id
-         */
-        rule_id: string;
-    };
-    query?: never;
-    url: '/api/rules/{rule_id}/exceptions';
-};
-
-export type CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type CreateRuleExceptionApiRulesRuleIdExceptionsPostError = CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors[keyof CreateRuleExceptionApiRulesRuleIdExceptionsPostErrors];
-
-export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleExceptionRow;
-};
-
-export type CreateRuleExceptionApiRulesRuleIdExceptionsPostResponse = CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses[keyof CreateRuleExceptionApiRulesRuleIdExceptionsPostResponses];
-
-export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostData = {
-    body: FalsePositive;
-    path: {
-        /**
-         * Rule Id
-         */
-        rule_id: string;
-    };
-    query?: never;
-    url: '/api/rules/{rule_id}/false-positive';
-};
-
-export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostError = MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors[keyof MarkFalsePositiveApiRulesRuleIdFalsePositivePostErrors];
-
-export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleCandidateRow;
-};
-
-export type MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponse = MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses[keyof MarkFalsePositiveApiRulesRuleIdFalsePositivePostResponses];
-
-export type RetireRuleApiRulesRuleIdRetirePostData = {
-    body: RuleReview;
-    path: {
-        /**
-         * Rule Id
-         */
-        rule_id: string;
-    };
-    query?: never;
-    url: '/api/rules/{rule_id}/retire';
-};
-
-export type RetireRuleApiRulesRuleIdRetirePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RetireRuleApiRulesRuleIdRetirePostError = RetireRuleApiRulesRuleIdRetirePostErrors[keyof RetireRuleApiRulesRuleIdRetirePostErrors];
-
-export type RetireRuleApiRulesRuleIdRetirePostResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type RetireRuleApiRulesRuleIdRetirePostResponse = RetireRuleApiRulesRuleIdRetirePostResponses[keyof RetireRuleApiRulesRuleIdRetirePostResponses];
-
-export type RollbackRuleApiRulesRuleIdRollbackPostData = {
-    body: RuleRollback;
-    path: {
-        /**
-         * Rule Id
-         */
-        rule_id: string;
-    };
-    query?: never;
-    url: '/api/rules/{rule_id}/rollback';
-};
-
-export type RollbackRuleApiRulesRuleIdRollbackPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RollbackRuleApiRulesRuleIdRollbackPostError = RollbackRuleApiRulesRuleIdRollbackPostErrors[keyof RollbackRuleApiRulesRuleIdRollbackPostErrors];
-
-export type RollbackRuleApiRulesRuleIdRollbackPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleRow;
-};
-
-export type RollbackRuleApiRulesRuleIdRollbackPostResponse = RollbackRuleApiRulesRuleIdRollbackPostResponses[keyof RollbackRuleApiRulesRuleIdRollbackPostResponses];
-
-export type ListRuleVersionsApiRulesRuleIdVersionsGetData = {
-    body?: never;
-    path: {
-        /**
-         * Rule Id
-         */
-        rule_id: string;
-    };
-    query?: never;
-    url: '/api/rules/{rule_id}/versions';
-};
-
-export type ListRuleVersionsApiRulesRuleIdVersionsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ListRuleVersionsApiRulesRuleIdVersionsGetError = ListRuleVersionsApiRulesRuleIdVersionsGetErrors[keyof ListRuleVersionsApiRulesRuleIdVersionsGetErrors];
-
-export type ListRuleVersionsApiRulesRuleIdVersionsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: RuleVersionListView;
-};
-
-export type ListRuleVersionsApiRulesRuleIdVersionsGetResponse = ListRuleVersionsApiRulesRuleIdVersionsGetResponses[keyof ListRuleVersionsApiRulesRuleIdVersionsGetResponses];
-
-export type ListApiSkillsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Host Id
-         */
-        host_id?: string;
-    };
-    url: '/api/skills';
-};
-
-export type ListApiSkillsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ListApiSkillsGetError = ListApiSkillsGetErrors[keyof ListApiSkillsGetErrors];
-
-export type ListApiSkillsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillListView;
-};
-
-export type ListApiSkillsGetResponse = ListApiSkillsGetResponses[keyof ListApiSkillsGetResponses];
-
-export type DeploymentsApiSkillsDeploymentsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Skill Name
-         */
-        skill_name?: string;
-        /**
-         * Package Hash
-         */
-        package_hash?: string;
-    };
-    url: '/api/skills/deployments';
-};
-
-export type DeploymentsApiSkillsDeploymentsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type DeploymentsApiSkillsDeploymentsGetError = DeploymentsApiSkillsDeploymentsGetErrors[keyof DeploymentsApiSkillsDeploymentsGetErrors];
-
-export type DeploymentsApiSkillsDeploymentsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: DeploymentListView;
-};
-
-export type DeploymentsApiSkillsDeploymentsGetResponse = DeploymentsApiSkillsDeploymentsGetResponses[keyof DeploymentsApiSkillsDeploymentsGetResponses];
-
-export type RevisionsApiSkillsRevisionsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Host Id
-         */
-        host_id?: string | null;
-    };
-    url: '/api/skills/revisions';
-};
-
-export type RevisionsApiSkillsRevisionsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RevisionsApiSkillsRevisionsGetError = RevisionsApiSkillsRevisionsGetErrors[keyof RevisionsApiSkillsRevisionsGetErrors];
-
-export type RevisionsApiSkillsRevisionsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: RevisionView;
-};
-
-export type RevisionsApiSkillsRevisionsGetResponse = RevisionsApiSkillsRevisionsGetResponses[keyof RevisionsApiSkillsRevisionsGetResponses];
-
-export type ApproveRevisionApiSkillsRevisionsSkillApprovePostData = {
-    body?: never;
-    path: {
-        /**
-         * Skill
-         */
-        skill: string;
-    };
-    query?: never;
-    url: '/api/skills/revisions/{skill}/approve';
-};
-
-export type ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ApproveRevisionApiSkillsRevisionsSkillApprovePostError = ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors[keyof ApproveRevisionApiSkillsRevisionsSkillApprovePostErrors];
-
-export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RevisionApproveView;
-};
-
-export type ApproveRevisionApiSkillsRevisionsSkillApprovePostResponse = ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses[keyof ApproveRevisionApiSkillsRevisionsSkillApprovePostResponses];
-
-export type RejectRevisionApiSkillsRevisionsSkillRejectPostData = {
-    body?: never;
-    path: {
-        /**
-         * Skill
-         */
-        skill: string;
-    };
-    query?: never;
-    url: '/api/skills/revisions/{skill}/reject';
-};
-
-export type RejectRevisionApiSkillsRevisionsSkillRejectPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RejectRevisionApiSkillsRevisionsSkillRejectPostError = RejectRevisionApiSkillsRevisionsSkillRejectPostErrors[keyof RejectRevisionApiSkillsRevisionsSkillRejectPostErrors];
-
-export type RejectRevisionApiSkillsRevisionsSkillRejectPostResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type RejectRevisionApiSkillsRevisionsSkillRejectPostResponse = RejectRevisionApiSkillsRevisionsSkillRejectPostResponses[keyof RejectRevisionApiSkillsRevisionsSkillRejectPostResponses];
-
-export type ScanApiSkillsScanPostData = {
-    body: SkillScanRequest;
-    path?: never;
-    query?: never;
-    url: '/api/skills/scan';
-};
-
-export type ScanApiSkillsScanPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ScanApiSkillsScanPostError = ScanApiSkillsScanPostErrors[keyof ScanApiSkillsScanPostErrors];
-
-export type ScanApiSkillsScanPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillRecord;
-};
-
-export type ScanApiSkillsScanPostResponse = ScanApiSkillsScanPostResponses[keyof ScanApiSkillsScanPostResponses];
-
-export type ScanDetailApiSkillsScansScanIdGetData = {
-    body?: never;
-    path: {
-        /**
-         * Scan Id
-         */
-        scan_id: string;
-    };
-    query?: never;
-    url: '/api/skills/scans/{scan_id}';
-};
-
-export type ScanDetailApiSkillsScansScanIdGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ScanDetailApiSkillsScansScanIdGetError = ScanDetailApiSkillsScansScanIdGetErrors[keyof ScanDetailApiSkillsScansScanIdGetErrors];
-
-export type ScanDetailApiSkillsScansScanIdGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillScan;
-};
-
-export type ScanDetailApiSkillsScansScanIdGetResponse = ScanDetailApiSkillsScansScanIdGetResponses[keyof ScanDetailApiSkillsScansScanIdGetResponses];
-
-export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetData = {
-    body?: never;
-    path: {
-        /**
-         * Scan Id
-         */
-        scan_id: string;
-        /**
-         * Other Id
-         */
-        other_id: string;
-    };
-    query?: never;
-    url: '/api/skills/scans/{scan_id}/diff/{other_id}';
-};
-
-export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetError = ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors[keyof ScanDiffApiSkillsScansScanIdDiffOtherIdGetErrors];
-
-export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillDiff;
-};
-
-export type ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponse = ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses[keyof ScanDiffApiSkillsScansScanIdDiffOtherIdGetResponses];
-
-export type GetApiSkillsNameGetData = {
-    body?: never;
-    path: {
-        /**
-         * Name
-         */
-        name: string;
-    };
-    query?: never;
-    url: '/api/skills/{name}';
-};
-
-export type GetApiSkillsNameGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetApiSkillsNameGetError = GetApiSkillsNameGetErrors[keyof GetApiSkillsNameGetErrors];
-
-export type GetApiSkillsNameGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillRecord;
-};
-
-export type GetApiSkillsNameGetResponse = GetApiSkillsNameGetResponses[keyof GetApiSkillsNameGetResponses];
-
-export type VersionsApiSkillsNameVersionsGetData = {
-    body?: never;
-    path: {
-        /**
-         * Name
-         */
-        name: string;
-    };
-    query?: never;
-    url: '/api/skills/{name}/versions';
-};
-
-export type VersionsApiSkillsNameVersionsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type VersionsApiSkillsNameVersionsGetError = VersionsApiSkillsNameVersionsGetErrors[keyof VersionsApiSkillsNameVersionsGetErrors];
-
-export type VersionsApiSkillsNameVersionsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SkillVersionListView;
-};
-
-export type VersionsApiSkillsNameVersionsGetResponse = VersionsApiSkillsNameVersionsGetResponses[keyof VersionsApiSkillsNameVersionsGetResponses];
-
-export type StatsApiStatsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Host Id
-         */
-        host_id?: string | null;
-    };
-    url: '/api/stats';
-};
-
-export type StatsApiStatsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type StatsApiStatsGetError = StatsApiStatsGetErrors[keyof StatsApiStatsGetErrors];
-
-export type StatsApiStatsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: StatsView;
-};
-
-export type StatsApiStatsGetResponse = StatsApiStatsGetResponses[keyof StatsApiStatsGetResponses];
-
-export type SelfCheckApiSystemSelfCheckGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/system/self-check';
-};
-
-export type SelfCheckApiSystemSelfCheckGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: SelfCheckView;
-};
-
-export type SelfCheckApiSystemSelfCheckGetResponse = SelfCheckApiSystemSelfCheckGetResponses[keyof SelfCheckApiSystemSelfCheckGetResponses];
-
-export type TrialRunApiTrialRunPostData = {
-    body: TrialRequest;
-    path?: never;
-    query?: never;
-    url: '/api/trial-run';
-};
-
-export type TrialRunApiTrialRunPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type TrialRunApiTrialRunPostError = TrialRunApiTrialRunPostErrors[keyof TrialRunApiTrialRunPostErrors];
-
-export type TrialRunApiTrialRunPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: TrialResultView;
-};
-
-export type TrialRunApiTrialRunPostResponse = TrialRunApiTrialRunPostResponses[keyof TrialRunApiTrialRunPostResponses];
-
-export type ListUsersApiUsersGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/users';
-};
-
-export type ListUsersApiUsersGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: UserListView;
-};
-
-export type ListUsersApiUsersGetResponse = ListUsersApiUsersGetResponses[keyof ListUsersApiUsersGetResponses];
-
-export type CreateUserApiUsersPostData = {
-    body: UserCreate;
-    path?: never;
-    query?: never;
-    url: '/api/users';
-};
-
-export type CreateUserApiUsersPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type CreateUserApiUsersPostError = CreateUserApiUsersPostErrors[keyof CreateUserApiUsersPostErrors];
-
-export type CreateUserApiUsersPostResponses = {
-    /**
-     * Successful Response
-     */
-    201: UserView;
-};
-
-export type CreateUserApiUsersPostResponse = CreateUserApiUsersPostResponses[keyof CreateUserApiUsersPostResponses];
-
-export type UpdateUserApiUsersUserIdPatchData = {
-    body: UserUpdate;
-    path: {
-        /**
-         * User Id
-         */
-        user_id: number;
-    };
-    query?: never;
-    url: '/api/users/{user_id}';
-};
-
-export type UpdateUserApiUsersUserIdPatchErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type UpdateUserApiUsersUserIdPatchError = UpdateUserApiUsersUserIdPatchErrors[keyof UpdateUserApiUsersUserIdPatchErrors];
-
-export type UpdateUserApiUsersUserIdPatchResponses = {
-    /**
-     * Successful Response
-     */
-    200: UserView;
-};
-
-export type UpdateUserApiUsersUserIdPatchResponse = UpdateUserApiUsersUserIdPatchResponses[keyof UpdateUserApiUsersUserIdPatchResponses];
-
-export type ResetPasswordApiUsersUserIdResetPasswordPostData = {
-    body: PasswordReset;
-    path: {
-        /**
-         * User Id
-         */
-        user_id: number;
-    };
-    query?: never;
-    url: '/api/users/{user_id}/reset-password';
-};
-
-export type ResetPasswordApiUsersUserIdResetPasswordPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ResetPasswordApiUsersUserIdResetPasswordPostError = ResetPasswordApiUsersUserIdResetPasswordPostErrors[keyof ResetPasswordApiUsersUserIdResetPasswordPostErrors];
-
-export type ResetPasswordApiUsersUserIdResetPasswordPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: ApiAuthOkResult;
-};
-
-export type ResetPasswordApiUsersUserIdResetPasswordPostResponse = ResetPasswordApiUsersUserIdResetPasswordPostResponses[keyof ResetPasswordApiUsersUserIdResetPasswordPostResponses];
-
-export type WatcherDiagnosticsApiWatcherDiagnosticsGetData = {
-    body?: never;
-    path?: never;
-    query?: {
-        /**
-         * Limit
-         */
-        limit?: number;
-    };
-    url: '/api/watcher/diagnostics';
-};
-
-export type WatcherDiagnosticsApiWatcherDiagnosticsGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type WatcherDiagnosticsApiWatcherDiagnosticsGetError = WatcherDiagnosticsApiWatcherDiagnosticsGetErrors[keyof WatcherDiagnosticsApiWatcherDiagnosticsGetErrors];
-
-export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: DiagnosticsView;
-};
-
-export type WatcherDiagnosticsApiWatcherDiagnosticsGetResponse = WatcherDiagnosticsApiWatcherDiagnosticsGetResponses[keyof WatcherDiagnosticsApiWatcherDiagnosticsGetResponses];
+export type FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponse = FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses[keyof FetchProviderModelsApiModelProvidersProviderIdFetchModelsPostResponses];

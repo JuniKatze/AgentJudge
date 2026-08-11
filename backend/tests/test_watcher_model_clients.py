@@ -2,8 +2,12 @@
 """Watcher 跨服务模型客户端解析：备用模型按模型名切换到对应服务的
 地址与密钥（模型服务页维护的模型池，运行时按模型解析 client）。"""
 
+import pytest
+
 from watcher.history import SessionHistory
 from watcher.watcher import Watcher
+
+pytestmark = pytest.mark.no_db
 
 
 class _FakeMsg:
@@ -87,6 +91,9 @@ def test_call_agent_llm_uses_per_model_client(monkeypatch):
     # 本次调用使用 backup-x 专属 client（key/base_url 匹配）。
     assert _FakeOpenAIClient.instances[-1].api_key == "key-x"
     assert _FakeOpenAIClient.instances[-1].base_url == "https://x"
+    # OpenAI-compatible providers disagree on accepted temperature values;
+    # omitting it lets each provider apply its valid default.
+    assert "temperature" not in _FakeOpenAIClient.instances[-1].chat.completions.last_kw
 
 
 def test_provider_qualified_reference_uses_actual_model_id(monkeypatch):

@@ -97,6 +97,10 @@ class RuntimeLease:
         self._pool = None
         if conn is None or pool is None:
             return
+        if conn.is_closed():
+            # Closing the database session already released its advisory lock
+            # and returned/retired the proxy from the pool.
+            return
         try:
             await conn.fetchval(
                 "SELECT pg_advisory_unlock(hashtextextended($1, 0))",

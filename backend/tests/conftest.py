@@ -67,6 +67,10 @@ def _assert_test_database() -> None:
 async def _init_schema() -> None:
     """Apply migrations, then initialise store caches and seed rows."""
     await migrate()
+    # A previous interrupted test process may leave both rows and its external
+    # anchor behind. Clear them as one state before AuditStore performs its
+    # mandatory startup verification.
+    await _clear_all()
     for cls in (ConfigStore, CredentialStore, AuthStore, HostRegistry, AuditStore,
                 RulesStore, SkillStore, ApprovalStateStore, ReviewStore,
                 CrossSessionRegistry):
@@ -141,6 +145,5 @@ async def _cleanup_session(request) -> None:
         return
     _assert_test_database()
     await _init_schema()
-    await _clear_all()
     yield
     await _clear_all()

@@ -1,9 +1,16 @@
 import type {
   // 认证 / 用户
   AuthStatusView,
+  LoginRequest as ApiLoginRequest,
   LoginResultView,
   SsoStatusView,
   ApiAuthOkResult as OkResult,
+  ApiProvidersOkResult as ProviderOkResult,
+  PasswordReset as ApiPasswordReset,
+  PasswordUpdate as ApiPasswordUpdate,
+  ProfileUpdate as ApiProfileUpdate,
+  UserCreate as ApiUserCreate,
+  UserUpdate as ApiUserUpdate,
   UserView,
   UserListView,
   // 审计域（统一投影与统计）
@@ -24,14 +31,20 @@ import type {
   ReviewListView,
   ReviewResolveView,
   NotificationListView,
+  ApprovalCancelView,
   // 事件台账（统一审计投影）
   LedgerSnapshot,
   // 规则治理
   RulesBundleView,
   RuleCandidateRow,
   RuleApprovalResultView,
+  FalsePositive as ApiFalsePositive,
   ManualRule,
+  RuleApproval as ApiRuleApproval,
+  RuleReview as ApiRuleReview,
+  RuleShadow as ApiRuleShadow,
   // 试运行与系统自检
+  TrialRequest as ApiTrialRequest,
   TrialResultView,
   SelfCheckView,
   // 技能治理
@@ -43,17 +56,20 @@ import type {
   SkillDiff,
   // hosts / groups / config / providers（既有生成契约）
   GroupConfig as ApiGroupConfig,
+  GroupCreate as ApiGroupCreate,
   GroupUpdate as ApiGroupUpdate,
   GroupView as ApiGroup,
   HostCreate as ApiHostCreate,
   HostUpdate as ApiHostUpdate,
   HostView as ApiHost,
   ProviderCreate as ApiProviderCreate,
+  ProviderList as ApiProviderList,
   ProviderProbe as ApiProviderProbe,
   ProviderUpdate as ApiProviderUpdate,
   ProviderView as ApiProvider,
   SettingsUpdate as ApiSettingsUpdate,
   SettingsView as ApiSettings,
+  ReviewResolution as ApiReviewResolution,
 } from './api-generated'
 import { DEFAULT_REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } from './time-budget'
 
@@ -116,9 +132,10 @@ export function getAuthStatus(): Promise<AuthStatusView> {
 }
 
 export function login(username: string, password: string): Promise<LoginResultView> {
+  const body: ApiLoginRequest = { username, password }
   return request('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(body),
   })
 }
 
@@ -127,9 +144,10 @@ export function getSsoStatus(): Promise<SsoStatusView> {
 }
 
 export function ldapLogin(username: string, password: string): Promise<LoginResultView> {
+  const body: ApiLoginRequest = { username, password }
   return request('/api/auth/ldap', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(body),
   })
 }
 
@@ -137,22 +155,14 @@ export function logout(): Promise<OkResult> {
   return request('/api/auth/logout', { method: 'POST' })
 }
 
-export function updateAdminProfile(input: {
-  username: string
-  avatarDataUrl?: string
-  removeAvatar?: boolean
-}): Promise<UserView> {
+export function updateAdminProfile(input: ApiProfileUpdate): Promise<UserView> {
   return request('/api/auth/profile', {
     method: 'PUT',
     body: JSON.stringify(input),
   })
 }
 
-export function changeAdminPassword(input: {
-  currentPassword: string
-  newPassword: string
-  confirmPassword: string
-}): Promise<OkResult> {
+export function changeAdminPassword(input: ApiPasswordUpdate): Promise<OkResult> {
   return request('/api/auth/password', {
     method: 'PUT',
     body: JSON.stringify(input),
@@ -188,11 +198,11 @@ export function deleteHost(id: string): Promise<void> {
   return request(`/api/hosts/${id}`, { method: 'DELETE' })
 }
 
-export function connectHost(id: string): Promise<{ status: string }> {
+export function connectHost(id: string): Promise<ApiHost> {
   return request(`/api/hosts/${id}/connect`, { method: 'POST' })
 }
 
-export function disconnectHost(id: string): Promise<{ status: string }> {
+export function disconnectHost(id: string): Promise<ApiHost> {
   return request(`/api/hosts/${id}/disconnect`, { method: 'POST' })
 }
 
@@ -218,9 +228,10 @@ export function getGroups(): Promise<ApiGroup[]> {
 }
 
 export function createGroup(name: string): Promise<ApiGroup> {
+  const body: ApiGroupCreate = { name }
   return request('/api/groups', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(body),
   })
 }
 
@@ -248,7 +259,7 @@ export function getConfig(): Promise<ApiSettings> {
   return request('/api/config')
 }
 
-export function putSystemConfig(config: ApiSettingsUpdate & { version: number }): Promise<void> {
+export function putSystemConfig(config: ApiSettingsUpdate): Promise<void> {
   return request('/api/config', {
     method: 'PUT',
     body: JSON.stringify(config),
@@ -257,7 +268,7 @@ export function putSystemConfig(config: ApiSettingsUpdate & { version: number })
 
 // ── 模型服务（Model Providers）─────────────────────────────────────────────
 
-export function listModelProviders(): Promise<{ providers: ApiProvider[] }> {
+export function listModelProviders(): Promise<ApiProviderList> {
   return request('/api/model-providers')
 }
 
@@ -278,7 +289,7 @@ export function updateModelProvider(
   })
 }
 
-export function deleteModelProvider(id: string): Promise<{ ok: boolean }> {
+export function deleteModelProvider(id: string): Promise<ProviderOkResult> {
   return request(`/api/model-providers/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
@@ -355,9 +366,10 @@ export function createRuleCandidate(input: ManualRule): Promise<RuleCandidateRow
 }
 
 export function startShadow(id: string, scopeId?: string): Promise<RuleCandidateRow> {
+  const body: ApiRuleShadow = { scope_id: scopeId || '' }
   return request(`/api/rules/candidates/${encodeURIComponent(id)}/shadow`, {
     method: 'POST',
-    body: JSON.stringify({ scope_id: scopeId || '' }),
+    body: JSON.stringify(body),
   })
 }
 
@@ -367,43 +379,40 @@ export function approveCandidate(
   scopeId = '',
   mandatory = false,
 ): Promise<RuleApprovalResultView> {
+  const body: ApiRuleApproval = { scope, scope_id: scopeId, mandatory }
   return request(`/api/rules/pending/${encodeURIComponent(id)}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ scope, scope_id: scopeId, mandatory }),
+    body: JSON.stringify(body),
   })
 }
 
 export function markFalsePositive(id: string, note = '', toolCallId = ''): Promise<RuleCandidateRow> {
+  const body: ApiFalsePositive = { note, tool_call_id: toolCallId }
   return request(`/api/rules/${encodeURIComponent(id)}/false-positive`, {
     method: 'POST',
-    body: JSON.stringify({ note, tool_call_id: toolCallId }),
+    body: JSON.stringify(body),
   })
 }
 
 export function rejectCandidate(id: string): Promise<void> {
+  const body: ApiRuleReview = {}
   return request(`/api/rules/pending/${encodeURIComponent(id)}/reject`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
   })
 }
 
 export function retireRule(id: string): Promise<void> {
+  const body: ApiRuleReview = {}
   return request(`/api/rules/${encodeURIComponent(id)}/retire`, {
     method: 'POST',
-    body: JSON.stringify({}),
+    body: JSON.stringify(body),
   })
 }
 
 // ── 单事件策略试运行 ──
 
-export function trialRun(body: {
-  host_id?: string
-  group_id?: string
-  tool_name: string
-  params?: Record<string, unknown>
-  intent?: string
-  include_watcher?: boolean
-}): Promise<TrialResultView> {
+export function trialRun(body: ApiTrialRequest): Promise<TrialResultView> {
   return request('/api/trial-run', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -436,9 +445,10 @@ export function resolveReview(
   resolution: 'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule',
   note = '',
 ): Promise<ReviewResolveView> {
+  const body: ApiReviewResolution = { resolution, note }
   return request(`/api/reviews/${encodeURIComponent(toolCallId)}/resolve`, {
     method: 'POST',
-    body: JSON.stringify({ resolution, note }),
+    body: JSON.stringify(body),
   })
 }
 
@@ -446,28 +456,41 @@ export function getNotificationAttempts(toolCallId: string): Promise<Notificatio
   return request(`/api/notifications?tool_call_id=${encodeURIComponent(toolCallId)}`)
 }
 
+export function cancelApproval(hostId: string, toolCallId: string): Promise<ApprovalCancelView> {
+  return request(`/api/approvals/${encodeURIComponent(hostId)}/${encodeURIComponent(toolCallId)}/cancel`, {
+    method: 'POST',
+  })
+}
+
 export function listUsers(): Promise<UserListView> {
   return request('/api/users')
 }
 
-export function createUser(username: string, password: string, role: string): Promise<UserView> {
+export function createUser(
+  username: string,
+  password: string,
+  role: NonNullable<ApiUserCreate['role']>,
+): Promise<UserView> {
+  const body: ApiUserCreate = { username, password, role }
   return request('/api/users', {
     method: 'POST',
-    body: JSON.stringify({ username, password, role }),
+    body: JSON.stringify(body),
   })
 }
 
 export function updateUserActive(userId: number, active: boolean): Promise<UserView> {
+  const body: ApiUserUpdate = { active }
   return request(`/api/users/${userId}`, {
     method: 'PATCH',
-    body: JSON.stringify({ active }),
+    body: JSON.stringify(body),
   })
 }
 
 export function resetUserPassword(userId: number, password: string): Promise<OkResult> {
+  const body: ApiPasswordReset = { password }
   return request(`/api/users/${userId}/reset-password`, {
     method: 'POST',
-    body: JSON.stringify({ password }),
+    body: JSON.stringify(body),
   })
 }
 

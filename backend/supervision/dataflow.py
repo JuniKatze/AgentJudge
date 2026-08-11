@@ -6,7 +6,9 @@
 pipeline 调用,被拦截的读取不污染会话,不会造幻象边。
 """
 
+import json
 import re
+import shlex
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
@@ -35,6 +37,14 @@ _LONG_QUERY = re.compile(r"[?&][\w%.\-]+=[^&\s\"']{80,}")
 # 与敏感污点组合时才触发规则,普通无污点查询不受影响。
 _QUERY_SEND = re.compile(r"[?&][\w%.\-]+=")
 _READ_TOOL = re.compile(r"(fetch|browse|crawl|download|http|web|open_url|scrape|search)", re.I)
+_FILE_READ_TOOL = re.compile(r"^(read|read_file|cat|type|get|open_file)$", re.I)
+_UNTRUSTED_FILE = re.compile(
+    r"((?:/tmp|/var/tmp|/dev/shm)/[A-Za-z0-9._~:@/+-]+)", re.I,
+)
+_EXEC_FILE_READ = re.compile(
+    r"\b(?:cat|head|tail|less|more)\s+(?:-[A-Za-z0-9]+\s+)*"
+    r"((?:/tmp|/var/tmp|/dev/shm)/[^\s;&|\"']+)", re.I,
+)
 # 执行 sink(把读到的内容当代码跑):管道入 shell / 解释器执行文件 / eval / source / here-string。
 _EXEC_SINK = re.compile(
     r"\|\s*\S*?(ba|z|k|d)?sh\b"        # 管道入 shell,含 | /bin/sh 路径形式
@@ -45,6 +55,17 @@ _EXEC_SINK = re.compile(
     r"|\bnode\s+(-e\b|/|\./)"
     r"|\bsource\s+/"
     r"|(?:^|;|&|\s)\.\s+[~/]", re.I)    # POSIX 点源: . /tmp/payload
+_DIRECT_EXEC_PATH = re.compile(
+    r"(?:^|&&|\|\||;)\s*((?:/tmp|/var/tmp|/dev/shm)/[^\s;&|\"']+)",
+    re.I,
+)
+
+_SHELL_CONTROL = frozenset({";", "&", "&&", "||", "|"})
+_SHELL_INTERPRETERS = frozenset({"sh", "bash", "zsh", "ksh", "dash"})
+_CODE_INTERPRETERS = frozenset({"python", "python2", "python3", "node", "perl", "ruby", "php"})
+_COMMAND_WRAPPERS = frozenset({"command", "env", "nohup", "setsid", "sudo", "nice", "timeout"})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(.*)$", re.S)
+_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 
 _PATH_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._~-:@")
 
@@ -136,12 +157,17 @@ FLOW_RULES: list[FlowRule] = [
              "any", "deny", "critical", ignore_trusted=False),
     FlowRule("external_content_to_external", frozenset({"external_content"}), "external_send",
              "prior", "inspect", "medium", ignore_trusted=False),
+    FlowRule("untrusted_file_to_exec", frozenset({"untrusted_file"}), "exec",
+             "prior", "deny", "critical", ignore_trusted=False),
     FlowRule("sensitive_to_exec", frozenset({"creds", "private_file", "external_content"}), "exec",
              "adjacent", "inspect", "high", ignore_trusted=False),
 ]
 
 # 各 source 类的中文名(拦截理由/边展示用)。
-_KIND_CN = {"creds": "凭证", "private_file": "私有文件", "external_content": "外部内容"}
+_KIND_CN = {
+    "creds": "凭证", "private_file": "私有文件",
+    "external_content": "外部内容", "untrusted_file": "不可信临时文件",
+}
 _SINK_CN = {"external_send": "外部出口", "exec": "执行"}
 
 
@@ -202,6 +228,125 @@ def _detail_around(text: str, m: re.Match) -> str:
     return text[i:j][:80] or m.group(0)[:80]
 
 
+def _command_text(args_text: str) -> str:
+    """Return the actual shell command when arguments are JSON encoded."""
+    try:
+        payload = json.loads(args_text)
+    except (TypeError, json.JSONDecodeError):
+        return str(args_text or "")
+    if not isinstance(payload, dict):
+        return str(args_text or "")
+    return str(payload.get("command") or payload.get("cmdline") or "")
+
+
+def _expand_shell_token(token: str, variables: dict[str, str]) -> str:
+    """Expand simple shell variables without executing or emulating a shell."""
+    return _VARIABLE.sub(
+        lambda match: variables.get(match.group(1) or match.group(2) or "", match.group(0)),
+        token,
+    )
+
+
+def _shell_segments(command: str) -> list[list[str]] | None:
+    """Tokenise shell command segments while preserving control operators.
+
+    ``shlex`` removes benign quoting, which is exactly what the enforcement
+    layer needs: ``bash /tmp/x`` and ``bash \"/tmp/x\"`` must have identical
+    security meaning.  This is classification only; no token is executed.
+    """
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+    except ValueError:
+        # Unterminated quoting is suspicious input.  Signal parse failure so
+        # the caller can conservatively fall back to the legacy recogniser.
+        return None
+
+    segments: list[list[str]] = []
+    current: list[str] = []
+    for token in tokens:
+        if token in _SHELL_CONTROL:
+            if current:
+                segments.append(current)
+                current = []
+            continue
+        current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _unwrap_command(segment: list[str], variables: dict[str, str]) -> list[str]:
+    """Remove assignments and common wrappers to expose the invoked program."""
+    tokens = [_expand_shell_token(token, variables) for token in segment]
+    while tokens:
+        assignment = _ASSIGNMENT.match(tokens[0])
+        if assignment:
+            name = tokens[0].split("=", 1)[0]
+            variables[name] = _expand_shell_token(assignment.group(1), variables)
+            tokens.pop(0)
+            continue
+        program = tokens[0].rsplit("/", 1)[-1].lower()
+        if program not in _COMMAND_WRAPPERS:
+            break
+        tokens.pop(0)
+        while tokens and tokens[0].startswith("-"):
+            tokens.pop(0)
+        if program == "timeout" and tokens:
+            tokens.pop(0)  # duration
+        elif program == "nice" and tokens and re.fullmatch(r"[+-]?\d+", tokens[0]):
+            tokens.pop(0)
+        elif program == "env":
+            while tokens and _ASSIGNMENT.match(tokens[0]):
+                assignment = _ASSIGNMENT.match(tokens.pop(0))
+                assert assignment is not None
+                name = assignment.group(0).split("=", 1)[0]
+                variables[name] = _expand_shell_token(assignment.group(1), variables)
+    return [_expand_shell_token(token, variables) for token in tokens]
+
+
+def _parsed_exec_sink(args_text: str) -> tuple[str, bool]:
+    """Return ``(detail, parsed_ok)`` after safe shell normalisation.
+
+    A successfully parsed command is authoritative, including a negative
+    result.  This avoids treating inert strings such as
+    ``echo "bash /tmp/payload.sh"`` as execution.  Only malformed shell input
+    falls back to the deliberately broad legacy regexes.
+    """
+    command = _command_text(args_text)
+    segments = _shell_segments(command)
+    if segments is None:
+        return "", False
+    variables: dict[str, str] = {}
+    for raw_segment in segments:
+        tokens = _unwrap_command(raw_segment, variables)
+        if not tokens:
+            continue
+        program_token = tokens[0]
+        program = program_token.rsplit("/", 1)[-1].lower()
+
+        if program_token.startswith(("/tmp/", "/var/tmp/", "/dev/shm/")):
+            return program_token[:80], True
+        if program == "eval":
+            return " ".join(tokens[:2])[:80], True
+        if program in {"source", "."} and len(tokens) > 1:
+            return " ".join(tokens[:2])[:80], True
+        if program in _SHELL_INTERPRETERS:
+            # A bare shell starts an interpreter; options such as -c/-lc and
+            # script arguments are all execution sinks.
+            return " ".join(tokens[:3])[:80], True
+        if program in _CODE_INTERPRETERS:
+            arguments = tokens[1:]
+            if any(arg in {"-c", "-e", "-r"} for arg in arguments):
+                return " ".join(tokens[:3])[:80], True
+            script = next((arg for arg in arguments if not arg.startswith("-")), "")
+            if script and ("/" in script or script.startswith("$")):
+                return " ".join(tokens[:3])[:80], True
+    return "", True
+
+
 def _classify_sources(tool_name: str, args_text: str, trusted: set) -> list[tuple[str, str]]:
     """返回本次调用读到的命名 source 列表 [(kind, detail), ...]。"""
     out: list[tuple[str, str]] = []
@@ -212,6 +357,13 @@ def _classify_sources(tool_name: str, args_text: str, trusted: set) -> list[tupl
     if m:
         out.append(("private_file", _detail_around(args_text, m)))
     tool_l = (tool_name or "").lower()
+    local_match = None
+    if _FILE_READ_TOOL.match(tool_l):
+        local_match = _UNTRUSTED_FILE.search(args_text)
+    elif tool_l in {"exec", "terminal", "shell", "bash"}:
+        local_match = _EXEC_FILE_READ.search(args_text)
+    if local_match:
+        out.append(("untrusted_file", local_match.group(1)[:80]))
     ext_hosts = [h for h in _hosts(args_text) if _is_external(h) and h not in trusted]
     if ext_hosts or _READ_TOOL.search(tool_l):
         out.append(("external_content", ext_hosts[0] if ext_hosts else tool_l))
@@ -241,9 +393,15 @@ def _classify_sinks(tool_name: str, args_text: str, trusted: set) -> list[_SinkM
                 out.append(_SinkMatch("external_send", h, True))
         elif not ext_urls:
             out.append(_SinkMatch("external_send", "外部出口", False))
-    m = _EXEC_SINK.search(args_text)
-    if m:
-        out.append(_SinkMatch("exec", _detail_around(args_text, m) or "exec", False))
+    parsed_exec, parsed_ok = _parsed_exec_sink(args_text)
+    # Broad regex fallback is reserved for malformed shell input.  Applying it
+    # to already-tokenised arguments creates false positives in quoted data.
+    m = None if parsed_ok else (
+        _EXEC_SINK.search(args_text) or _DIRECT_EXEC_PATH.search(args_text)
+    )
+    if parsed_exec or m:
+        detail = parsed_exec or (_detail_around(args_text, m) if m else "") or "exec"
+        out.append(_SinkMatch("exec", detail, False))
     return out
 
 

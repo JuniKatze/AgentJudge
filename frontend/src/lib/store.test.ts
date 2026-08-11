@@ -55,4 +55,42 @@ describe('approval event reducer', () => {
     expect(state.items).toHaveLength(1)
     expect(state.edges).toHaveLength(1)
   })
+
+  it('tracks live Watcher progress and ignores stale or late updates', () => {
+    let state = reduce(initialState, request('call-live'))
+    state = reduce(state, {
+      type: 'approval_progress', toolCallId: 'call-live', hostId: 'host-a',
+      sequence: 3, phase: 'watcher_reasoning', model: 'primary', iteration: 2,
+      elapsedMs: 75_000, modelElapsedMs: 70_000,
+      lastHeartbeatAt: '2026-08-03T00:01:15Z',
+    })
+    state = reduce(state, {
+      type: 'approval_progress', toolCallId: 'call-live', hostId: 'host-a',
+      sequence: 2, phase: 'switching_model', model: 'fallback', iteration: 0,
+      elapsedMs: 74_000, modelElapsedMs: 0,
+      lastHeartbeatAt: '2026-08-03T00:01:14Z',
+    })
+    expect(state.items[0]).toMatchObject({
+      kind: 'tool', progress: { sequence: 3, model: 'primary', iteration: 2 },
+      modelAttempts: [{ model: 'primary', elapsedMs: 70_000 }],
+    })
+
+    state = reduce(state, {
+      type: 'approval_resolved', toolCallId: 'call-live', hostId: 'host-a',
+      decision: 'deny', reason: 'cancelled',
+      watcherDiagnosis: { category: 'provider_network', summary: '供应商连接失败', queue_ms: 4 },
+      modelAttempts: [{ model: 'primary', elapsedMs: 75_500, status: 'llm_error', reason: 'provider_network' }],
+    })
+    state = reduce(state, {
+      type: 'approval_progress', toolCallId: 'call-live', hostId: 'host-a',
+      sequence: 4, phase: 'watcher_reasoning', model: 'fallback', iteration: 1,
+      elapsedMs: 76_000, modelElapsedMs: 1_000,
+      lastHeartbeatAt: '2026-08-03T00:01:16Z',
+    })
+    expect(state.items[0]).toMatchObject({
+      status: 'resolved', decision: 'deny',
+      watcherDiagnosis: { category: 'provider_network' },
+      modelAttempts: [{ model: 'primary', elapsedMs: 75_500, reason: 'provider_network' }],
+    })
+  })
 })

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from audit.export import build_export_payload, dumps_json, render_audit_html
 from time_budget import AUDIT_RETENTION_DAYS_DEFAULT
 from .audit_models import (
-    AlertListView, ApprovalHistoryView, ApprovalListView, AuditCall,
+    AlertListView, ApprovalCancelView, ApprovalHistoryView, ApprovalListView, AuditCall,
     AuditSessionSummary, BlockListView, DiagnosticsView, EvalView,
     IntegrityView, NotificationListView, RetentionRunView,
     RetentionStatusView, ReviewListView, ReviewResolveView,
@@ -67,6 +67,12 @@ class AuditBoundary:
         rows = await self._state.approval_store.history(host_id, tool_call_id)
         reviews = await self._state.audit.approval_reviews(host_id, tool_call_id)
         return {"history": self._mask(rows), "reviews": self._mask(reviews)}
+
+    async def cancel_approval(self, host_id: str, tool_call_id: str):
+        cancelled = await self._state.pipeline.cancel_approval(host_id, tool_call_id)
+        if not cancelled:
+            raise HTTPException(status_code=404, detail="该研判已结束或不存在")
+        return {"ok": True}
 
     async def notification_attempts(self, tool_call_id: str = ""):
         rows = (
@@ -201,6 +207,9 @@ class AuditBoundary:
                              tags=["Approvals"], response_model=ApprovalListView)
         router.add_api_route("/api/approvals/{host_id}/{tool_call_id}/history", self.approval_state_history,
                              methods=["GET"], tags=["Approvals"], response_model=ApprovalHistoryView)
+        router.add_api_route("/api/approvals/{host_id}/{tool_call_id}/cancel", self.cancel_approval,
+                             methods=["POST"], tags=["Approvals"], response_model=ApprovalCancelView,
+                             dependencies=[Depends(require_auditor)])
         router.add_api_route("/api/notifications", self.notification_attempts, methods=["GET"],
                              tags=["Approvals"], response_model=NotificationListView)
         router.add_api_route("/api/audit/sessions", self.audit_sessions, methods=["GET"],

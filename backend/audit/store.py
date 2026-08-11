@@ -15,6 +15,7 @@ import asyncpg
 
 from log import get_logger
 from store.pg import get_pool, require_tables
+from . import anchor as external_anchor
 from . import queries_pg as Q
 from .queries_pg import AUTOMATED_DECIDERS_SET as _AUTOMATED_DECIDERS_SET
 
@@ -42,6 +43,7 @@ _TOOL_COLS_V3 = _TOOL_COLS_V2 + (
 # 4 类事件的时序排序键:同一时刻 model_run < tool_call < decision < dataflow_edge。
 _KIND_ORDER = {"model_run": 0, "tool_call": 1, "decision": 2, "delivery": 3, "dataflow_edge": 4}
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
+_ANCHOR_ADVISORY_KEY = "agentjudge:audit-anchor"
 
 
 def _audit_key_file() -> tuple[Path, bool]:
@@ -91,6 +93,18 @@ class AuditStore:
         # The runtime is deliberately single-owner today.  This lock also
         # preserves commit/anchor order for concurrent sessions in one process.
         self._anchor_lock = asyncio.Lock()
+        self._integrity_lock = asyncio.Lock()
+        self._integrity_task: asyncio.Task | None = None
+        self._last_full_integrity: dict = {
+            "ok": False,
+            "total": 0,
+            "verified": 0,
+            "brokenAt": None,
+            "reason": "full audit integrity verification has not run",
+            "checkMode": "full",
+            "lastFullVerifiedAt": None,
+        }
+        self._expected_latest_anchor: tuple | None = None
 
     @property
     def external_anchor_configured(self) -> bool:
@@ -104,6 +118,29 @@ class AuditStore:
             return
         async with self._anchor_lock:
             yield
+
+    @asynccontextmanager
+    async def _shared_anchor_guard(self):
+        """Serialize anchor verification/mutation across processes.
+
+        The in-process lock is acquired first everywhere.  A PostgreSQL
+        session advisory lock then coordinates replicas that share the anchor
+        volume, without depending on local filesystem locking semantics.
+        """
+        async with self._anchor_guard():
+            pool = await get_pool()
+            async with pool.acquire() as coordination:
+                await coordination.execute(
+                    "SELECT pg_advisory_lock(hashtextextended($1, 0))",
+                    _ANCHOR_ADVISORY_KEY,
+                )
+                try:
+                    yield
+                finally:
+                    await coordination.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+                        _ANCHOR_ADVISORY_KEY,
+                    )
 
     # ── Key management ──────────────────────────────────────────────────────
 
@@ -208,33 +245,25 @@ class AuditStore:
 
     # ── External anchors ───────────────────────────────────────────────────
 
-    @staticmethod
-    def _canonical_anchor(payload: dict) -> bytes:
-        return json.dumps(
-            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-        ).encode("utf-8")
-
-    def _signed_anchor(self, payload: dict) -> bytes:
-        mac = hmac.new(
-            self._hmac_key, self._canonical_anchor(payload), hashlib.sha256,
-        ).hexdigest()
-        return self._canonical_anchor({**payload, "mac": mac}) + b"\n"
-
-    def _append_anchor_sync(self, payload: dict) -> None:
-        if self._anchor_file is None:
-            return
-        data = self._signed_anchor(payload)
-        fd = os.open(self._anchor_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, data)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
     async def _append_anchor(self, payload: dict) -> None:
         if self._anchor_file is None:
-            return
-        await asyncio.to_thread(self._append_anchor_sync, payload)
+            raise RuntimeError("external audit anchor is not configured")
+        # This write is small, fsynced, and already serialized. Keeping it in
+        # the event-loop thread also avoids thread/filesystem incompatibilities
+        # in hardened container runtimes.
+        external_anchor.append(self._anchor_file, self._hmac_key, payload)
+        self._expected_latest_anchor = self._anchor_signature(payload)
+
+    @staticmethod
+    def _anchor_signature(event: dict | None) -> tuple | None:
+        if event is None:
+            return None
+        return (
+            str(event.get("type") or ""),
+            str(event.get("session_id") or ""),
+            int(event.get("count", -1)),
+            str(event.get("tip") or ""),
+        )
 
     def _read_external_anchors(self) -> tuple[dict[str, dict], str | None]:
         """Return the latest signed external event per session.
@@ -243,35 +272,7 @@ class AuditStore:
         other audit content.  It only proves the most recently committed chain
         tip (or an explicitly authorized retention tombstone).
         """
-        if self._anchor_file is None or not self._anchor_file.exists():
-            return {}, None
-        latest: dict[str, dict] = {}
-        try:
-            with self._anchor_file.open("rb") as stream:
-                for line_no, raw in enumerate(stream, 1):
-                    if not raw.endswith(b"\n"):
-                        return {}, f"external anchor has an incomplete line at {line_no}"
-                    try:
-                        item = json.loads(raw)
-                    except (UnicodeDecodeError, json.JSONDecodeError):
-                        return {}, f"external anchor is invalid JSON at line {line_no}"
-                    if not isinstance(item, dict):
-                        return {}, f"external anchor is not an object at line {line_no}"
-                    mac = str(item.pop("mac", ""))
-                    expected = hmac.new(
-                        self._hmac_key, self._canonical_anchor(item), hashlib.sha256,
-                    ).hexdigest()
-                    if not mac or not hmac.compare_digest(mac, expected):
-                        return {}, f"external anchor MAC mismatch at line {line_no}"
-                    if item.get("v") != 1 or item.get("type") not in ("tip", "retention_tombstone"):
-                        return {}, f"external anchor event is unsupported at line {line_no}"
-                    sid = item.get("session_id")
-                    if not isinstance(sid, str) or not sid:
-                        return {}, f"external anchor has no session id at line {line_no}"
-                    latest[sid] = item
-        except OSError as exc:
-            return {}, f"external anchor cannot be read: {exc}"
-        return latest, None
+        return external_anchor.read(self._anchor_file, self._hmac_key)
 
     # ── Lifecycle ───────────────────────────────────────────────────────────
 
@@ -280,26 +281,55 @@ class AuditStore:
         await require_tables("sessions", "tool_calls", "audit_tips")
         self._hmac_key = self._load_key()
         configured_anchor = os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_FILE", "").strip()
-        if configured_anchor:
-            anchor = Path(configured_anchor).expanduser()
-            if not anchor.is_absolute():
-                raise RuntimeError("AGENTJUDGE_AUDIT_ANCHOR_FILE must be an absolute path")
-            if not anchor.parent.is_dir():
-                raise RuntimeError(f"external audit anchor parent does not exist: {anchor.parent}")
-            self._anchor_file = anchor
-        elif os.environ.get("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "") != "1":
-            # 外部锚点是审计链的独立事实源：没有它只能发现同库篡改，无法
-            # 证明"整段会话和库内 tip 一起删除"。与 retention 的既有要求
-            # 一致（无锚点禁止清理），未配置时拒绝启动，除非显式豁免。
+        if not configured_anchor:
             raise RuntimeError(
-                "external audit anchor is required: set AGENTJUDGE_AUDIT_ANCHOR_FILE "
-                "(e.g. /var/lib/agentjudge/audit-anchor); to run without one, "
-                "set AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL=1"
+                "external audit anchor is required: set AGENTJUDGE_AUDIT_ANCHOR_FILE"
             )
+        anchor = Path(configured_anchor).expanduser()
+        if not anchor.is_absolute():
+            raise RuntimeError("AGENTJUDGE_AUDIT_ANCHOR_FILE must be an absolute path")
+        external_anchor.prepare(anchor)
+        self._anchor_file = anchor
+        _, anchor_error = self._read_external_anchors()
+        if anchor_error:
+            raise RuntimeError(anchor_error)
 
     async def close(self) -> None:
-        """No-op for PG — the pool is managed externally via ``close_pool()``."""
-        pass
+        """Stop integrity monitoring; the PostgreSQL pool is managed globally."""
+        task, self._integrity_task = self._integrity_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    def start_integrity_monitor(self, interval_seconds: float | None = None) -> None:
+        """Schedule low-frequency full verification after startup verification."""
+        if self._integrity_task is not None:
+            return
+        configured = interval_seconds
+        if configured is None:
+            configured = float(os.environ.get(
+                "AGENTJUDGE_AUDIT_VERIFY_INTERVAL_SECONDS", "300",
+            ))
+        interval = max(30.0, float(configured))
+
+        async def monitor() -> None:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    result = await self.verify_integrity()
+                    if not result.get("ok"):
+                        _log.error(
+                            "background audit integrity verification failed: %s",
+                            result.get("reason") or "unknown failure",
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    _log.exception("background audit integrity verification crashed")
+
+        self._integrity_task = asyncio.create_task(
+            monitor(), name="agentjudge-audit-full-integrity",
+        )
 
     # ── Writes ──────────────────────────────────────────────────────────────
 
@@ -339,6 +369,12 @@ class AuditStore:
         async with self._anchor_guard():
             async with pool.acquire() as conn:
                 async with conn.transaction():
+                    # All writers sharing the external anchor must publish in
+                    # the same order as their database commits, across replicas.
+                    await conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        _ANCHOR_ADVISORY_KEY,
+                    )
                     # Serialize writers for one session. Without this lock concurrent
                     # tool calls can choose the same sequence and fork the HMAC chain.
                     await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", session_id)
@@ -489,15 +525,14 @@ class AuditStore:
         pool = await get_pool()
         await pool.execute(
             "INSERT INTO watcher_diagnostics "
-            "(session_id, tool_name, model, attempted_models, budget_ms, latency_ms, "
+            "(session_id, tool_name, model, attempted_models, latency_ms, "
             " outcome, degradation, decision, severity, confidence, signals, "
             " reason, error, sent) "
-            "VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14,$15::jsonb)",
+            "VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb)",
             str(entry.get("session_id") or "")[:128],
             str(entry.get("tool_name") or "")[:128],
             str(entry.get("model") or "")[:128],
             json.dumps(entry.get("attempted_models") or [], ensure_ascii=False),
-            entry.get("budget_ms"),
             entry.get("latency_ms"),
             str(entry.get("outcome") or "")[:64],
             str(entry.get("degradation") or "")[:64],
@@ -850,15 +885,138 @@ class AuditStore:
 
 
     async def verify_integrity(self) -> dict:
+        """Run and cache an authoritative full-chain verification."""
+        async with self._integrity_lock:
+            async with self._shared_anchor_guard():
+                result = await self._verify_integrity(require_external=True)
+                latest, latest_error = external_anchor.read_latest(
+                    self._anchor_file, self._hmac_key,
+                )
+                if latest_error and result.get("ok"):
+                    result = {
+                        **result, "ok": False, "reason": latest_error,
+                    }
+                checked_at = datetime.now(timezone.utc).isoformat()
+                result = {
+                    **result,
+                    "checkMode": "full",
+                    "lastFullVerifiedAt": checked_at,
+                }
+                self._last_full_integrity = dict(result)
+                if result.get("ok"):
+                    self._expected_latest_anchor = self._anchor_signature(latest)
+                return dict(result)
+
+    def cached_integrity(self) -> dict:
+        """Return the last full result without touching audit history."""
+        return dict(self._last_full_integrity)
+
+    async def verify_readiness(self) -> dict:
+        """Bounded readiness check over the latest DB tip and anchor tail.
+
+        Startup/background full scans remain authoritative. During an audit
+        commit, the shared coordination lock is busy and readiness returns the
+        last full result instead of observing a half-committed DB/file pair.
+        """
+        cached = self.cached_integrity()
+        if not cached.get("ok"):
+            return cached
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            acquired = await conn.fetchval(
+                "SELECT pg_try_advisory_lock(hashtextextended($1, 0))",
+                _ANCHOR_ADVISORY_KEY,
+            )
+            if not acquired:
+                return {
+                    **cached,
+                    "checkMode": "cached-during-audit-write",
+                }
+            try:
+                latest, error = external_anchor.read_latest(
+                    self._anchor_file, self._hmac_key,
+                )
+                if error:
+                    return {
+                        **cached, "ok": False, "reason": error,
+                        "checkMode": "lightweight",
+                    }
+                signature = self._anchor_signature(latest)
+                if signature != self._expected_latest_anchor:
+                    return {
+                        **cached,
+                        "ok": False,
+                        "reason": "external anchor latest event changed since full verification",
+                        "checkMode": "lightweight",
+                    }
+                if latest is None:
+                    tip_count = int(await conn.fetchval(
+                        "SELECT COUNT(*) FROM audit_tips",
+                    ) or 0)
+                    if tip_count:
+                        return {
+                            **cached, "ok": False,
+                            "reason": "database audit tips exist without an external anchor",
+                            "checkMode": "lightweight",
+                        }
+                elif latest["type"] == "retention_tombstone":
+                    exists = bool(await conn.fetchval(
+                        "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_id=$1)",
+                        latest["session_id"],
+                    ))
+                    if exists:
+                        return {
+                            **cached, "ok": False,
+                            "reason": "latest retention tombstone refers to a live session",
+                            "checkMode": "lightweight",
+                        }
+                else:
+                    tip = await conn.fetchrow(Q.Q_AUDIT_TIP_SELECT, latest["session_id"])
+                    if tip is None:
+                        return {
+                            **cached, "ok": False,
+                            "reason": "latest external anchor has no database audit tip",
+                            "checkMode": "lightweight",
+                        }
+                    expected_mac = hmac.new(
+                        self._hmac_key,
+                        f"{tip['count']}|{tip['tip']}".encode("utf-8"),
+                        hashlib.sha256,
+                    ).hexdigest()
+                    if (
+                        not hmac.compare_digest(str(tip["mac"]), expected_mac)
+                        or int(tip["count"]) != int(latest["count"])
+                        or str(tip["tip"] or "") != str(latest.get("tip") or "")
+                    ):
+                        return {
+                            **cached, "ok": False,
+                            "reason": "latest database audit tip does not match its anchor",
+                            "checkMode": "lightweight",
+                        }
+                return {
+                    **cached,
+                    "checkMode": "lightweight",
+                    "lightweightCheckedAt": datetime.now(timezone.utc).isoformat(),
+                }
+            finally:
+                await conn.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended($1, 0))",
+                    _ANCHOR_ADVISORY_KEY,
+                )
+
+    async def _verify_integrity(self, *, require_external: bool) -> dict:
         """Recompute per-session HMAC chains to detect tampering.
 
         Each session maintains its own chain. Rows with ``hmac IS NULL`` are
         treated as a legacy prefix within each session and skipped. The tip
         anchors in ``audit_tips`` are also verified for each session."""
-        external, external_error = self._read_external_anchors()
-        if external_error:
-            return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
-                    "reason": external_error}
+        if require_external:
+            external, external_error = self._read_external_anchors()
+            if external_error:
+                return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
+                        "reason": external_error}
+        else:
+            external = {}
 
         pool = await get_pool()
         async with pool.acquire() as conn:
@@ -871,7 +1029,7 @@ class AuditStore:
         if not rows:
             undeleted = [
                 sid for sid, event in external.items()
-                if event["type"] == "tip" or sid in db_session_ids
+                if event["type"] in {"tip", "adopted_tip"} or sid in db_session_ids
             ]
             if undeleted:
                 return {"ok": False, "total": 0, "verified": 0, "brokenAt": None,
@@ -958,7 +1116,7 @@ class AuditStore:
         # A configured external file closes the same-database deletion gap.
         # Every live chain must have an exact external tip, while a retention
         # tombstone is only valid when that session really is absent.
-        if self._anchor_file is not None:
+        if require_external and self._anchor_file is not None:
             for sid, state in session_state.items():
                 if state["count"] == 0:
                     continue
@@ -967,7 +1125,7 @@ class AuditStore:
                     return {"ok": False, "total": total, "verified": verified,
                             "brokenAt": total,
                             "reason": f"external anchor missing for session {sid!r}"}
-                if event["type"] != "tip":
+                if event["type"] not in {"tip", "adopted_tip"}:
                     return {"ok": False, "total": total, "verified": verified,
                             "brokenAt": total,
                             "reason": f"live session {sid!r} has a retention tombstone"}
@@ -977,7 +1135,7 @@ class AuditStore:
                             "brokenAt": total,
                             "reason": f"external anchor mismatch for session {sid!r}"}
             for sid, event in external.items():
-                if event["type"] == "tip" and sid not in session_state:
+                if event["type"] in {"tip", "adopted_tip"} and sid not in session_state:
                     return {"ok": False, "total": total, "verified": verified,
                             "brokenAt": total,
                             "reason": f"externally anchored session {sid!r} was deleted"}
@@ -987,6 +1145,11 @@ class AuditStore:
                             "reason": f"retention tombstone for live session {sid!r}"}
 
         return {"ok": True, "total": total, "verified": verified, "brokenAt": None}
+
+    async def adopt_unanchored_history(self, actor: str) -> dict:
+        """Explicitly anchor verified chains that predate external anchoring."""
+        from .adoption import adopt_unanchored_history
+        return await adopt_unanchored_history(self, actor)
 
     async def retention_status(self, days: int) -> dict:
         """Count sessions eligible for an explicit retention run."""
@@ -1026,7 +1189,8 @@ class AuditStore:
         async with self._anchor_guard():
             async with pool.acquire() as conn, conn.transaction():
                 await conn.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended('agentjudge-retention', 0))"
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    _ANCHOR_ADVISORY_KEY,
                 )
                 sessions = await conn.fetch(select_query, cutoff, limit)
                 for row in sessions:

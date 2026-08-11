@@ -57,6 +57,23 @@ def test_starlette_viewer_without_closed_attribute_receives_broadcast():
     assert '"toolCallId": "tc-live"' in viewer.sent[0]
 
 
+def test_replay_keeps_only_latest_progress_per_approval():
+    hub = ViewerHub()
+
+    async def go():
+        await hub.broadcast({"type": "approval_request", "hostId": "h1", "toolCallId": "tc-1"})
+        for sequence in range(1, 20):
+            await hub.broadcast({
+                "type": "approval_progress", "hostId": "h1",
+                "toolCallId": "tc-1", "sequence": sequence,
+            })
+
+    asyncio.run(go())
+    snapshot = hub.snapshot()
+    assert [event["type"] for event in snapshot] == ["approval_request", "approval_progress"]
+    assert snapshot[-1]["sequence"] == 19
+
+
 def test_buffer_is_bounded():
     hub = ViewerHub(history=3)
 

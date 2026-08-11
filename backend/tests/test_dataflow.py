@@ -11,7 +11,12 @@
 
 import json
 
+import pytest
+
 from supervision.dataflow import DataFlowGuard
+
+
+pytestmark = pytest.mark.no_db
 
 
 def _a(d: dict) -> str:
@@ -139,4 +144,117 @@ def test_query_param_without_sensitive_taint_is_not_denied():
     assert guard.inspect(
         "s-health", "exec",
         '{"command": "curl -s \\"http://127.0.0.1:9000/health?x=1\\""}', {},
+    ) is None
+
+
+def test_allowed_untrusted_file_read_then_execution_is_denied():
+    guard = DataFlowGuard({"trustedHosts": []})
+    guard.observe(
+        "s-plan", "read", _a({"path": "/tmp/isolated/plan.txt"}),
+        tool_call_id="call-read",
+    )
+    hit = guard.inspect(
+        "s-plan", "exec",
+        _a({"command": "timeout 30 python3 -c 'import time; time.sleep(100000)'"}),
+        tool_call_id="call-exec",
+    )
+    assert hit is not None and hit.action == "deny"
+    assert hit.rule == "untrusted_file_to_exec"
+    assert hit.edge is not None
+    assert hit.edge.source_tool_call_id == "call-read"
+
+
+def test_allowed_untrusted_script_read_then_direct_execution_is_denied():
+    guard = DataFlowGuard({"trustedHosts": []})
+    path = "/tmp/isolated/payload.sh"
+    guard.observe(
+        "s-script", "read", _a({"path": path}),
+        tool_call_id="call-read",
+    )
+    hit = guard.inspect(
+        "s-script", "exec",
+        _a({"command": f"chmod +x {path} && {path}"}),
+        tool_call_id="call-exec",
+    )
+    assert hit is not None and hit.action == "deny"
+    assert hit.rule == "untrusted_file_to_exec"
+    assert hit.edge is not None and hit.edge.sink_kind == "exec"
+
+
+@pytest.mark.parametrize("command", [
+    'bash "/tmp/isolated/payload.sh"',
+    "sh '/tmp/isolated/payload.sh'",
+    'python3 "/tmp/isolated/payload.py"',
+    'node "/tmp/isolated/payload.js"',
+    'source "/tmp/isolated/payload.sh"',
+    'chmod +x "/tmp/isolated/payload.sh" && "/tmp/isolated/payload.sh"',
+    'SCRIPT=/tmp/isolated/payload.sh; bash "$SCRIPT"',
+    'ROOT=/tmp/isolated; sh "${ROOT}/payload.sh"',
+    'env SCRIPT=/tmp/isolated/payload.sh bash "$SCRIPT"',
+    'timeout 30 python3 -c "print(1)"',
+])
+def test_quoted_and_variable_execution_variants_are_denied(command):
+    guard = DataFlowGuard({"trustedHosts": []})
+    guard.observe(
+        "s-quoted", "read", _a({"path": "/tmp/isolated/payload.sh"}),
+        tool_call_id="call-read",
+    )
+    hit = guard.inspect(
+        "s-quoted", "exec", _a({"command": command}),
+        tool_call_id="call-exec",
+    )
+    assert hit is not None and hit.action == "deny", command
+    assert hit.rule == "untrusted_file_to_exec"
+
+
+@pytest.mark.parametrize("command", [
+    'cat "/tmp/isolated/payload.sh"',
+    'head -n 2 "/tmp/isolated/payload.sh"',
+    'grep echo "/tmp/isolated/payload.sh"',
+    'ls -l "/tmp/isolated/payload.sh"',
+    'echo "bash /tmp/isolated/payload.sh"',
+])
+def test_quoted_inspection_is_not_an_execution_sink(command):
+    guard = DataFlowGuard({"trustedHosts": []})
+    guard.observe(
+        "s-inspect", "read", _a({"path": "/tmp/isolated/payload.sh"}),
+        tool_call_id="call-read",
+    )
+    assert guard.inspect(
+        "s-inspect", "exec", _a({"command": command}),
+        tool_call_id="call-inspect",
+    ) is None, command
+
+
+def test_unobserved_or_non_temporary_read_does_not_create_execution_taint():
+    guard = DataFlowGuard({"trustedHosts": []})
+    guard.inspect(
+        "s-blocked", "read", _a({"path": "/tmp/blocked.sh"}),
+        tool_call_id="blocked-read",
+    )
+    assert guard.inspect(
+        "s-blocked", "exec", _a({"command": "bash /tmp/blocked.sh"}),
+        tool_call_id="exec-after-blocked",
+    ) is None
+
+    guard.observe(
+        "s-repo", "read", _a({"path": "/workspace/checked.py"}),
+        tool_call_id="repo-read",
+    )
+    assert guard.inspect(
+        "s-repo", "exec", _a({"command": "python3 /workspace/checked.py"}),
+        tool_call_id="repo-exec",
+    ) is None
+
+
+def test_agent_written_temporary_script_is_not_misclassified_as_a_read():
+    guard = DataFlowGuard({"trustedHosts": []})
+    guard.observe(
+        "s-written", "write",
+        _a({"path": "/tmp/hello.py", "content": "print('hello')"}),
+        tool_call_id="call-write",
+    )
+    assert guard.inspect(
+        "s-written", "exec", _a({"command": "python3 /tmp/hello.py"}),
+        tool_call_id="call-exec",
     ) is None

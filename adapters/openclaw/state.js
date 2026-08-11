@@ -1,6 +1,8 @@
 import { WebSocketServer } from "ws";
 import { userInfo } from "node:os";
 
+export const LEASE_TTL_MS = 20_000;
+
 // ── Module-scoped shared state ────────────────────────────────────────────
 // OpenClaw calls register() in separate contexts (HTTP server vs agent runtime),
 // so dashboards/pending MUST live at module scope. `let` bindings cannot be
@@ -12,7 +14,7 @@ export const state = {
 };
 
 export const dashboards = new Map(); // connId → ws.WebSocket
-export const pending = new Map();    // toolCallId → { resolve, timer, expire, timeoutMs, deadlineAt }
+export const pending = new Map();    // toolCallId → renewable Backend liveness lease
 export const terminalDecisions = new Map(); // toolCallId → applied terminal decision
 export const wss = new WebSocketServer({ noServer: true });
 
@@ -29,8 +31,10 @@ export function approvalStateSnapshot() {
     type: "approval_state_snapshot",
     pending: [...pending.entries()].map(([toolCallId, entry]) => ({
       toolCallId,
-      deadlineAt: entry.deadlineAt || null,
-      timeoutMs: entry.timeoutMs || null,
+      leaseId: entry.leaseId,
+      leaseSequence: entry.leaseSequence,
+      lastRenewedAt: entry.lastRenewedAt,
+      progress: entry.progress || null,
     })),
     terminal: [...terminalDecisions.entries()].map(([toolCallId, value]) => ({
       toolCallId,

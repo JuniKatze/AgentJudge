@@ -65,14 +65,12 @@ def test_effective_group_config_is_threaded_to_engines():
         "dlp": {"enabled": True, "trustedHosts": ["x.com"]},
         "rules_disabled": {"etc-shadow"}, "rules_added": [{"id": "h1", "pattern": "z"}],
     })
-    asyncio.run(p.handle_message("host-A", "A", _request(
-        approvalTimeoutMs=120_000,
-    )))
+    asyncio.run(p.handle_message("host-A", "A", _request(leaseId="lease-a")))
     assert rules.seen["disabled"] == {"etc-shadow"}
     assert rules.seen["extra"] == [{"id": "h1", "pattern": "z"}]
     assert dlp.cfg == {"enabled": True, "trustedHosts": ["x.com"]}
     assert watcher.kw["model"] == "deepseek-reasoner" and watcher.kw["enabled"] is True
-    assert 0 < watcher.kw["timeout"] <= 58
+    assert "timeout" not in watcher.kw
     assert watcher.kw["precontext"] is not None and watcher.kw["tools"] is not None
     assert policy.cfg == {"maxAutoAllowSeverity": "low"}
 
@@ -217,14 +215,14 @@ def test_agent_failure_fails_closed_without_pending():
     asyncio.run(go())
 
 
-def test_pointer_timeout_mirrors_fail_closed_deny():
+def test_pointer_lease_expiry_mirrors_fail_closed_deny():
     async def go():
         cluster = _Cluster()
         pipeline = ApprovalPipeline(
             _Hub(), _Watcher(), cluster, _Rules(), _Policy(), dlp=_Dlp()
         )
         await pipeline.handle_message("host-A", "A", _request("no-pending"))
-        ok = await pipeline.resolve_pointer_timeout("host-A", "no-pending")
+        ok = await pipeline.resolve_pointer_lease_expired("host-A", "no-pending")
         assert ok is True
 
     asyncio.run(go())

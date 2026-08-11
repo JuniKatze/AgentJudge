@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
+import { registerApprovalHook } from "../approval.js";
 import { registerDashboardConn } from "../dashboard-conn.js";
 import {
   broadcast, dashboards, pending, state, terminalDecisions, wss,
 } from "../state.js";
 
+let dashboardRoute;
+
 function connectDashboard() {
-  let route;
   const api = {
     logger: { info() {}, warn() {} },
-    registerHttpRoute(value) { route = value; },
+    registerHttpRoute(value) { dashboardRoute = value; },
   };
   const ws = new EventEmitter();
   ws.OPEN = 1;
@@ -23,7 +25,7 @@ function connectDashboard() {
   wss.handleUpgrade = (_req, _socket, _head, callback) => callback(ws);
   registerDashboardConn(api);
   process.env.POINTER_AUTH_TOKEN = "test-token";
-  route.handleUpgrade(
+  dashboardRoute.handleUpgrade(
     { headers: { authorization: "Bearer test-token" } },
     {},
     null,
@@ -31,6 +33,17 @@ function connectDashboard() {
   delete process.env.POINTER_AUTH_TOKEN;
   wss.handleUpgrade = originalUpgrade;
   return ws;
+}
+
+function approvalApi() {
+  let hook;
+  return {
+    api: {
+      on(name, handler) { if (name === "before_tool_call") hook = handler; },
+      logger: { info() {}, warn() {}, error() {} },
+    },
+    getHook() { return hook; },
+  };
 }
 
 test("C2: connection without matching token is rejected", () => {
@@ -154,16 +167,112 @@ test("terminal outcome is idempotent across ACK loss and new decision IDs", () =
   state.registered = false;
 });
 
-test("reconnect snapshot reports pending and terminal calls without extending deadlines", () => {
+test("user cancellation is a terminal deny and rejects a late allow", () => {
   dashboards.clear();
   pending.clear();
   terminalDecisions.clear();
   state.registered = false;
 
-  const deadlineAt = new Date(Date.now() + 30_000).toISOString();
+  const ws = connectDashboard();
+  let result;
+  const timer = setTimeout(() => {}, 10_000);
+  pending.set("call-cancel", {
+    timer,
+    leaseId: "lease-cancel",
+    resolve(value) { result = value; },
+  });
+
+  ws.emit("message", Buffer.from(JSON.stringify({
+    type: "approval_cancel", decisionId: "cancel-1",
+    toolCallId: "call-cancel", leaseId: "lease-cancel",
+    reason: "operator cancelled",
+  })));
+  assert.deepEqual(result, { allowed: false, reason: "operator cancelled" });
+  assert.equal(pending.has("call-cancel"), false);
+  assert.equal(terminalDecisions.get("call-cancel").decision, "deny");
+
+  ws.emit("message", Buffer.from(JSON.stringify({
+    type: "approval_decision", decisionId: "late-allow",
+    toolCallId: "call-cancel", decision: "allow",
+  })));
+  assert.equal(ws.sent.at(-1).applied, false);
+  assert.equal(ws.sent.at(-1).conflict, true);
+  assert.equal(ws.sent.at(-1).terminalDecision, "deny");
+
+  ws.emit("close");
+  dashboards.clear();
+  terminalDecisions.clear();
+  state.registered = false;
+});
+
+test("five minutes of healthy progress never expires the Pointer lease", {
+  skip: process.env.POINTER_FIVE_MINUTE_ACCEPTANCE !== "1",
+  timeout: 330_000,
+}, async () => {
+  dashboards.clear();
+  pending.clear();
+  terminalDecisions.clear();
+  state.registered = false;
+
+  const ws = connectDashboard();
+  const harness = approvalApi();
+  registerApprovalHook(harness.api);
+  const decision = harness.getHook()({
+    toolCallId: "call-five-minutes", toolName: "exec",
+    params: { command: "true" }, context: { sessionId: "session-five-minutes" },
+  });
+  const request = ws.sent.find((message) => (
+    message.type === "approval_request"
+    && message.toolCallId === "call-five-minutes"
+  ));
+  assert.ok(request?.leaseId);
+
+  const started = Date.now();
+  let sequence = 0;
+  while (Date.now() - started < 300_000) {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    sequence += 1;
+    ws.emit("message", Buffer.from(JSON.stringify({
+      type: "approval_progress", toolCallId: "call-five-minutes",
+      leaseId: request.leaseId, sequence,
+      phase: "watcher_reasoning", model: "primary", iteration: 3,
+      elapsedMs: Date.now() - started,
+    })));
+    assert.equal(pending.has("call-five-minutes"), true);
+  }
+  assert.ok(Date.now() - started >= 300_000);
+  assert.ok(sequence >= 60);
+
+  ws.emit("message", Buffer.from(JSON.stringify({
+    type: "approval_decision", decisionId: "five-minute-decision",
+    toolCallId: "call-five-minutes", decision: "allow",
+    reason: "healthy completion",
+  })));
+  assert.deepEqual(await decision, {});
+  assert.equal(ws.sent.at(-1).applied, true);
+
+  ws.emit("close");
+  dashboards.clear();
+  terminalDecisions.clear();
+  state.registered = false;
+});
+
+test("reconnect snapshot reports the current renewable lease and terminal calls", () => {
+  dashboards.clear();
+  pending.clear();
+  terminalDecisions.clear();
+  state.registered = false;
+
   const entry = {
     resolve() {}, expire() {}, timer: setTimeout(() => {}, 30_000),
-    timeoutMs: 30_000, deadlineAt,
+    leaseId: "lease-1", leaseSequence: 4,
+    lastRenewedAt: new Date().toISOString(), progress: { phase: "watcher_reasoning" },
+    renew(progress) {
+      clearTimeout(this.timer);
+      this.progress = progress;
+      this.lastRenewedAt = new Date().toISOString();
+      this.timer = setTimeout(() => {}, 30_000);
+    },
   };
   pending.set("call-pending", entry);
   terminalDecisions.set("call-closed", {
@@ -174,12 +283,24 @@ test("reconnect snapshot reports pending and terminal calls without extending de
   const first = connectDashboard();
   const snapshot = first.sent.find((message) => message.type === "approval_state_snapshot");
   assert.equal(snapshot.pending[0].toolCallId, "call-pending");
-  assert.equal(snapshot.pending[0].deadlineAt, deadlineAt);
+  assert.equal(snapshot.pending[0].leaseId, "lease-1");
+  assert.equal(snapshot.pending[0].leaseSequence, 4);
   assert.equal(snapshot.terminal[0].toolCallId, "call-closed");
 
   first.emit("close");
   assert.equal(pending.has("call-pending"), true);
-  assert.equal(entry.deadlineAt, deadlineAt);
+  assert.equal(entry.leaseId, "lease-1");
+
+  const second = connectDashboard();
+  second.emit("message", Buffer.from(JSON.stringify({
+    type: "approval_progress", toolCallId: "call-pending",
+    leaseId: "lease-1", sequence: 5,
+    phase: "watcher_reasoning", model: "primary", iteration: 3,
+    elapsedMs: 25_000,
+  })));
+  assert.equal(pending.has("call-pending"), true);
+  assert.equal(entry.leaseSequence, 5);
+  second.emit("close");
 
   clearTimeout(entry.timer);
   pending.clear();

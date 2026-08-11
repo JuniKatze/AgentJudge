@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from api.ledger import LedgerReview
 
@@ -27,6 +27,36 @@ class SentSummary(_Tolerant):
     recent_calls: int = 0
 
 
+class LlmCallMetric(_Tolerant):
+    iteration: int
+    phase: str
+    latency_ms: int
+    status: str
+    cause: str
+    error_class: str = ""
+    tool_calls: int = 0
+    has_text: bool = False
+
+
+class ModelAttemptMetric(_Tolerant):
+    model: str
+    status: str
+    cause: str
+    latency_ms: int
+    llm_calls: list[LlmCallMetric]
+    llm_call_count: int
+    successful_llm_calls: int
+    tool_rounds: int
+    tool_latency_ms: int
+    detail: str = ""
+
+
+class WatcherDiagnosis(_Tolerant):
+    category: str
+    summary: str
+    queue_ms: int = 0
+
+
 class DiagnosticsEntry(_Tolerant):
     id: str
     ts: str
@@ -34,8 +64,9 @@ class DiagnosticsEntry(_Tolerant):
     tool_name: str
     model: str
     attempted_models: list[str]
-    budget_ms: int
+    attempts: list[ModelAttemptMetric] = Field(default_factory=list)
     latency_ms: int | None
+    queue_ms: int = 0
     outcome: str
     degradation: str
     decision: str
@@ -44,6 +75,7 @@ class DiagnosticsEntry(_Tolerant):
     signals: list[str]
     reason: str
     error: str
+    diagnosis: WatcherDiagnosis | None = None
     sent: SentSummary | None = None
 
 
@@ -85,6 +117,10 @@ class ApprovalListView(_Tolerant):
 class ApprovalHistoryView(_Tolerant):
     history: list[dict[str, Any]]
     reviews: list[dict[str, Any]]
+
+
+class ApprovalCancelView(_Tolerant):
+    ok: bool
 
 
 class NotificationAttempt(_Tolerant):

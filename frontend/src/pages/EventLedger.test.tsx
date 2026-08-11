@@ -10,6 +10,7 @@ import { initialState } from '../lib/store'
 import EventLedger from './EventLedger'
 
 const api = vi.hoisted(() => ({
+  cancelApproval: vi.fn(),
   getRuntimeEvents: vi.fn(),
   resolveReview: vi.fn(),
 }))
@@ -45,6 +46,7 @@ function renderLedger() {
 
 describe('event ledger review flow', () => {
   beforeEach(() => {
+    api.cancelApproval.mockReset().mockResolvedValue({ ok: true })
     api.resolveReview.mockReset().mockResolvedValue({ ok: true })
     api.getRuntimeEvents.mockReset().mockResolvedValue({
       events: [{
@@ -112,6 +114,38 @@ describe('event ledger review flow', () => {
     ))
     await waitFor(() => expect(document.body.contains(dialog)).toBe(false))
     expect(screen.getAllByText('systemctl restart nginx').length).toBeGreaterThan(0)
+  })
+
+  it('lets an auditor cancel a live Watcher decision', async () => {
+    const user = userEvent.setup()
+    const current = await api.getRuntimeEvents()
+    api.getRuntimeEvents.mockReset().mockResolvedValue({
+      ...current,
+      events: [{
+        ...current.events[0],
+        status: 'pending',
+        decision: undefined,
+        params: { command: 'sleep 300' },
+        progress: {
+          sequence: 4,
+          phase: 'watcher_reasoning',
+          model: 'primary',
+          iteration: 3,
+          elapsedMs: 72_000,
+          modelElapsedMs: 70_000,
+          lastHeartbeatAt: new Date().toISOString(),
+        },
+      }],
+      reviews: [],
+    })
+
+    renderLedger()
+    await user.click(await screen.findByText('sleep 300'))
+    await user.click(screen.getByRole('button', { name: '取消研判并拒绝' }))
+
+    await waitFor(() => expect(api.cancelApproval).toHaveBeenCalledWith(
+      'host-1', 'call-review-1',
+    ))
   })
 
   it('loads an older cursor page without replacing the current events', async () => {

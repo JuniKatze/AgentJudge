@@ -33,6 +33,25 @@ const DEGRADATION_META: Record<string, { label: string; className: string }> = {
   parse_failure: { label: '解析失败', className: 'bg-danger-light text-signal-red' },
 }
 
+const DIAGNOSIS_LABEL: Record<string, string> = {
+  healthy: '正常',
+  fallback_recovered: '备用模型恢复',
+  queue_contention: '并发排队',
+  provider_timeout: '供应商 SDK 超时',
+  provider_network: '供应商网络错误',
+  provider_http: '供应商限流/HTTP 错误',
+  response_parse: '终判解析失败',
+  disabled: 'Watcher 未启用',
+}
+
+const ATTEMPT_STATUS: Record<string, string> = {
+  ok: '成功',
+  timeout: '超时',
+  llm_error: '调用错误',
+  error: '错误',
+  parse_failure: '解析失败',
+}
+
 function DegradationBadge({ degradation }: { degradation: string }) {
   const meta = DEGRADATION_META[degradation] || { label: degradation, className: 'bg-surface-2 text-text-muted' }
   return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${meta.className}`}>{meta.label}</span>
@@ -55,9 +74,35 @@ export function DiagnosticsList({ entries }: { entries: WatcherDiagnosticsEntry[
             <span className="text-[10px] text-text-muted">{entry.ts.replace('T', ' ').slice(0, 19)}</span>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-text-secondary">
-            <span>预算 {entry.budget_ms}ms · 实际 {entry.latency_ms != null ? `${entry.latency_ms}ms` : '—'}</span>
+            <span>实际耗时 {entry.latency_ms != null ? `${entry.latency_ms}ms` : '—'}</span>
+            <span>排队 {entry.queue_ms ?? 0}ms</span>
             {entry.attempted_models.length > 1 && <span>尝试：{entry.attempted_models.join(' → ')}</span>}
           </div>
+          {entry.diagnosis && (
+            <div className={`mt-2 rounded border px-2.5 py-2 text-[11px] leading-5 ${entry.diagnosis.category === 'healthy' || entry.diagnosis.category === 'fallback_recovered' ? 'border-success/20 bg-success-light/40 text-signal-green' : 'border-danger/20 bg-danger-light/50 text-signal-red'}`}>
+              <span className="font-semibold">归因：{DIAGNOSIS_LABEL[entry.diagnosis.category] || entry.diagnosis.category}</span>
+              <span className="ml-2">{entry.diagnosis.summary}</span>
+            </div>
+          )}
+          {!!entry.attempts?.length && (
+            <details className="mt-2 rounded border border-border bg-bg-subtle px-2.5 py-2 text-[10px] text-text-secondary">
+              <summary className="cursor-pointer font-semibold text-text-secondary">查看逐模型耗时（{entry.attempts.length} 次尝试）</summary>
+              <div className="mt-2 space-y-1.5">
+                {entry.attempts.map((attempt, index) => (
+                  <div key={`${attempt.model}-${index}`} className="rounded border border-border bg-card px-2 py-1.5">
+                    <div className="flex flex-wrap justify-between gap-2">
+                      <span className="font-mono font-semibold">{attempt.model}</span>
+                      <span>{ATTEMPT_STATUS[attempt.status] || attempt.status} · {attempt.latency_ms}ms</span>
+                    </div>
+                    <div className="mt-1 text-text-muted">
+                      原因 {DIAGNOSIS_LABEL[attempt.cause] || attempt.cause} · LLM 往返 {attempt.llm_call_count} 次（成功 {attempt.successful_llm_calls}）· 调查轮次 {attempt.tool_rounds} · 本地工具 {attempt.tool_latency_ms}ms
+                    </div>
+                    {!!attempt.llm_calls.length && <div className="mt-1 font-mono text-text-muted">{attempt.llm_calls.map((call) => `#${call.iteration} ${call.phase} ${call.status} ${call.latency_ms}ms`).join(' · ')}</div>}
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
           {entry.reason && <p className="mt-1 text-[11px] leading-5 text-text-secondary">{entry.reason}</p>}
           {entry.error && <p className="mt-1 break-all font-mono text-[10px] leading-4 text-signal-red">{entry.error}</p>}
           {entry.sent && (

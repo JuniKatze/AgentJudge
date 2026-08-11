@@ -30,7 +30,6 @@ node_modules/
 /frontend/dist/
 
 # Generated documentation
-/docs/rendered/
 
 # Local agent chat history (keep on disk, never commit)
 /.aider-desk/

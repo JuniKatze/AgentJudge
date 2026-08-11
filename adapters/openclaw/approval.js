@@ -1,11 +1,10 @@
 import {
   dashboards, pending, terminalDecisions, rememberTerminal,
-  sessionIntents, runIntents, broadcast, runtimeIdentity,
+  sessionIntents, runIntents, broadcast, runtimeIdentity, LEASE_TTL_MS,
 } from "./state.js";
+import { randomUUID } from "node:crypto";
 
-const DECISION_TIMEOUT_MS = 60_000;
-
-export function registerApprovalHook(api, { decisionTimeoutMs = DECISION_TIMEOUT_MS } = {}) {
+export function registerApprovalHook(api, { leaseTtlMs = LEASE_TTL_MS } = {}) {
   api.on("before_tool_call", async (event) => {
     // 整段兜底:任何异常(序列化、参数访问、Promise 竞态)都不能逃逸成放行。
     try {
@@ -25,8 +24,7 @@ export function registerApprovalHook(api, { decisionTimeoutMs = DECISION_TIMEOUT
       const payload = {
         type: "approval_request",
         timestamp: new Date().toISOString(),
-        approvalTimeoutMs: decisionTimeoutMs,
-        deadlineAt: new Date(Date.now() + decisionTimeoutMs).toISOString(),
+        leaseId: randomUUID(),
         toolName: event.toolName,
         toolKind: event.toolKind,
         toolInputKind: event.toolInputKind,
@@ -45,49 +43,54 @@ export function registerApprovalHook(api, { decisionTimeoutMs = DECISION_TIMEOUT
         ),
       };
 
-      // JSON.stringify 在 broadcast 内部已单独兜底;失败即视为无连接 → fail-closed。
-      const sent = broadcast(payload);
-      if (sent === 0) {
-        api.logger.info(`[pointer] broadcast failed (no open connections), fail-closed DENY ${toolCallId?.slice(0, 8)}`);
-        return { block: true, blockReason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." };
-      }
-      api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
-
       const result = await new Promise((resolve) => {
         const entry = {
           resolve,
           timer: null,
-          deadlineAt: payload.deadlineAt,
-          timeoutMs: decisionTimeoutMs,
+          leaseId: payload.leaseId,
+          leaseSequence: 0,
+          lastRenewedAt: payload.timestamp,
+          progress: null,
           expire: null,
+          renew: null,
         };
         entry.expire = () => {
-          // A terminal decision may have cleared or replaced this entry.
           if (pending.get(toolCallId) !== entry) return;
           pending.delete(toolCallId);
-          // fail-closed: supervision did not finish before the execution
-          // boundary's terminal deadline.
-          // 安全工具不能因超时而自动放行,否则夜间/淹没操作员即可绕过监督。
-          api.logger.warn(`[pointer] approval timeout for ${toolCallId?.slice(0, 8)}, fail-closed DENY`);
-          const reason = "监督裁决超时 — fail-closed 自动拒绝";
+          api.logger.warn(`[pointer] Backend lease expired for ${toolCallId?.slice(0, 8)}, fail-closed DENY`);
+          const reason = "Backend 保活中断 — fail-closed 自动拒绝";
           rememberTerminal(toolCallId, {
-            decisionId: `pointer-timeout:${toolCallId}`,
+            decisionId: `pointer-lease-expired:${toolCallId}`,
             decision: "deny",
             reason,
             appliedAt: new Date().toISOString(),
           });
-          // Tell AgentJudge that Pointer has already reached its terminal
-          // decision, so the backend does not keep a stale pending card.
           broadcast({
-            type: "approval_timeout",
+            type: "approval_lease_expired",
             timestamp: new Date().toISOString(),
             toolCallId,
+            leaseId: entry.leaseId,
             reason,
           });
           resolve({ allowed: false, auto: true, reason });
         };
-        entry.timer = setTimeout(entry.expire, decisionTimeoutMs);
+        entry.renew = (progress) => {
+          clearTimeout(entry.timer);
+          entry.lastRenewedAt = new Date().toISOString();
+          entry.progress = progress;
+          entry.timer = setTimeout(entry.expire, leaseTtlMs);
+        };
+        entry.timer = setTimeout(entry.expire, leaseTtlMs);
         pending.set(toolCallId, entry);
+
+        const sent = broadcast(payload);
+        if (sent === 0) {
+          clearTimeout(entry.timer);
+          pending.delete(toolCallId);
+          resolve({ allowed: false, reason: "AgentJudge dashboard unavailable — tool calls are blocked (fail-closed)." });
+          return;
+        }
+        api.logger.info(`[pointer] sent approval_request for ${toolCallId?.slice(0, 8)} to ${sent} dashboard(s)`);
       });
 
       api.logger.info(`[pointer] decision for ${toolCallId?.slice(0, 8)}: ${result.allowed ? "ALLOW" : "REFUSE"}`);

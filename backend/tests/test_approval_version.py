@@ -29,10 +29,7 @@ class _Cluster:
         }
 
     async def open_operator_window(self, host_id, tool_call_id, timeout_seconds):
-        return {
-            "acknowledged": True, "applied": True,
-            "timeoutMs": 60_000, "deadlineAt": "2030-01-01T00:00:00Z",
-        }
+        return {"acknowledged": True, "applied": True}
 
 
 class _Rules:

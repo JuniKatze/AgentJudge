@@ -11,4 +11,3 @@
 backend/.venv
 backend/data
 frontend/dist
-docs/rendered

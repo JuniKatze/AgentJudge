@@ -181,15 +181,18 @@ async def _check_unconfirmed_decisions(state):
 
 async def _check_audit_integrity(state):
     try:
-        result = await state.audit.verify_integrity()
+        verifier = getattr(state.audit, "verify_readiness", state.audit.verify_integrity)
+        result = await verifier()
     except Exception as exc:
         return _result("audit_integrity", "审计完整性", "fail",
                        f"校验失败：{str(exc)[:200]}")
     total = int(result.get("total") or 0)
     if result.get("ok"):
         return _result("audit_integrity", "审计完整性", "ok",
-                       f"{result.get('verified', 0)}/{total} 条已校验",
-                       total=total)
+                       f"{result.get('verified', 0)}/{total} 条已全量校验",
+                       total=total,
+                       check_mode=result.get("checkMode", "full"),
+                       last_full_verified_at=result.get("lastFullVerifiedAt"))
     return _result("audit_integrity", "审计完整性", "fail",
                    f"第 {result.get('brokenAt')} 处链断裂", total=total)
 

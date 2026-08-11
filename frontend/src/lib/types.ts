@@ -103,6 +103,23 @@ export interface ApprovalResolvedMsg {
   deliveryAcknowledged?: boolean
   deliveryApplied?: boolean
   deliveryReason?: string
+  watcherDiagnosis?: { category?: string; summary?: string; queue_ms?: number }
+  modelAttempts?: Array<{ model: string; elapsedMs: number; status?: string; reason?: string }>
+}
+
+export interface ApprovalProgressMsg {
+  type: 'approval_progress'
+  toolCallId: string
+  hostId: string
+  version?: number
+  sequence: number
+  phase: string
+  model: string
+  iteration: number
+  elapsedMs: number
+  modelElapsedMs: number
+  fallbackReason?: string
+  lastHeartbeatAt: string
 }
 
 export interface LlmInputMsg {
@@ -248,6 +265,7 @@ export type WsMessage =
   | HostStatusMsg
   | ApprovalRequestMsg
   | ApprovalResolvedMsg
+  | ApprovalProgressMsg
   | RuleGuardHitMsg
   | ContractGuardHitMsg
   | SessionAllowHitMsg

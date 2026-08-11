@@ -1,4 +1,4 @@
-"""Single source of truth for AgentJudge time budgets and deadlines.
+"""Single source of truth for bounded infrastructure operations.
 
 This module intentionally lives at package top level (not under
 ``supervision``) so that ``setting`` / ``watcher`` / ``transport`` can import
@@ -15,25 +15,19 @@ Rules of thumb:
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 # ── Watcher configuration (admin-facing) ───────────────────────────────────
-# Watcher uses a configurable upper bound; concurrency limits resource usage.
+# Watcher reasoning has no wall-clock budget; these bounds only cap concurrency.
 WATCHER_CONCURRENCY_MIN = 1
 WATCHER_CONCURRENCY_MAX = 20
 WATCHER_CONCURRENCY_DEFAULT = 5
 
 # Watcher runtime budget (effective caps, not directly configurable).
 WATCHER_PROBE_TIMEOUT_S = 10.0
-WATCHER_OFFLINE_BUDGET_S = 58.0
-WATCHER_FINALIZATION_RESERVE_S = 30.0
 
 # ── Approval pipeline ──────────────────────────────────────────────────────
-DECISION_TIMEOUT_MS = 60_000
-DECISION_TIMEOUT_MIN_MS = 1_000
-DECISION_DELIVERY_RESERVE_S = 2.0
 
 # Decision delivery ACK.
 ACK_TIMEOUT_S = 0.75
@@ -91,57 +85,6 @@ WATCHER_LIMITS = {
 }
 
 
-@dataclass(frozen=True, slots=True)
-class DecisionDeadline:
-    """The single monotonic deadline for one intercepted tool call.
-
-    Pointer's absolute timestamp accounts for transport delay. The duration is
-    also applied as a conservative cap, so clock skew or an older Pointer can
-    never extend Backend's one-minute safety bound.
-    """
-
-    terminal_mono: float
-    effective_timeout_ms: int
-    deadline_at: str | None
-
-    @classmethod
-    def from_request(
-        cls,
-        timeout_ms: Any,
-        deadline_at: Any,
-        *,
-        monotonic_now: float | None = None,
-        wall_now: float | None = None,
-    ) -> "DecisionDeadline":
-        mono = time.monotonic() if monotonic_now is None else float(monotonic_now)
-        wall = time.time() if wall_now is None else float(wall_now)
-        requested = clamp_int(
-            timeout_ms,
-            DECISION_TIMEOUT_MIN_MS,
-            DECISION_TIMEOUT_MS,
-            DECISION_TIMEOUT_MS,
-        )
-        remaining_s = ms_to_s(requested)
-        absolute = _parse_utc_timestamp(deadline_at)
-        if absolute is not None:
-            remaining_s = min(remaining_s, max(0.0, absolute - wall))
-        return cls(
-            terminal_mono=mono + remaining_s,
-            effective_timeout_ms=max(0, s_to_ms(remaining_s)),
-            deadline_at=str(deadline_at) if absolute is not None else None,
-        )
-
-    def remaining(self, *, monotonic_now: float | None = None) -> float:
-        now = time.monotonic() if monotonic_now is None else float(monotonic_now)
-        return max(0.0, self.terminal_mono - now)
-
-    def work_budget(self, *, monotonic_now: float | None = None) -> float:
-        return max(
-            0.0,
-            self.remaining(monotonic_now=monotonic_now) - DECISION_DELIVERY_RESERVE_S,
-        )
-
-
 def clamp_int(value: Any, low: int, high: int, default: int) -> int:
     """Parse and clamp an integer; return *default* for non-numeric input."""
     try:
@@ -149,14 +92,6 @@ def clamp_int(value: Any, low: int, high: int, default: int) -> int:
     except (TypeError, ValueError):
         return int(default)
     return max(int(low), min(int(high), parsed))
-
-
-def ms_to_s(value: float | int) -> float:
-    return float(value) / 1000.0
-
-
-def s_to_ms(value: float | int) -> int:
-    return int(round(float(value) * 1000.0))
 
 
 def remaining_until(iso: str | None, reserve_s: float = 0.0) -> float:

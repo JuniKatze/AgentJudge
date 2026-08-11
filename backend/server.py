@@ -40,12 +40,13 @@ from api.auth import AuthBoundary
 from api.hosts import create_hosts_router, host_token_credential
 from api.metrics import prometheus_text
 from api.middleware import HTTPSecurityMiddleware, SPANavigationMiddleware
+from api.origin import browser_origin_allowed, trusted_origins
 from api.providers import create_providers_router, refresh_model_clients
 from api.rules import RulesBoundary
 from api.runtime import RuntimeBoundary
 from api.settings import create_settings_router, validate_watcher_limits
 from api.skills import SkillsBoundary
-from setting.vault import resolve_vault_secret
+from setting.vault import resolve_vault_secret, vault_configuration_status
 from setting.model_providers import ModelProviderStore, resolve_watcher_runtime
 from setting.application import (
     FEISHU_WEBHOOK_CREDENTIAL as _FEISHU_WEBHOOK_CREDENTIAL,
@@ -121,6 +122,22 @@ async def lifespan(app: FastAPI):
     # ── Startup ──
     if load_dotenv is not None:
         load_dotenv(ROOT / ".env")
+
+    vault_status = vault_configuration_status()
+    if vault_status["configured"] and not vault_status["ok"]:
+        raise RuntimeError("Vault startup self-check failed: " + vault_status["detail"])
+    _log.info("Vault startup self-check: %s", vault_status["detail"])
+    try:
+        configured_origins = trusted_origins()
+    except ValueError as exc:
+        raise RuntimeError(f"browser origin startup self-check failed: {exc}") from exc
+    _log.info(
+        "browser origin startup self-check: exact same-origin + %s trusted origin(s); "
+        "proxy headers %s",
+        len(configured_origins),
+        "enabled" if os.environ.get("AGENTJUDGE_TRUST_PROXY_HEADERS", "").strip().lower()
+        in {"1", "true", "yes", "on"} else "disabled",
+    )
 
     from audit.store import AuditStore
     from skill.store import SkillStore
@@ -231,6 +248,17 @@ async def lifespan(app: FastAPI):
                 _log.warning("vault credential import failed: %r", exc)
     config_store.set_watcher_api_key(watcher_key)
     await audit.init()
+    initial_integrity = await audit.verify_integrity()
+    if not initial_integrity.get("ok"):
+        raise RuntimeError(
+            "audit integrity verification failed at startup: "
+            + str(initial_integrity.get("reason") or "unknown integrity failure")
+        )
+    _log.info(
+        "startup audit integrity verified: %s/%s rows · external anchor: %s",
+        initial_integrity.get("verified", 0), initial_integrity.get("total", 0),
+        "configured" if audit.external_anchor_configured else "missing",
+    )
     await approval_store.init()
     await review_store.init()
     await cross_session.init()
@@ -315,8 +343,18 @@ async def lifespan(app: FastAPI):
     # Read SPA shell once
     _state.html = (DIST_DIR / "index.html").read_bytes()
 
+    activation_count = 0
+
     async def _activate_runtime() -> list[dict]:
         """Reload database truth before this process owns Pointer traffic."""
+        nonlocal activation_count
+        if activation_count:
+            takeover_integrity = await audit.verify_integrity()
+            if not takeover_integrity.get("ok"):
+                raise RuntimeError(
+                    "audit integrity verification failed before runtime takeover: "
+                    + str(takeover_integrity.get("reason") or "unknown failure")
+                )
         await config_store.reload()
         await registry.reload()
         for host in registry.all():
@@ -346,12 +384,14 @@ async def lifespan(app: FastAPI):
         pipeline.configure_dlp(config_store.dlp())
         pipeline.set_session_allow(config_store.ops().get("sessionAllow", False))
         await _refresh_watcher_model_clients()
+        activation_count += 1
         return [host for host in registry.all() if host.get("enabled", True)]
 
     from runtime.leadership import RuntimeLeadership
     leadership = RuntimeLeadership(cluster, _activate_runtime)
     _state.leadership = leadership
     await leadership.start()
+    audit.start_integrity_monitor()
 
     from runtime.health_alerts import PointerHealthMonitor
     health_monitor = PointerHealthMonitor(
@@ -444,14 +484,25 @@ async def health_ready():
         database_ok = await pool.fetchval("SELECT 1") == 1
     except Exception:
         database_ok = False
+    try:
+        integrity = await _state.audit.verify_readiness()
+        integrity_ok = bool(integrity.get("ok"))
+    except Exception as exc:
+        integrity = {"ok": False, "reason": str(exc)}
+        integrity_ok = False
     leadership = _state.leadership.status()
-    ready = database_ok and leadership["supervisionActive"]
+    ready = database_ok and integrity_ok and leadership["supervisionActive"]
     return JSONResponse(
         {
             "status": "ready" if ready else "unavailable",
             "role": leadership["role"],
             "supervisionActive": leadership["supervisionActive"],
             "database": "ok" if database_ok else "unavailable",
+            "auditIntegrity": "ok" if integrity_ok else "invalid",
+            "auditIntegrityReason": integrity.get("reason"),
+            "auditCheckMode": integrity.get("checkMode"),
+            "auditLastFullVerifiedAt": integrity.get("lastFullVerifiedAt"),
+            "externalAuditAnchor": bool(_state.audit.external_anchor_configured),
             "error": leadership["error"],
         },
         status_code=200 if ready else 503,
@@ -539,13 +590,13 @@ async def viewer_ws(websocket: WebSocket):
         return
     session_id = session["sessionId"]
 
-    # Origin check
+    # Cookie-authenticated browser WebSockets require an exact external origin.
+    # Missing Origin is rejected because this endpoint is not a non-browser API.
     origin = websocket.headers.get("origin", "")
-    host = websocket.headers.get("host", "")
-    from urllib.parse import urlparse
-    oh = urlparse(origin).hostname if origin else ""
-    request_host = urlparse(f"//{host}").hostname or ""
-    if oh and oh not in ("localhost", "127.0.0.1", "::1", request_host):
+    if not browser_origin_allowed(
+        origin, websocket.headers, websocket.scope.get("scheme", "ws"),
+        require_origin=True,
+    ):
         await websocket.close(code=4003)
         return
 

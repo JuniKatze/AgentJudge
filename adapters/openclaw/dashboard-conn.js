@@ -51,9 +51,6 @@ export function registerDashboardConn(api) {
           try { stopSkillSync = startSkillSync(api, ws); }
           catch (e) { api.logger.warn(`[pointer] skill_sync 异常: ${e?.message}`); }
 
-          // Backend uses this snapshot to recover durable approval state after
-          // either side reconnects. Pending calls keep their existing Pointer
-          // deadline; reconnecting never extends the execution window.
           try {
             ws.send(JSON.stringify({ protocolVersion: 1, ...approvalStateSnapshot() }));
           } catch (e) {
@@ -64,6 +61,40 @@ export function registerDashboardConn(api) {
             let msg;
             try { msg = JSON.parse(data.toString()); } catch { return; }
             if (!msg || typeof msg !== "object") return;
+            if (msg.type === "approval_progress" && msg.toolCallId) {
+              const entry = pending.get(msg.toolCallId);
+              const sequence = Number(msg.sequence);
+              if (
+                entry
+                && msg.leaseId === entry.leaseId
+                && Number.isInteger(sequence)
+                && sequence > entry.leaseSequence
+              ) {
+                entry.leaseSequence = sequence;
+                entry.renew({
+                  phase: msg.phase || "evaluating",
+                  model: msg.model || "",
+                  iteration: Number(msg.iteration) || 0,
+                  elapsedMs: Number(msg.elapsedMs) || 0,
+                  fallbackReason: msg.fallbackReason || "",
+                  modelElapsedMs: Number(msg.modelElapsedMs) || 0,
+                });
+              }
+              return;
+            }
+            if (msg.type === "approval_cancel" && msg.toolCallId) {
+              const entry = pending.get(msg.toolCallId);
+              if (!entry || (msg.leaseId && msg.leaseId !== entry.leaseId)) return;
+              clearTimeout(entry.timer);
+              pending.delete(msg.toolCallId);
+              const reason = msg.reason || "用户取消了 Watcher 研判";
+              rememberTerminal(msg.toolCallId, {
+                decisionId: msg.decisionId || `pointer-cancel:${msg.toolCallId}`,
+                decision: "deny", reason, appliedAt: new Date().toISOString(),
+              });
+              entry.resolve({ allowed: false, reason });
+              return;
+            }
             if (msg.type === "approval_decision" && msg.toolCallId) {
               const decisionId = String(msg.decisionId || `legacy:${msg.toolCallId}:${msg.decision}`);
               const entry = pending.get(msg.toolCallId);

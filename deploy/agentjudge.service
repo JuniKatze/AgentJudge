@@ -1,6 +1,5 @@
 [Unit]
 Description=AgentJudge approval runtime
-Documentation=file:/opt/agentjudge/docs/deployment.md
 Wants=network-online.target
 After=network-online.target postgresql.service
 

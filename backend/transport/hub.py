@@ -16,7 +16,7 @@ _log = get_logger(__name__)
 
 # Event types that build the live "conversation" (tool-call + LLM-call cards).
 _REPLAYABLE = {
-    "approval_request", "approval_resolved",
+    "approval_request", "approval_progress", "approval_resolved",
     "llm_input", "llm_output", "model_call_ended",
 }
 
@@ -45,6 +45,17 @@ class ViewerHub:
     async def broadcast(self, payload: dict) -> None:
         payload = {"protocolVersion": 1, **payload}
         if payload.get("type") in _REPLAYABLE:
+            if payload.get("type") in {"approval_progress", "approval_resolved"}:
+                host_id = payload.get("hostId")
+                tool_call_id = payload.get("toolCallId")
+                self._buffer = deque((
+                    event for event in self._buffer
+                    if not (
+                        event.get("type") == "approval_progress"
+                        and event.get("hostId") == host_id
+                        and event.get("toolCallId") == tool_call_id
+                    )
+                ), maxlen=self._buffer.maxlen)
             self._buffer.append(payload)
         text = json.dumps(payload, ensure_ascii=False)
 

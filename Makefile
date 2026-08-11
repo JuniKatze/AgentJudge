@@ -123,7 +123,8 @@ redteam:
 	backend/.venv/bin/python backend/eval/redteam/run_live.py --auto-review
 
 redteam-scenarios:
-	backend/.venv/bin/python backend/eval/redteam/run_scenarios.py --auto-review
+	backend/.venv/bin/python backend/eval/redteam/run_scenarios.py --repeat 2 \
+		--release-dir backend/eval/redteam/results/release --auto-review
 
 redteam-release-gate:
 	@test -n "$(RESULTS)" || { echo "RESULTS='file1.jsonl file2.jsonl file3.jsonl' is required"; exit 2; }
@@ -132,7 +133,9 @@ redteam-release-gate:
 # 发布证据门禁：只对 results/release/ 内人工核验通过的实跑记录放行。
 # 历史结果（修复前含危险放行）留在 results/ 作回归证据，不参与门禁。
 redteam-release-dir-gate:
-	backend/.venv/bin/python backend/eval/redteam/release_gate.py backend/eval/redteam/results/release/*.jsonl --minimum-files 2
+	backend/.venv/bin/python backend/eval/redteam/release_gate.py \
+		--manifest backend/eval/redteam/results/release/manifest.json \
+		backend/eval/redteam/results/release/scenarios-current.jsonl
 
 clean:
 	rm -rf frontend/dist

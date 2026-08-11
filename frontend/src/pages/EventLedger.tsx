@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
-import { getRuntimeEvents, resolveReview } from '../lib/api'
+import { cancelApproval, getRuntimeEvents, resolveReview } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { useDash } from '../lib/dash-context'
 import type { EventItem } from '../lib/store'
@@ -149,6 +149,12 @@ export default function EventLedger() {
   const visible = rows.slice(start, start + pageSize)
   const selected = rows.find((item) => eventKey(item) === selectedKey) || rows[0]
   const selectedReview = selected?.kind === 'tool' ? reviewById.get(selected.toolCallId) : undefined
+  const selectedBackendConnected = selected
+    ? state.statuses[selected.hostId] === 'connected'
+      || (selected.kind === 'tool' && selected.progress?.lastHeartbeatAt
+        ? now - Date.parse(selected.progress.lastHeartbeatAt) < 15_000
+        : false)
+    : connected
   const syncError = eventsError || !connected || protocolError
 
   useEffect(() => setPage(1), [filters, pageSize, view])
@@ -185,6 +191,15 @@ export default function EventLedger() {
   const refreshLedger = async () => {
     setExtraPages([])
     await refetchEvents()
+  }
+
+  const cancelRunningApproval = async (item: Extract<EventItem, { kind: 'tool' }>) => {
+    try {
+      await cancelApproval(item.hostId, item.toolCallId)
+      toast('Watcher 研判已取消，本次工具调用已拒绝', 'ok')
+    } catch (error) {
+      toast(error instanceof Error ? error.message : '取消失败', 'error')
+    }
   }
 
   const loadMore = async () => {
@@ -291,7 +306,7 @@ export default function EventLedger() {
       </main>
 
       <AnimatePresence>
-        {inspectorOpen && <motion.aside initial={{ x: 24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 24, opacity: 0 }} transition={{ duration: .16 }} className="fixed bottom-0 right-0 top-[52px] z-30 w-[336px] overflow-y-auto border-l border-border bg-card shadow-xl xl:sticky xl:top-0 xl:z-auto xl:h-[calc(100vh-52px)] xl:self-start xl:shadow-none"><Inspector item={selected} review={selectedReview} canResolve={canResolve} onReview={openReview} onClose={() => setInspectorOpen(false)} /></motion.aside>}
+        {inspectorOpen && <motion.aside initial={{ x: 24, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 24, opacity: 0 }} transition={{ duration: .16 }} className="fixed bottom-0 right-0 top-[52px] z-30 w-[336px] overflow-y-auto border-l border-border bg-card shadow-xl xl:sticky xl:top-0 xl:z-auto xl:h-[calc(100vh-52px)] xl:self-start xl:shadow-none"><Inspector item={selected} review={selectedReview} canResolve={canResolve} backendConnected={selectedBackendConnected} now={now} onReview={openReview} onCancel={(item) => { void cancelRunningApproval(item) }} onClose={() => setInspectorOpen(false)} /></motion.aside>}
       </AnimatePresence>
 
       {reviewFor && <ReviewDialog review={reviewFor} resolution={resolution} note={note} resolving={resolving} onResolution={setResolution} onNote={setNote} onClose={() => setReviewFor(null)} onSubmit={() => void submitReview()} />}

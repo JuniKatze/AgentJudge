@@ -67,7 +67,7 @@ def _ok_json(decision="allow", reason="ok"):
     })
 
 
-async def test_fallback_model_used_on_timeout():
+async def test_fallback_model_used_on_explicit_sdk_timeout():
     watcher = _FlakyWatcher({
         "model-a": (TimeoutError("slow"), ""),
         "model-b": (None, _ok_json()),
@@ -75,7 +75,7 @@ async def test_fallback_model_used_on_timeout():
     watcher._model = "model-a"
     watcher._fallback_models = ["model-b"]
 
-    result = await watcher.evaluate("s1", "bash", {"command": "ls"}, None, timeout=2.0)
+    result = await watcher.evaluate("s1", "bash", {"command": "ls"}, None)
     assert result["decision"] == "allow"
     assert result["watcher_model"] == "model-b"
     assert result["watcher_attempts"] == [
@@ -86,7 +86,11 @@ async def test_fallback_model_used_on_timeout():
     assert entry["outcome"] == "fallback_ok"
     assert entry["degradation"] == "fallback_used"
     assert entry["model"] == "model-b"
-    assert entry["budget_ms"] == 2000
+    assert entry["attempts"][0]["cause"] == "provider_timeout"
+    assert entry["attempts"][0]["llm_call_count"] == 1
+    assert entry["attempts"][1]["status"] == "ok"
+    assert entry["diagnosis"]["category"] == "fallback_recovered"
+    assert entry["queue_ms"] >= 0
     assert entry["sent"]["args"]
 
 

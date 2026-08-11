@@ -59,6 +59,11 @@ async def test_health_endpoints_distinguish_liveness_and_readiness(client):
         "role": "active",
         "supervisionActive": True,
         "database": "ok",
+        "auditIntegrity": "ok",
+        "auditIntegrityReason": None,
+        "auditCheckMode": "lightweight",
+        "auditLastFullVerifiedAt": ready.json()["auditLastFullVerifiedAt"],
+        "externalAuditAnchor": True,
         "error": None,
     }
 
@@ -90,6 +95,20 @@ async def test_readiness_returns_503_when_standby(client):
     assert ready.status_code == 503
     assert ready.json()["role"] == "standby"
     assert ready.json()["supervisionActive"] is False
+
+
+async def test_readiness_returns_503_when_audit_or_anchor_is_invalid(
+    client, monkeypatch,
+):
+    async def broken_integrity():
+        return {"ok": False, "reason": "external audit anchor is unavailable"}
+
+    monkeypatch.setattr(server._state.audit, "verify_readiness", broken_integrity)
+    ready = await client.get("/health/ready")
+    assert ready.status_code == 503
+    body = ready.json()
+    assert body["auditIntegrity"] == "invalid"
+    assert body["auditIntegrityReason"] == "external audit anchor is unavailable"
 
 
 async def test_self_check_exposes_every_failure_dimension(client):

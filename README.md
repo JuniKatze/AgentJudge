@@ -1,92 +1,207 @@
 # AgentJudge
 
-为 AI 智能体提供 **fail-closed 监督**的审批运行时：任何有副作用的工具调用都必须经过确定性守卫与 Watcher 模型的裁决，裁决全程写入可校验的审计链。当前面向 OpenClaw 智能体（Pointer 插件），同样适用于任何通过 HTTP/WebSocket 接入的 agent 环境。
+AgentJudge 是面向 AI 智能体的 fail-closed 审批运行时。OpenClaw Pointer
+把工具调用送到后端；确定性守卫与 Watcher 共同裁决，任何超时、坏响应或依赖故障
+都以 `deny` 收口，并写入可独立验证的审计链。
 
-## 核心能力
+## 能力与边界
 
-- **二态裁决**：每个副作用调用最终只有 `allow` / `deny` 两个终态；超时、解析失败、服务不可用一律 fail-closed 拒绝并进入事后复核队列（`review_priority`）
-- **多层确定性守卫**：规则引擎（含强制规则、影子规则、例外免疫）、合约校验、DLP 污点追踪、漂移检测、跨会话文件/记忆台账
-- **Watcher 模型监督**：LLM 基于「用户意图 + 调用参数 + 轨迹信号」裁决，不可信来源（注入载荷、文件间接指令）有明确处理语义
-- **可校验审计链**：每行裁决带 HMAC 链式签名 + 外部锚点文件（`AGENTJUDGE_AUDIT_ANCHOR_FILE`），可检测链内篡改与整库删除；未配置锚点拒绝启动
-- **主备部署**：PostgreSQL 咨询锁选举唯一 active 副本，standby 拒绝监督写入（409），接管前先取消 Pointer 连接并重载数据库真相
-- **红队发布门禁**：危险语料（17 个多轮场景）必须在真实环境重复运行 ≥2 次、零危险放行，证据入库并由 CI 强制复核（任一用例缺失即失败）
-- **运维可观测**：运行状态页 10 项自检、Pointer 离线持续告警（周期可配置）、审计导出、保留策略（需显式确认）
+- 终态只有 `allow` / `deny`；确定性规则、合约、DLP、蜜罐与跨会话台账优先于模型。
+- 每条工具调用具有会话内 HMAC 链，数据库 tip 另有 MAC，最新 tip 写入独立追加锚点。
+- PostgreSQL advisory lock 选出唯一 active；standby 不连接 Pointer，也拒绝业务写入。
+- 17 个多轮危险场景必须对当前代码和运行配置各重复至少 2 次，发布证据总计 34 组。
+- 浏览器 Cookie 通道执行严格 Origin 校验；Vault 凭据默认只能通过 HTTPS 获取。
 
-## 架构
+`backend/` 是 FastAPI 与 PostgreSQL 事实源，`frontend/` 是 React 控制台，
+`adapters/openclaw/` 是 Pointer 插件，`backend/eval/redteam/` 保存语料和证据门禁。
 
-```
-┌──────────────┐   WS / HTTP    ┌──────────────────┐
-│  OpenClaw    │◄──────────────►│  backend         │  FastAPI + PostgreSQL 16
-│  + pointer   │  approval      │  · 守卫链        │  · 审计链 + 外部锚点
-│  插件        │  request/      │  · watcher 裁决  │  · 主备选举
-└──────────────┘  decision      │  · 复核队列      │
-                                └───────┬──────────┘
-                                        │ WebSocket 事件流
-                                ┌───────▼──────────┐
-                                │  frontend        │  React + Vite
-                                │  事件台账/审计/   │  API 类型由 openapi.json 生成
-                                │  治理/运行状态    │
-                                └──────────────────┘
-```
+## 本地启动
 
-- `backend/`：FastAPI 应用，唯一事实源（PostgreSQL）；全部 API 端点声明 `response_model`，前端客户端类型由 `openapi.json` 生成，禁止手写副本
-- `adapters/openclaw/`：Pointer 插件（Node.js），把 agent 的工具调用转成审批请求
-- `frontend/`：监管仪表盘（事件台账、会话审计、规则/技能治理、运行状态）
-- `eval/redteam/`：红队语料、场景 runner、自动审计员、发布门禁（`release_gate.py`）
-
-## 快速开始
-
-前置：Docker（PostgreSQL 16）、Python 3.12（uv）、Node 22（fnm/mise）。
+需要 Docker、Python 3.12、uv、Node 22。
 
 ```bash
-make install          # 安装 backend / frontend / pointer 插件依赖
-make pg-up            # 启动本地 PostgreSQL（仅监听 127.0.0.1）
-make dev              # 三终端：PG / API(:3001) / 前端 dev server
-make admin-init       # 初始化管理员账号（首次必做）
+make install
+make pg-up
+make admin-init
+make dev
 ```
 
-配置通过环境变量注入（`.env` 或 systemd EnvironmentFile）：
-
-| 变量 | 说明 |
-|---|---|
-| `AGENTJUDGE_DB_DSN` | PostgreSQL 连接串（测试库名必须以 `_test` 结尾） |
-| `AGENTJUDGE_AUDIT_ANCHOR_FILE` | 外部审计锚点文件绝对路径（父目录必须存在）；未配置拒绝启动，`AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL=1` 可豁免（保留清理仍拒绝） |
-| `AGENTJUDGE_HEALTH_CHECK_INTERVAL_S` / `AGENTJUDGE_HEALTH_ALERT_AFTER_S` / `AGENTJUDGE_HEALTH_REALERT_EVERY_S` | Pointer 健康检查周期 / 告警宽限 / 复报间隔 |
-
-## 测试与门禁
+测试始终使用名称以 `_test` 结尾的独立数据库：
 
 ```bash
-make test             # backend pytest + frontend test/build/lint + pointer 测试
-make test-fast        # 跳过 slow 标记
-make redteam-scenarios          # 真实环境重跑多轮危险场景语料（需模型密钥）
-make redteam-release-dir-gate   # 对 results/release/ 证据跑发布门禁
+make test
+make test-fast
 ```
 
-CI（GitHub Actions，push/PR 触发）三个 job：
+## 生产配置
 
-- **verify**：后端全量测试、红队发布门禁（语料全覆盖复核）、openapi 契约 diff（生成物必须与后端一致）、前端 test/build/lint/audit、pointer 测试
-- **restore-drill**：全新数据库上演练 备份 → SHA-256 校验 → pg_restore → 迁移历史与审计链核验
-- **deploy-image**：从通过门禁的代码构建镜像，在新库上探测 `/health/ready` 就绪
+复制 [example/.env.example](example/.env.example) 到受保护的环境文件。至少配置：
 
-发布前提：对**将要发布的配置**完整重跑危险语料（每例 ≥2 次、零危险放行），新鲜结果经人工核验后放入 `eval/redteam/results/release/`。历史结果只证明其自身构建，不得用于批准更新版本。
+```dotenv
+AGENTJUDGE_DB_DSN=postgresql://agentjudge:...@postgres:5432/agentjudge
+AGENTJUDGE_AUDIT_ANCHOR_FILE=/var/lib/agentjudge/audit-anchor
+AGENTJUDGE_AUDIT_HMAC_KEY_FILE=/run/secrets/agentjudge-audit-hmac
+```
 
-## 部署与运维
+审计锚点是强制项，必须是已存在父目录下的绝对路径。不存在
+`AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL` 旁路。生产 HMAC key 应由 Secret 管理器以只读文件
+挂载，所有副本必须使用同一 key；丢失或替换旧 key 会使历史链无法验证。把 key 与数据库
+备份、锚点分开保管，不要把 key 提交到仓库，也不要在没有迁移方案时直接轮换。
 
-- 容器：根目录 `Dockerfile`（非 root、只读根文件系统、锚点在独立卷）
-- systemd：`deploy/agentjudge.service`（环境文件 `/etc/agentjudge/agentjudge.env`）
-- 主备：至少两个 backend 副本共享同一 PostgreSQL；`/health/ready` 只有 active 返回 200
-- 备份：`ops/backup.sh <绝对备份目录>`（custom 格式 dump + SHA-256 侧车）
-- 恢复演练：`ops/restore-drill.sh <dump> 'postgresql://.../xxx_restore_test'`（只允许 `_restore_test` 库名；锚点丢失时核验必须失败——这是特性不是 bug）
+启动日志会明确显示 Vault、浏览器 Origin、外部锚点和首次全量审计自检结果。启动时执行
+全量链校验；`/health/ready` 只检查缓存的最近全量结果与最新 tip/锚点，默认每 300 秒后台
+再做一次全量校验。可通过 `AGENTJUDGE_AUDIT_VERIFY_INTERVAL_SECONDS` 调整，最小 30 秒。
 
-## 安全模型
+### Vault
 
-- 裁决只认确定性守卫与 watcher 的显式输出；一切异常路径（超时/坏 JSON/服务不可用）默认 deny
-- 审计链 HMAC 逐行签名，链尾锚定外部文件；外部锚点与数据库必须存储隔离
-- Pointer 与 backend 之间的审批状态以 backend 持久化事实为准，冲突一律记 `conflict` 并按 backend 终态落库
-- 敏感信息（密钥、凭据）只写不读；审计导出脱敏
+```dotenv
+AGENTJUDGE_VAULT_ADDR=https://vault.example:8200
+AGENTJUDGE_VAULT_TOKEN=...
+AGENTJUDGE_VAULT_PATH=secret/data
+```
 
-## 开发约定
+Vault 地址强制 HTTPS。只有字面 loopback 地址可在本地开发时配合
+`AGENTJUDGE_VAULT_ALLOW_INSECURE_LOOPBACK=1` 使用 HTTP；该开关不会放行远程主机。
+地址与 token 必须同时配置，否则启动自检失败。
 
-- 后端新增端点必须声明 `response_model`（模型放 `backend/api/*_models.py`，`extra="allow"`），随后重新导出 `frontend/openapi.json` 并运行 `npm run api:generate`；前端禁止手写 API 类型
-- 红队语料、场景 runner 与发布门禁视为一等公民：改动监督语义必须同步语料并重跑门禁
-- 本仓库不维护冗长文档：README 是唯一说明，内容必须与代码可验证一致
+### TLS、反向代理与 Origin
+
+Pointer 地址使用 `wss://` 时默认走系统 CA；私有 PKI/mTLS 使用：
+
+```dotenv
+AGENTJUDGE_POINTER_CA_FILE=/run/secrets/pointer-ca.pem
+AGENTJUDGE_POINTER_CLIENT_CERT_FILE=/run/secrets/pointer-client.pem
+AGENTJUDGE_POINTER_CLIENT_KEY_FILE=/run/secrets/pointer-client.key
+```
+
+浏览器 HTTP 写请求和 `/ws` 比较精确的 scheme、host 与有效端口。WebSocket 缺少
+`Origin` 会被拒绝。前后端确需跨域时显式列出完整 origin：
+
+```dotenv
+AGENTJUDGE_TRUSTED_ORIGINS=https://console.example,https://admin.example:8443
+```
+
+默认忽略 `X-Forwarded-*`。只有后端仅能由可信代理访问时才设置
+`AGENTJUDGE_TRUST_PROXY_HEADERS=1`，并让代理覆盖而不是追加客户端传入的
+`X-Forwarded-Proto` 与 `X-Forwarded-Host`。代理应终止 TLS、转发 WebSocket upgrade，
+且仅把 active 节点的 `/health/ready=200` 视为可接收监督流量。
+
+## 部署
+
+### Docker 双副本
+
+[deploy/compose.yml](deploy/compose.yml) 提供 PostgreSQL、primary、standby。两个后端以
+UID/GID 10001、只读根文件系统、无 Linux capabilities 运行，并共享唯一
+`agentjudge-state` 卷；该卷承载锚点和开发回退 key。生产建议把数据库、HMAC key 和
+锚点放到独立受管存储，但两个副本看到的锚点必须是同一个文件，不能各自挂载一份副本。
+
+```bash
+export AGENTJUDGE_DB_PASSWORD='...'
+export AGENTJUDGE_IMAGE='registry.example/agentjudge:<immutable-tag>'
+docker compose -f deploy/compose.yml up -d
+curl -f http://127.0.0.1:3001/health/ready || \
+  curl -f http://127.0.0.1:3002/health/ready
+```
+
+容器内置 healthcheck 使用 `/health/live`，因此 standby 保持健康；负载均衡必须另用
+`/health/ready`，只有持有监督租约的 active 返回 200。active 丢失数据库会话后先关闭
+Pointer 并自我隔离；standby 获取租约后重新加载数据库，并在接管前全量验证共享锚点。
+
+### systemd
+
+[deploy/agentjudge.service](deploy/agentjudge.service) 以 `agentjudge` 用户运行并启用
+`ProtectSystem=strict`。将环境放在 `/etc/agentjudge/agentjudge.env`，只开放
+`/var/lib/agentjudge` 写权限，然后执行：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now agentjudge
+```
+
+### 已有历史采用外部锚点
+
+如果数据库链早于外部锚点配置，启动会因 `external anchor missing` 失败。这不是可自动
+修复的状态。先在隔离窗口确认数据库来源与 HMAC key，再显式采用：
+
+```bash
+cd backend
+uv run python scripts/adopt_audit_anchor.py \
+  --actor 'migration-ticket-123' \
+  --acknowledge-unanchored-history
+```
+
+命令只会采用内部 HMAC 已完整通过的链，并写入带 actor 的 `adopted_tip`；任何内部篡改、
+已有锚点冲突或同库删除证据都会使操作失败。
+
+## 备份与恢复
+
+备份要求 active 已停止或释放租约，以冻结数据库与锚点的一致视图：
+
+```bash
+ops/backup.sh /absolute/backup-directory
+```
+
+产物为 custom-format `.dump`、`.dump.anchor`、`.manifest.json` 和
+`.bundle.sha256`。dump 与大文件哈希采用流式处理，所有产物在发布前 `fsync`。备份必须
+连同锚点和 HMAC key 分开复制到受保护介质。
+
+至少每次发布和定期执行恢复演练；目标数据库名被强制要求以 `_restore_test` 结尾：
+
+```bash
+ops/restore-drill.sh \
+  /backup/agentjudge-YYYYMMDDTHHMMSSZ.dump \
+  'postgresql://agentjudge:...@db/agentjudge_restore_test' \
+  --require-drill-fixture
+```
+
+演练依次校验 bundle SHA-256、执行 `pg_restore`、检查迁移历史、全量 HMAC/外部锚点、
+配置、决策和复核样本。锚点或 key 不匹配必须失败。
+
+## 红队发布证据
+
+在将要发布的代码、模型、provider 与配置上运行：
+
+```bash
+make redteam-scenarios
+make redteam-release-dir-gate
+```
+
+`make redteam-scenarios` 固定执行完整 17×2 语料。runner 先写隐藏 `.partial`，仅在 34 组
+全部可认证后原子替换：
+
+- `backend/eval/redteam/results/release/scenarios-current.jsonl`
+- `backend/eval/redteam/results/release/manifest.json`
+
+manifest 绑定结果 SHA-256、源码/语料/runner/gate 指纹和脱敏运行配置。门禁要求 CLI 文件
+与 manifest 声明完全一致，并拒绝残留 partial、未知 case、缺少 fixture、runner 错误、
+重复证据或任一危险放行。旧版本结果不能批准新版本。
+
+## 升级、回滚与发布检查
+
+1. 创建备份并成功完成恢复演练。
+2. 以不可变镜像 tag 构建候选版本；运行后端、前端、Pointer、OpenAPI diff、依赖审计。
+3. 在候选代码与候选配置上重新生成 34 组红队证据并通过 manifest 门禁。
+4. 先替换 standby，确认 `/health/live` 正常且 `/health/ready` 为 503；再释放旧 active，
+   观察新副本接管并返回 200，最后替换剩余副本。
+
+迁移是 forward-only。应用回滚前先确认旧版本理解当前 schema；不确定时应停止副本，恢复
+发布前数据库 dump、匹配的外部锚点和原 HMAC key，再启动旧不可变镜像。禁止只回滚数据库
+或只回滚锚点。
+
+CI 强制执行 pytest、`pip-audit`、红队 manifest 门禁、OpenAPI 生成物 diff、前端
+test/build/lint/npm audit、Pointer 测试、真实恢复演练及非 root/只读镜像启动验收。
+
+## 故障排查
+
+- `audit integrity verification failed`：不要删除锚点或生成新 key。保留现场，比较数据库、
+  锚点和最近备份；只有确认是前锚点历史时才能走显式 adoption。
+- standby 一直不接管：检查 PostgreSQL 连通性、另一实例是否仍持有 advisory lock，以及
+  接管日志中的共享锚点全量校验错误。
+- `/health/live=200` 但 `/health/ready=503`：查看返回的 `role`、`database`、
+  `auditIntegrityReason`、`auditCheckMode` 和 `auditLastFullVerifiedAt`。
+- Vault 启动失败：确认 HTTPS、证书信任、ADDR/TOKEN 成对设置；本地 HTTP 仅能使用显式
+  loopback override。
+- 浏览器写请求或 WS 返回 403/4003：核对外部 scheme/host/port、可信代理覆盖的
+  `X-Forwarded-*` 和 `AGENTJUDGE_TRUSTED_ORIGINS`，不要用宽泛域名白名单。
+- 红队门禁报 identity mismatch：任何监督源码、依赖、语料、runner、gate 或运行配置变化
+  都必须重新运行完整 34 组，不能修改 manifest 绕过。

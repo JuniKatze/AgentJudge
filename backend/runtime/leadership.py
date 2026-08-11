@@ -47,13 +47,14 @@ class RuntimeLeadership:
         self._lock = asyncio.Lock()
         self._candidate_since: float | None = None
         self._observed_owner = False
+        self._fenced = False
         self.role = "standby"
         self.last_error = ""
         self.last_transition = time.time()
 
     @property
     def active(self) -> bool:
-        return self.role == "active"
+        return self.role == "active" and not self._fenced
 
     async def start(self) -> None:
         """Elect immediately when uncontended, then monitor ownership."""
@@ -83,6 +84,10 @@ class RuntimeLeadership:
                     return
                 await self._demote()
                 self._observed_owner = True
+                # Never reacquire in the same health-check turn that detected
+                # ownership loss. This leaves a visible fenced/standby edge and
+                # gives another replica a fair chance to take over.
+                return
 
             if self._lease is None:
                 candidate = self._lease_factory()
@@ -115,6 +120,7 @@ class RuntimeLeadership:
                 await self._demote()
                 return
             self.role = "active"
+            self._fenced = False
             self.last_error = ""
             self.last_transition = time.time()
             _log.info("Pointer supervision runtime is active")
@@ -122,10 +128,14 @@ class RuntimeLeadership:
     async def _demote(self) -> None:
         """Make transport inert before releasing (or replacing) ownership."""
         was_active = self.role == "active"
+        # Fence HTTP supervision writes immediately, then close every Pointer
+        # transport before publishing the stable standby role or releasing the
+        # database lock to a successor.
+        self._fenced = True
+        await self._cluster.stop_all()
         self.role = "standby"
         self.last_transition = time.time()
         self._candidate_since = None
-        await self._cluster.stop_all()
         lease, self._lease = self._lease, None
         if lease is not None:
             try:
@@ -133,6 +143,7 @@ class RuntimeLeadership:
             except Exception as exc:
                 self.last_error = f"lease release failed: {exc}"
                 _log.warning("runtime lease release failed: %r", exc)
+        self._fenced = False
         if was_active:
             _log.error("Pointer supervision ownership lost; process is standby")
 

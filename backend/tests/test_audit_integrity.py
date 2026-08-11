@@ -122,6 +122,41 @@ async def test_external_anchor_tamper_detected(tmp_path, monkeypatch):
     assert "MAC mismatch" in result["reason"]
 
 
+async def test_verified_pre_anchor_history_requires_explicit_adoption(
+    tmp_path, monkeypatch,
+):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    store = await _mk()
+    await _rec(store, 0)
+    # Model a deployment that has a valid database chain predating its first
+    # independent anchor. Runtime verification must fail until an explicit,
+    # provenance-preserving adoption is performed.
+    anchor.write_bytes(b"")
+    failed = await store.verify_integrity()
+    assert failed["ok"] is False
+    assert "external anchor missing" in failed["reason"]
+
+    adopted = await store.adopt_unanchored_history("migration-test")
+    assert adopted["adoptedSessions"] == 1
+    assert adopted["integrity"]["ok"] is True
+    assert b'"type":"adopted_tip"' in anchor.read_bytes()
+
+
+async def test_tampered_database_history_cannot_be_adopted(tmp_path, monkeypatch):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    store = await _mk()
+    await _rec(store, 0)
+    anchor.write_bytes(b"")
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE tool_calls SET final_action='deny' WHERE id=1")
+    with pytest.raises(RuntimeError, match="database audit chains are invalid"):
+        await store.adopt_unanchored_history("migration-test")
+    assert anchor.read_bytes() == b""
+
+
 async def test_external_anchor_failure_rolls_back_audit_row(tmp_path, monkeypatch):
     anchor = tmp_path / "audit-anchor.jsonl"
     monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
@@ -145,21 +180,13 @@ async def test_external_anchor_failure_rolls_back_audit_row(tmp_path, monkeypatc
 
 
 async def test_retention_requires_anchor_and_leaves_verified_tombstone(tmp_path, monkeypatch):
-    # 锚点是启动强制前提（conftest 已注入测试锚点）：未配置且未显式豁免时
-    # init 即拒绝，杜绝"无锚点悄悄运行"的部署形态。
     monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", raising=False)
-    monkeypatch.delenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", raising=False)
     with pytest.raises(RuntimeError, match="audit anchor is required"):
         await _mk()
-    # 豁免开关允许无锚点启动，但保留清理仍然被拒（既有防线不变）。
+    # 退役变量不能重新打开无锚点运行旁路。
     monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_OPTIONAL", "1")
-    plain = await _mk()
-    try:
-        await plain.purge_before(datetime.now(timezone.utc), "admin")
-    except RuntimeError as exc:
-        assert "ANCHOR_FILE" in str(exc)
-    else:
-        raise AssertionError("retention without an external anchor must fail")
+    with pytest.raises(RuntimeError, match="audit anchor is required"):
+        await _mk()
 
     anchor = tmp_path / "audit-anchor.jsonl"
     monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
@@ -169,6 +196,52 @@ async def test_retention_requires_anchor_and_leaves_verified_tombstone(tmp_path,
     assert result["purgedSessions"] == 1
     assert (await s.verify_integrity())["ok"] is True
     assert b"retention_tombstone" in anchor.read_bytes()
+
+
+async def test_anchor_path_must_be_absolute_available_and_regular(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", "relative-anchor")
+    with pytest.raises(RuntimeError, match="absolute path"):
+        await _mk()
+
+    monkeypatch.setenv(
+        "AGENTJUDGE_AUDIT_ANCHOR_FILE",
+        str(tmp_path / "missing-parent" / "anchor"),
+    )
+    with pytest.raises(RuntimeError, match="parent does not exist"):
+        await _mk()
+
+    directory = tmp_path / "anchor-directory"
+    directory.mkdir()
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(directory))
+    with pytest.raises(RuntimeError, match="readable/writable|regular file"):
+        await _mk()
+
+
+async def test_corrupt_anchor_rejects_initialization(tmp_path, monkeypatch):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    anchor.write_text("not-json\n", encoding="utf-8")
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        await _mk()
+
+
+async def test_deleted_anchor_breaks_integrity_and_future_audit_writes(
+    tmp_path, monkeypatch,
+):
+    anchor = tmp_path / "audit-anchor.jsonl"
+    monkeypatch.setenv("AGENTJUDGE_AUDIT_ANCHOR_FILE", str(anchor))
+    store = await _mk()
+    await _rec(store, 0)
+    anchor.unlink()
+    result = await store.verify_integrity()
+    assert result["ok"] is False
+    assert "unavailable" in result["reason"]
+    with pytest.raises(OSError):
+        await _rec(store, 1)
+
+    pool = await get_pool()
+    async with pool.acquire() as conn:
+        assert await conn.fetchval("SELECT COUNT(*) FROM tool_calls") == 1
 
 
 async def test_v2_chain_detects_metadata_tamper():
@@ -205,6 +278,23 @@ async def test_concurrent_session_appends_have_unique_contiguous_sequence():
         )
     assert [row["session_seq"] for row in seqs] == list(range(1, 21))
     assert (await s.verify_integrity())["ok"] is True
+
+
+async def test_independent_store_instances_share_anchor_write_coordination():
+    """Replica-local asyncio locks are insufficient; PostgreSQL orders both."""
+    first, second = await _mk(), await _mk()
+    await asyncio.gather(*(
+        (first if i % 2 else second).record({
+            "session_id": f"replica-session-{i % 3}",
+            "host_id": "h", "tool_call_id": f"replica-{i}", "ts": f"t{i}",
+            "tool_name": "bash", "args": "ls", "final_action": "allow",
+            "decided_by": "watcher",
+        })
+        for i in range(24)
+    ))
+    result = await first.verify_integrity()
+    assert result["ok"] is True
+    assert result["verified"] == 24
 
 
 async def test_rule_hits_counts():

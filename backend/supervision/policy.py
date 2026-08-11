@@ -23,9 +23,9 @@ from .decision import (
 FALLBACK_SIGNALS = frozenset({
     "watcher_disabled",
     "watcher_parse_failure",
-    "watcher_timeout",
+    "watcher_provider_timeout",
+    "watcher_provider_error",
     "watcher_llm_error",
-    "watcher_deadline_budget",
     "watcher_agent_failed",
     "watcher_agent_timeout",
     "watcher_agent_llm_error",

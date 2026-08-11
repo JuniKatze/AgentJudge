@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from urllib.parse import urlparse
-
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from .origin import browser_origin_allowed
 
 
 class SPANavigationMiddleware(BaseHTTPMiddleware):
@@ -54,14 +54,8 @@ class HTTPSecurityMiddleware(BaseHTTPMiddleware):
         if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
             origin = request.headers.get("origin", "")
             if origin:
-                parsed = urlparse(origin)
-                authority = request.headers.get("host", "").lower()
-                forwarded = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip()
-                scheme = forwarded or request.url.scheme
-                if (
-                    parsed.scheme not in {"http", "https"}
-                    or parsed.scheme != scheme
-                    or parsed.netloc.lower() != authority
+                if not browser_origin_allowed(
+                    origin, request.headers, request.url.scheme, require_origin=False,
                 ):
                     return JSONResponse(
                         {"detail": "cross-origin mutation rejected"}, status_code=403,

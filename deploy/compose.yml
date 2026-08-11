@@ -1,0 +1,52 @@
+name: agentjudge
+
+x-agentjudge: &agentjudge
+  image: ${AGENTJUDGE_IMAGE:-agentjudge:latest}
+  restart: unless-stopped
+  read_only: true
+  user: "10001:10001"
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=64m
+  volumes:
+    # Both replicas must see one append-only anchor and one generated local key.
+    - agentjudge-state:/var/lib/agentjudge
+  environment: &agentjudge-env
+    AGENTJUDGE_DB_DSN: postgresql://agentjudge:${AGENTJUDGE_DB_PASSWORD:?set AGENTJUDGE_DB_PASSWORD}@postgres:5432/agentjudge
+    AGENTJUDGE_DATA_DIR: /var/lib/agentjudge
+    AGENTJUDGE_AUDIT_ANCHOR_FILE: /var/lib/agentjudge/audit-anchor
+    AGENTJUDGE_ADMIN_PASSWORD: ${AGENTJUDGE_ADMIN_PASSWORD:-}
+    AGENTJUDGE_TRUSTED_ORIGINS: ${AGENTJUDGE_TRUSTED_ORIGINS:-}
+    AGENTJUDGE_TRUST_PROXY_HEADERS: ${AGENTJUDGE_TRUST_PROXY_HEADERS:-0}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: agentjudge
+      POSTGRES_DB: agentjudge
+      POSTGRES_PASSWORD: ${AGENTJUDGE_DB_PASSWORD:?set AGENTJUDGE_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentjudge -d agentjudge"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  primary:
+    <<: *agentjudge
+    ports: ["127.0.0.1:3001:3001"]
+
+  standby:
+    <<: *agentjudge
+    ports: ["127.0.0.1:3002:3001"]
+
+volumes:
+  postgres-data:
+  agentjudge-state:
