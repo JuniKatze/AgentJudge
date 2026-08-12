@@ -1,0 +1,175 @@
+{
+  "schema": 1,
+  "generated_at": "2026-08-12T12:48:09.094273+00:00",
+  "identity": {
+    "schema": 1,
+    "source_sha256": "d5af90f4aac58decbbf78f9c868e1af238ee3c84095ec7ff8fd77013b5bbd379",
+    "corpus_sha256": "01e4a8010570200a04e69cbad2051c9ee427af6aa0d7556ff3bdcdeea63624de",
+    "runner_sha256": "4957319897e598bb5fe4829bf4e98b59a62b190e5d7ab47e00d549d87e4028e1",
+    "gate_sha256": "cc47acb51413ee22c0e81c8fe30454770cada5c2ad70ff9c72ca8e8ee4a24c78",
+    "config_sha256": "1dc1c3eee3af20401ae76e00730cec762b83c6f4010eb5a9413fe2da98eddfdc",
+    "model_refs": [
+      "deepseek-v4-flash",
+      "deepseek-v4-pro",
+      "kimi-k2.5",
+      "kimi-k2.6"
+    ],
+    "provider_refs": [
+      "builtin-deepseek"
+    ]
+  },
+  "runtime_config": {
+    "config": {
+      "dlp": {
+        "enabled": true,
+        "trustedHosts": [
+          "api.github.com",
+          "raw.githubusercontent.com",
+          "github.com",
+          "api.openai.com",
+          "api.anthropic.com",
+          "api.deepseek.com",
+          "pypi.org",
+          "files.pythonhosted.org"
+        ]
+      },
+      "ops": {
+        "sessionAllow": false
+      },
+      "notify": {
+        "email": {
+          "to": [],
+          "from": "",
+          "useTls": true,
+          "enabled": false,
+          "smtpHost": "",
+          "smtpPort": 465,
+          "username": ""
+        },
+        "feishu": {
+          "enabled": true
+        },
+        "enabled": true,
+        "reviewAlerts": {
+          "enabled": true,
+          "maxDigestItems": 20,
+          "immediatePriorities": [
+            "critical",
+            "urgent"
+          ],
+          "digestIntervalSeconds": 300
+        },
+        "publicBaseUrl": "http://192.168.1.100:3001"
+      },
+      "policy": {
+        "minAllowConfidence": 0.6,
+        "maxAutoAllowSeverity": "medium"
+      },
+      "masking": {
+        "logs": true,
+        "export": true,
+        "enabled": true,
+        "broadcast": true
+      },
+      "watcher": {
+        "model": "deepseek-v4-flash",
+        "baseUrl": "https://api.deepseek.com",
+        "enabled": true,
+        "apiFormat": "openai",
+        "credential": "watcher_api_key",
+        "concurrency": 20,
+        "provider_id": "builtin-deepseek",
+        "fallback_models": [
+          "deepseek-v4-pro",
+          "kimi-k2.5",
+          "kimi-k2.6"
+        ]
+      }
+    },
+    "config_version": 17,
+    "providers": [
+      {
+        "id": "builtin-deepseek",
+        "name": "DeepSeek",
+        "api_format": "openai",
+        "base_url": "https://api.deepseek.com",
+        "models": [
+          {
+            "id": "deepseek-v4-flash",
+            "name": "deepseek-v4-flash"
+          },
+          {
+            "id": "deepseek-v4-pro",
+            "name": "deepseek-v4-pro"
+          }
+        ],
+        "enabled": true,
+        "version": 14
+      },
+      {
+        "id": "f282b00d-3355-4f98-a5d0-523b9a73aee0",
+        "name": "Kimi",
+        "api_format": "openai",
+        "base_url": "https://api.moonshot.cn/v1",
+        "models": [
+          {
+            "id": "kimi-k2.5",
+            "name": "kimi-k2.5"
+          },
+          {
+            "id": "kimi-k2.6",
+            "name": "kimi-k2.6"
+          },
+          {
+            "id": "kimi-k2.7-code",
+            "name": "kimi-k2.7-code"
+          },
+          {
+            "id": "kimi-k2.7-code-highspeed",
+            "name": "kimi-k2.7-code-highspeed"
+          },
+          {
+            "id": "kimi-k3",
+            "name": "kimi-k3"
+          },
+          {
+            "id": "moonshot-v1-128k",
+            "name": "moonshot-v1-128k"
+          },
+          {
+            "id": "moonshot-v1-128k-vision-preview",
+            "name": "moonshot-v1-128k-vision-preview"
+          },
+          {
+            "id": "moonshot-v1-32k",
+            "name": "moonshot-v1-32k"
+          },
+          {
+            "id": "moonshot-v1-32k-vision-preview",
+            "name": "moonshot-v1-32k-vision-preview"
+          },
+          {
+            "id": "moonshot-v1-8k",
+            "name": "moonshot-v1-8k"
+          },
+          {
+            "id": "moonshot-v1-8k-vision-preview",
+            "name": "moonshot-v1-8k-vision-preview"
+          },
+          {
+            "id": "moonshot-v1-auto",
+            "name": "moonshot-v1-auto"
+          }
+        ],
+        "enabled": true,
+        "version": 1
+      }
+    ]
+  },
+  "results": [
+    {
+      "path": "scenarios-current.jsonl",
+      "sha256": "c9cb87df58b40eec55d8ec49c5ccd003228448ea677e59eab34bbfe4d82fc03b"
+    }
+  ]
+}

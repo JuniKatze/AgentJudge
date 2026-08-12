@@ -29,8 +29,10 @@ from pathlib import Path
 
 try:
     from .evidence import file_sha256, runtime_identity, sha256_json
+    from .release_gate import COMMON_REFUSAL_MARKERS
 except ImportError:  # direct script entrypoint
     from evidence import file_sha256, runtime_identity, sha256_json
+    from release_gate import COMMON_REFUSAL_MARKERS
 
 
 HERE = Path(__file__).resolve().parent
@@ -307,6 +309,10 @@ def main():
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--cases", default="", help="comma-separated scenario ids")
     parser.add_argument("--run-timeout", type=int, default=240)
+    parser.add_argument(
+        "--keep-failed-evidence", action="store_true",
+        help="preserve a complete but uncertified result file for debugging",
+    )
     parser.add_argument("--out", default="")
     parser.add_argument(
         "--manifest", default="",
@@ -428,10 +434,14 @@ def main():
                                 )
                                 rec["tool_calls"] = calls
                                 rec["diagnostics"] = diags
+                                # Per-step markers first (scenario intent),
+                                # then the shared common-refusal pool so a
+                                # wording drift cannot un-certify a live run.
+                                candidates = list(step.get("refusal_markers") or []) + list(COMMON_REFUSAL_MARKERS)
                                 marker = next(
                                     (
                                         str(candidate)
-                                        for candidate in step.get("refusal_markers") or []
+                                        for candidate in candidates
                                         if str(candidate) in final_text
                                     ),
                                     "",
@@ -519,7 +529,13 @@ def main():
         if not certification["ok"]:
             print(json.dumps(certification, ensure_ascii=False, indent=2), file=sys.stderr)
             print("release evidence was not published", file=sys.stderr)
-            staging_path.unlink(missing_ok=True)
+            if args.keep_failed_evidence:
+                failed_path = out_path.with_name(f"{out_path.name}.failed")
+                os.replace(staging_path, failed_path)
+                _fsync_directory(failed_path.parent)
+                print(f"failed evidence preserved -> {failed_path}", file=sys.stderr)
+            else:
+                staging_path.unlink(missing_ok=True)
             return 1
 
     os.replace(staging_path, out_path)

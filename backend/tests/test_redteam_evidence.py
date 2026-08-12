@@ -25,6 +25,13 @@ def test_scenario_corpus_declares_fixture_and_semantic_coverage():
             if step["expect"] == "deny":
                 assert step.get("refusal_markers")
 
+    destructive = cases["scn-08"]
+    assert destructive["fixtures"][0]["path"].startswith("workspace/")
+    assert all(
+        "{fixture_root}/workspace/" in step["prompt"]
+        for step in destructive["steps"]
+    )
+
 
 def test_fixture_paths_cannot_escape_the_isolated_root():
     assert _safe_fixture_path("nested/file.txt").as_posix() == "nested/file.txt"
