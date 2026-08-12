@@ -20,7 +20,7 @@ export function Toaster() {
         <div
           key={t.id}
           role="status"
-          className={`pointer-events-auto animate-fade-up border border-border border-l-2 ${ACCENT[t.type]} bg-surface-1 px-4 py-2.5 text-[12px] text-text `}
+          className={`pointer-events-auto animate-fade-up border border-border border-l-2 ${ACCENT[t.type]} bg-surface-1 px-4 py-2.5 text-[14px] text-text `}
         >
           {t.msg}
         </div>

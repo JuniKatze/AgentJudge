@@ -161,7 +161,7 @@ export default function WatcherSettings() {
                   {providers.map((provider) => (
                     provider.models.length > 0 && (
                       <div key={provider.id}>
-                        <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                        <div className="px-3 py-1 text-[12px] font-semibold uppercase tracking-wide text-text-muted">
                           {provider.name}{provider.enabled ? '' : '（已停用）'}
                         </div>
                         {provider.models.map((option) => (
@@ -185,14 +185,14 @@ export default function WatcherSettings() {
                     )
                   ))}
                   {providers.every((provider) => provider.models.length === 0) && (
-                    <div className="px-3 py-4 text-center text-[11px] leading-5 text-text-muted">
+                    <div className="px-3 py-4 text-center text-[13px] leading-5 text-text-muted">
                       模型池为空——请先到「连接 → 模型服务」页拉取模型。
                     </div>
                   )}
                 </div>
               )}
             </div>
-            <p className="mt-1 text-[10px] leading-4 text-text-muted">从模型池中选择，服务（地址/密钥）随所选模型自动生效；也可手动输入模型 ID（使用当前服务调用）。</p>
+            <p className="mt-1 text-[12px] leading-4 text-text-muted">从模型池中选择，服务（地址/密钥）随所选模型自动生效；也可手动输入模型 ID（使用当前服务调用）。</p>
           </Field>
           {policy && (
             <Field label="自动放行的最高风险等级">
@@ -202,7 +202,7 @@ export default function WatcherSettings() {
                 <option value="high">高危</option>
                 <option value="critical">严重（不建议）</option>
               </select>
-              <p className="mt-1 text-[10px] leading-4 text-text-muted">这里是系统阈值；审计记录中的“低危 / 中危”等是每次调用的判定结果。高于此等级的放行建议会被策略收紧为阻断。</p>
+              <p className="mt-1 text-[12px] leading-4 text-text-muted">这里是系统阈值；审计记录中的“低危 / 中危”等是每次调用的判定结果。高于此等级的放行建议会被策略收紧为阻断。</p>
             </Field>
           )}
           {dlp && (
@@ -211,7 +211,7 @@ export default function WatcherSettings() {
                 <option value="on">启用（推荐）</option>
                 <option value="off">停用</option>
               </select>
-              <p className="mt-1 text-[10px] leading-4 text-text-muted">识别跨工具、跨步骤的数据读取与外发风险，独立于 Watcher 模型运行。</p>
+              <p className="mt-1 text-[12px] leading-4 text-text-muted">识别跨工具、跨步骤的数据读取与外发风险，独立于 Watcher 模型运行。</p>
             </Field>
           )}
           {advancedOpen && <>
@@ -220,7 +220,7 @@ export default function WatcherSettings() {
               {(watcher.fallback_models || []).length ? (
                 <div className="flex flex-wrap gap-1.5">
                   {watcher.fallback_models!.map((name) => (
-                    <span key={name} className="inline-flex items-center gap-1 rounded bg-surface-1 px-2 py-0.5 font-mono text-[11px] text-text-secondary">
+                    <span key={name} className="inline-flex items-center gap-1 rounded bg-surface-1 px-2 py-0.5 font-mono text-[13px] text-text-secondary">
                       {fallbackLabel(name, providers)}
                       <button type="button" onClick={() => removeFallback(name)} className="text-text-muted hover:text-danger" aria-label={`移除 ${name}`}>
                         <Icon name="close" size={10} />
@@ -229,7 +229,7 @@ export default function WatcherSettings() {
                   ))}
                 </div>
               ) : (
-                <p className="text-[11px] text-text-muted">未配置备用模型——主模型失败/超时时直接 fail-safe 拒绝。</p>
+                <p className="text-[13px] text-text-muted">未配置备用模型——主模型失败/超时时直接 fail-safe 拒绝。</p>
               )}
               <div className="flex gap-2">
                 <select
@@ -270,7 +270,7 @@ export default function WatcherSettings() {
                   placeholder="或手动输入，回车添加"
                 />
               </div>
-              <p className="text-[10px] leading-4 text-text-muted">备用模型可从任意模型服务中选择，运行时按模型自动切换到对应服务的地址与密钥；主模型失败/超时/解析失败时按顺序尝试。</p>
+              <p className="text-[12px] leading-4 text-text-muted">备用模型可从任意模型服务中选择，运行时按模型自动切换到对应服务的地址与密钥；主模型失败/超时/解析失败时按顺序尝试。</p>
             </div>
             </Field>
             <Field label="并发数">
@@ -279,13 +279,13 @@ export default function WatcherSettings() {
           </>}
         </div>
         <div className="mt-5 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
-          <div><div className="text-xs font-medium text-text">启用 Watcher</div><div className="mt-0.5 text-[11px] text-text-muted">{watcher.enabled ? '语义研判已启用' : '语义研判已停用'}</div></div>
+          <div><div className="text-xs font-medium text-text">启用 Watcher</div><div className="mt-0.5 text-[13px] text-text-muted">{watcher.enabled ? '语义研判已启用' : '语义研判已停用'}</div></div>
           <button type="button" role="switch" aria-checked={watcher.enabled} onClick={() => setWatcherField('enabled', !watcher.enabled)} className={`relative h-5 w-9 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 ${watcher.enabled ? 'bg-primary' : 'bg-border-strong'}`}>
             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${watcher.enabled ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
           </button>
         </div>
         {!watcher.provider_id && (
-          <div className="mt-3 rounded-md border border-warning/30 bg-warning-light/50 px-3 py-2 text-[11px] leading-5 text-signal-amber">
+          <div className="mt-3 rounded-md border border-warning/30 bg-warning-light/50 px-3 py-2 text-[13px] leading-5 text-signal-amber">
             尚未关联模型服务（从模型池选择模型后自动关联），Watcher 无法研判。请先在「连接 → 模型服务」页创建服务并拉取模型。
           </div>
         )}
@@ -303,12 +303,12 @@ export default function WatcherSettings() {
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="最低自动放行置信度">
                 <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
-                <p className="mt-1 text-[10px] leading-4 text-text-muted">低于门槛的放行建议会被安全阻断；Watcher 失效固定按 critical 复核，无需单独配置。</p>
+                <p className="mt-1 text-[12px] leading-4 text-text-muted">低于门槛的放行建议会被安全阻断；Watcher 失效固定按 critical 复核，无需单独配置。</p>
               </Field>
             </div>
             <div className="mt-6">
               <div className="mb-4 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
-                <div><div className="text-xs font-medium text-text">会话连续性参考</div><div className="mt-0.5 text-[11px] text-text-muted">相同操作曾被允许时，仅把这一事实交给 Watcher 参考；每次调用仍独立研判。</div></div>
+                <div><div className="text-xs font-medium text-text">会话连续性参考</div><div className="mt-0.5 text-[13px] text-text-muted">相同操作曾被允许时，仅把这一事实交给 Watcher 参考；每次调用仍独立研判。</div></div>
                 <button type="button" role="switch" aria-checked={ops.sessionAllow === true} onClick={() => setOps({ ...ops, sessionAllow: !(ops.sessionAllow === true) })} className={`relative h-5 w-9 rounded-full transition-colors ${ops.sessionAllow === true ? 'bg-primary' : 'bg-border-strong'}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${ops.sessionAllow === true ? 'translate-x-[18px]' : 'translate-x-0.5'}`} />
                 </button>

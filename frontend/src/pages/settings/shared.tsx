@@ -54,7 +54,7 @@ const ATTEMPT_STATUS: Record<string, string> = {
 
 function DegradationBadge({ degradation }: { degradation: string }) {
   const meta = DEGRADATION_META[degradation] || { label: degradation, className: 'bg-surface-2 text-text-muted' }
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${meta.className}`}>{meta.label}</span>
+  return <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${meta.className}`}>{meta.label}</span>
 }
 
 export function DiagnosticsList({ entries }: { entries: WatcherDiagnosticsEntry[] }) {
@@ -69,23 +69,23 @@ export function DiagnosticsList({ entries }: { entries: WatcherDiagnosticsEntry[
             <div className="flex items-center gap-2">
               <span className="font-mono text-xs font-semibold text-text">{entry.model || '未配置'}</span>
               <DegradationBadge degradation={entry.degradation} />
-              <span className="text-[11px] text-text-muted">{entry.decision} · {entry.tool_name}</span>
+              <span className="text-[13px] text-text-muted">{entry.decision} · {entry.tool_name}</span>
             </div>
-            <span className="text-[10px] text-text-muted">{entry.ts.replace('T', ' ').slice(0, 19)}</span>
+            <span className="text-[12px] text-text-muted">{entry.ts.replace('T', ' ').slice(0, 19)}</span>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-text-secondary">
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[13px] text-text-secondary">
             <span>实际耗时 {entry.latency_ms != null ? `${entry.latency_ms}ms` : '—'}</span>
             <span>排队 {entry.queue_ms ?? 0}ms</span>
             {entry.attempted_models.length > 1 && <span>尝试：{entry.attempted_models.join(' → ')}</span>}
           </div>
           {entry.diagnosis && (
-            <div className={`mt-2 rounded border px-2.5 py-2 text-[11px] leading-5 ${entry.diagnosis.category === 'healthy' || entry.diagnosis.category === 'fallback_recovered' ? 'border-success/20 bg-success-light/40 text-signal-green' : 'border-danger/20 bg-danger-light/50 text-signal-red'}`}>
+            <div className={`mt-2 rounded border px-2.5 py-2 text-[13px] leading-5 ${entry.diagnosis.category === 'healthy' || entry.diagnosis.category === 'fallback_recovered' ? 'border-success/20 bg-success-light/40 text-signal-green' : 'border-danger/20 bg-danger-light/50 text-signal-red'}`}>
               <span className="font-semibold">归因：{DIAGNOSIS_LABEL[entry.diagnosis.category] || entry.diagnosis.category}</span>
               <span className="ml-2">{entry.diagnosis.summary}</span>
             </div>
           )}
           {!!entry.attempts?.length && (
-            <details className="mt-2 rounded border border-border bg-bg-subtle px-2.5 py-2 text-[10px] text-text-secondary">
+            <details className="mt-2 rounded border border-border bg-bg-subtle px-2.5 py-2 text-[12px] text-text-secondary">
               <summary className="cursor-pointer font-semibold text-text-secondary">查看逐模型耗时（{entry.attempts.length} 次尝试）</summary>
               <div className="mt-2 space-y-1.5">
                 {entry.attempts.map((attempt, index) => (
@@ -103,10 +103,10 @@ export function DiagnosticsList({ entries }: { entries: WatcherDiagnosticsEntry[
               </div>
             </details>
           )}
-          {entry.reason && <p className="mt-1 text-[11px] leading-5 text-text-secondary">{entry.reason}</p>}
-          {entry.error && <p className="mt-1 break-all font-mono text-[10px] leading-4 text-signal-red">{entry.error}</p>}
+          {entry.reason && <p className="mt-1 text-[13px] leading-5 text-text-secondary">{entry.reason}</p>}
+          {entry.error && <p className="mt-1 break-all font-mono text-[12px] leading-4 text-signal-red">{entry.error}</p>}
           {entry.sent && (
-            <div className="mt-1.5 border-t border-border pt-1.5 text-[10px] leading-4 text-text-muted">
+            <div className="mt-1.5 border-t border-border pt-1.5 text-[12px] leading-4 text-text-muted">
               <span>发送字段（已脱敏）：</span>
               {entry.sent.intent != null && <span>意图「{entry.sent.intent}」· </span>}
               <span>参数「{entry.sent.args || '（空）'}」· 轨迹 {entry.sent.recent_calls} 步</span>

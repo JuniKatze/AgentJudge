@@ -83,18 +83,18 @@ export default function SkillReports() {
           >
             <div className="min-w-0">
               <h3 className="truncate text-sm font-semibold text-text group-hover:text-accent">{skill.name}</h3>
-              <div className="mt-1 truncate font-mono text-[11px] text-text-muted">{skill.hash}</div>
+              <div className="mt-1 truncate font-mono text-[13px] text-text-muted">{skill.hash}</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-text-muted">风险</div>
+              <div className="text-[12px] uppercase tracking-wider text-text-muted">风险</div>
               <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk || 'low'] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk || 'low'}</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-text-muted">部署主机</div>
+              <div className="text-[12px] uppercase tracking-wider text-text-muted">部署主机</div>
               <div className="mt-1 font-mono text-xs text-text">{skill.deployment_count || 0}</div>
             </div>
             <div>
-              <div className="text-[10px] uppercase tracking-wider text-text-muted">最近扫描</div>
+              <div className="text-[12px] uppercase tracking-wider text-text-muted">最近扫描</div>
               <div className="mt-1 text-xs text-text-secondary">{skill.scanned_at ? new Date(skill.scanned_at).toLocaleString('zh-CN') : '历史数据'}</div>
             </div>
             <Icon name="chevron-right" size={16} className="text-text-muted group-hover:translate-x-1 group-hover:text-accent transition-all" />

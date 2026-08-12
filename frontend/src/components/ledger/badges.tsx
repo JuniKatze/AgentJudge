@@ -30,7 +30,7 @@ export function StateBadge({ tone, children }: { tone: 'success' | 'danger' | 'w
     warning: 'bg-warning-light text-signal-amber',
     neutral: 'bg-bg-subtle text-text-muted',
   }
-  return <span className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${classes[tone]}`}>{children}</span>
+  return <span className={`inline-flex rounded px-1.5 py-0.5 text-[12px] font-semibold ${classes[tone]}`}>{children}</span>
 }
 
 export type { ToolEvent }

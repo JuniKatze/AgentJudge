@@ -115,12 +115,12 @@ export default function GroupSettings() {
                         <option key={option.id} value={option.id}>{option.id}</option>
                       ))}
                     </select>
-                    <p className="mt-1 text-[10px] leading-4 text-text-muted">选项来自模型服务「{boundProvider.name}」（已拉取 {boundProvider.models.length} 个模型）。</p>
+                    <p className="mt-1 text-[12px] leading-4 text-text-muted">选项来自模型服务「{boundProvider.name}」（已拉取 {boundProvider.models.length} 个模型）。</p>
                   </div>
                 ) : (
                   <div>
                     <input value={model} onChange={(event) => setModel(event.target.value)} className="field" placeholder={`继承：${systemConfig?.watcher.model || '系统默认'}`} />
-                    <p className="mt-1 text-[10px] leading-4 text-text-muted">系统未关联模型服务，可手动输入模型 ID，或先到「连接 → 模型服务」配置。</p>
+                    <p className="mt-1 text-[12px] leading-4 text-text-muted">系统未关联模型服务，可手动输入模型 ID，或先到「连接 → 模型服务」配置。</p>
                   </div>
                 )}
               </label>

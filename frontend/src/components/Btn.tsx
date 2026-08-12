@@ -5,7 +5,7 @@ import type { IconName } from './Icon'
 interface BtnProps { children: ReactNode; onClick?: () => void; variant?: 'outline' | 'solid' | 'ghost'; disabled?: boolean; className?: string; icon?: IconName; size?: 'sm' | 'md' }
 
 export default function Btn({ children, onClick, variant = 'outline', disabled, className = '', icon, size = 'md' }: BtnProps) {
-  const sz = size === 'sm' ? 'min-h-[32px] px-3 py-1.5 text-xs' : 'min-h-[38px] px-4 py-2 text-[13px]'
+  const sz = size === 'sm' ? 'min-h-[32px] px-3 py-1.5 text-xs' : 'min-h-[38px] px-4 py-2 text-[15px]'
   const base = `inline-flex items-center justify-center gap-2 ${sz} font-medium rounded-md transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed`
   const v = variant === 'solid'
     ? 'border border-accent bg-accent text-white hover:bg-accent-hover'

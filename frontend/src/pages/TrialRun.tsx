@@ -18,7 +18,7 @@ const VERDICT_META: Record<string, { label: string; className: string }> = {
 
 function VerdictBadge({ verdict }: { verdict: string }) {
   const meta = VERDICT_META[verdict] || { label: verdict, className: 'bg-surface-2 text-text-muted' }
-  return <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${meta.className}`}>{meta.label}</span>
+  return <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${meta.className}`}>{meta.label}</span>
 }
 
 function renderDetail(detail: TrialLayer['detail']) {
@@ -53,7 +53,7 @@ function renderDetail(detail: TrialLayer['detail']) {
   if (d.active_rule_count != null) rows.push({ key: '生效规则', value: `${String(d.active_rule_count)} 条` })
   if (d.watcher_decision != null) rows.push({ key: 'Watcher 判定', value: String(d.watcher_decision) })
   if (!rows.length) {
-    return <p className="break-all font-mono text-[11px] leading-5 text-text-secondary">{JSON.stringify(d)}</p>
+    return <p className="break-all font-mono text-[13px] leading-5 text-text-secondary">{JSON.stringify(d)}</p>
   }
   return (
     <div className="space-y-1">
@@ -91,7 +91,7 @@ function FinalBanner({ result }: { result: TrialRunResult }) {
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold">最终策略：{label}</span>
         {result.final_decision.decided_by && (
-          <span className="text-[11px] opacity-80">决定层：{result.final_decision.decided_by}</span>
+          <span className="text-[13px] opacity-80">决定层：{result.final_decision.decided_by}</span>
         )}
       </div>
       {result.final_decision.reason && (
@@ -165,7 +165,7 @@ export default function TrialRun() {
                   key={key}
                   type="button"
                   onClick={() => setScope(key)}
-                  className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                  className={`flex-1 rounded-md px-2 py-1.5 text-[13px] font-medium transition-colors ${
                     scope === key ? 'bg-accent-soft text-accent' : 'text-text-secondary hover:bg-surface-1'
                   }`}
                 >
@@ -249,10 +249,10 @@ export default function TrialRun() {
                 </div>
                 {(result.effective_config.active_rules || []).length > 0 && (
                   <details className="mt-2">
-                    <summary className="cursor-pointer text-[11px] text-text-muted hover:text-accent">查看生效规则清单</summary>
+                    <summary className="cursor-pointer text-[13px] text-text-muted hover:text-accent">查看生效规则清单</summary>
                     <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
                       {(result.effective_config.active_rules || []).map((rule) => (
-                        <p key={rule.id} className="break-all font-mono text-[11px] leading-5 text-text-secondary">
+                        <p key={rule.id} className="break-all font-mono text-[13px] leading-5 text-text-secondary">
                           {rule.pattern} <span className="text-text-muted">({rule.action} · {rule.source}{rule.version != null ? ` v${rule.version}` : ''})</span>
                         </p>
                       ))}
@@ -268,7 +268,7 @@ export default function TrialRun() {
               <div className={`rounded-lg border px-4 py-3 text-xs leading-5 ${result.self_learning.eligible ? 'border-accent/30 bg-accent-soft/40 text-accent' : 'border-border bg-surface-1 text-text-secondary'}`}>
                 <span className="font-semibold">规则自学习：</span>{result.self_learning.note}
                 {result.self_learning.suggested_pattern && (
-                  <code className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px]">{result.self_learning.suggested_pattern}</code>
+                  <code className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[13px]">{result.self_learning.suggested_pattern}</code>
                 )}
               </div>
             </>

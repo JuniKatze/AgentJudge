@@ -177,7 +177,7 @@ export default function AccountSettings() {
                   <button type="button" onClick={() => avatarInput.current?.click()} className="rounded-md border border-border bg-card px-3 py-2 text-xs text-text-secondary hover:border-border-strong hover:text-primary">选择头像</button>
                   {(avatarPreview || auth.user?.hasAvatar) && <button type="button" onClick={() => { setAvatarDataUrl(''); setRemoveAvatar(true); setProfileError(''); setProfileNotice('') }} className="rounded-md px-3 py-2 text-xs text-text-muted hover:bg-danger-light hover:text-danger">移除</button>}
                 </div>
-                <div className="mt-2 text-[11px] text-text-muted">PNG、JPEG 或 WebP，不超过 512KB</div>
+                <div className="mt-2 text-[13px] text-text-muted">PNG、JPEG 或 WebP，不超过 512KB</div>
                 <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={chooseAvatar} className="hidden" />
               </div>
             </div>
@@ -193,7 +193,7 @@ export default function AccountSettings() {
               <PasswordField label="新密码" value={newPassword} onChange={setNewPassword} autoComplete="new-password" />
               <PasswordField label="确认新密码" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
             </div>
-            <div className="mt-3 text-[11px] text-text-muted">至少 8 个字符；当前浏览器保持登录。</div>
+            <div className="mt-3 text-[13px] text-text-muted">至少 8 个字符；当前浏览器保持登录。</div>
             {(passwordError || passwordNotice) && <div role="status" className={`mt-3 text-xs ${passwordError ? 'text-danger' : 'text-success'}`}>{passwordError || passwordNotice}</div>}
             <button type="submit" disabled={passwordSaving || !currentPassword || newPassword.length < 8 || !confirmPassword} className="mt-4 rounded-md border border-border bg-card px-4 py-2 text-xs font-semibold text-text hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50">{passwordSaving ? '正在修改…' : '修改密码'}</button>
           </form>
@@ -224,19 +224,19 @@ export default function AccountSettings() {
                       {user.role === 'admin' ? '管理员' : '安全审计员'}
                     </td>
                     <td className="px-3 py-2.5">
-                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${user.active === false ? 'bg-surface-2 text-text-muted' : 'bg-success-light text-signal-green'}`}>
+                      <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${user.active === false ? 'bg-surface-2 text-text-muted' : 'bg-success-light text-signal-green'}`}>
                         {user.active === false ? '已停用' : '启用'}
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex items-center gap-2">
                         {user.role !== 'admin' && (
-                          <button type="button" onClick={() => void toggleActive(user.userId!, user.active === false)} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">
+                          <button type="button" onClick={() => void toggleActive(user.userId!, user.active === false)} className="rounded border border-border px-2 py-1 text-[13px] text-text-secondary hover:border-primary hover:text-primary">
                             {user.active === false ? '启用' : '停用'}
                           </button>
                         )}
                         {user.userId !== auth.user?.userId && (
-                          <button type="button" onClick={() => { setResetTarget(user); setResetValue(''); setUserError('') }} className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary hover:border-primary hover:text-primary">重置密码</button>
+                          <button type="button" onClick={() => { setResetTarget(user); setResetValue(''); setUserError('') }} className="rounded border border-border px-2 py-1 text-[13px] text-text-secondary hover:border-primary hover:text-primary">重置密码</button>
                         )}
                       </div>
                     </td>

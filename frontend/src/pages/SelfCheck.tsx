@@ -119,7 +119,7 @@ export default function SelfCheck() {
                     <Icon name={meta.icon} size={15} className={meta.className} />
                     <span className="text-xs font-semibold text-text">{check.name}</span>
                   </div>
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${meta.className}`}>{meta.label}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${meta.className}`}>{meta.label}</span>
                 </div>
                 <p className="mt-2 break-all text-xs leading-5 text-text-secondary">{check.detail}</p>
               </div>
@@ -133,5 +133,5 @@ export default function SelfCheck() {
 }
 
 function StatusMetric({ label, value, ok }: { label: string; value: string; ok: boolean }) {
-  return <div className="border-t border-border px-4 py-4 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0"><div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${ok ? 'bg-success' : 'bg-danger'}`} /><span className={`text-sm font-semibold ${ok ? 'text-text' : 'text-danger'}`}>{value}</span></div><div className="mt-2 text-[11px] text-text-muted">{label}</div></div>
+  return <div className="border-t border-border px-4 py-4 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0"><div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${ok ? 'bg-success' : 'bg-danger'}`} /><span className={`text-sm font-semibold ${ok ? 'text-text' : 'text-danger'}`}>{value}</span></div><div className="mt-2 text-[13px] text-text-muted">{label}</div></div>
 }

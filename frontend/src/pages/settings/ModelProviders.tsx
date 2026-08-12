@@ -222,11 +222,11 @@ export default function ModelProviders() {
                     </div>
                   </td>
                   <td className="px-3 py-2.5">
-                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${provider.api_format === 'anthropic' ? 'bg-warning-light text-signal-amber' : 'bg-primary-pale text-primary'}`}>
+                    <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${provider.api_format === 'anthropic' ? 'bg-warning-light text-signal-amber' : 'bg-primary-pale text-primary'}`}>
                       {provider.api_format === 'anthropic' ? 'Anthropic' : 'OpenAI'}
                     </span>
                   </td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-text-secondary">{provider.base_url}</td>
+                  <td className="px-3 py-2.5 font-mono text-[13px] text-text-secondary">{provider.base_url}</td>
                   <td className="px-3 py-2.5 text-text-secondary">
                     {provider.models.length > 0 ? (
                       <button
@@ -240,7 +240,7 @@ export default function ModelProviders() {
                       <span className="text-text-muted">未拉取</span>
                     )}
                     {provider.models_fetched_at && (
-                      <span className="ml-1.5 text-[10px] text-text-muted">
+                      <span className="ml-1.5 text-[12px] text-text-muted">
                         拉取于 {provider.models_fetched_at.replace('T', ' ').slice(0, 19)}
                       </span>
                     )}
@@ -259,11 +259,11 @@ export default function ModelProviders() {
                           className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-[left] duration-150 ease-in-out ${provider.enabled ? 'left-[18px]' : 'left-0.5'}`}
                         />
                       </button>
-                      <span className={`text-[11px] ${provider.enabled ? 'text-signal-green' : 'text-text-muted'}`}>
+                      <span className={`text-[13px] ${provider.enabled ? 'text-signal-green' : 'text-text-muted'}`}>
                         {provider.enabled ? '已启用' : '已停用'}
                       </span>
                       {!provider.credential_configured && (
-                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] text-text-muted" title="未配置密钥，仅适合本地无鉴权服务">
+                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[12px] text-text-muted" title="未配置密钥，仅适合本地无鉴权服务">
                           无密钥
                         </span>
                       )}
@@ -274,26 +274,26 @@ export default function ModelProviders() {
                       <button
                         onClick={() => void runTest(provider)}
                         disabled={testing[provider.id]}
-                        className="rounded border border-border px-2 py-1 text-[11px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text disabled:opacity-50"
+                        className="rounded border border-border px-2 py-1 text-[13px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text disabled:opacity-50"
                       >
                         {testing[provider.id] ? '测试中…' : '测试'}
                       </button>
                       <button
                         onClick={() => void refreshModels(provider)}
                         disabled={fetching[provider.id]}
-                        className="rounded border border-border px-2 py-1 text-[11px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text disabled:opacity-50"
+                        className="rounded border border-border px-2 py-1 text-[13px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text disabled:opacity-50"
                       >
                         {fetching[provider.id] ? '刷新中…' : '刷新模型'}
                       </button>
                       <button
                         onClick={() => openEdit(provider)}
-                        className="rounded border border-border px-2 py-1 text-[11px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text"
+                        className="rounded border border-border px-2 py-1 text-[13px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text"
                       >
                         编辑
                       </button>
                       <button
                         onClick={() => setDeleteTarget(provider)}
-                        className="rounded border border-danger/30 px-2 py-1 text-[11px] font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
+                        className="rounded border border-danger/30 px-2 py-1 text-[13px] font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
                       >
                         删除
                       </button>
@@ -304,11 +304,11 @@ export default function ModelProviders() {
                   <tr className="border-b border-border bg-bg-subtle last:border-0">
                     <td colSpan={6} className="px-4 py-3">
                       {provider.models.length === 0 ? (
-                        <p className="text-[11px] text-text-muted">尚未拉取模型列表——点击「刷新模型」拉取。</p>
+                        <p className="text-[13px] text-text-muted">尚未拉取模型列表——点击「刷新模型」拉取。</p>
                       ) : (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {provider.models.map((model) => (
-                            <span key={model.id} className="rounded bg-surface-1 px-2 py-0.5 font-mono text-[11px] text-text-secondary">
+                            <span key={model.id} className="rounded bg-surface-1 px-2 py-0.5 font-mono text-[13px] text-text-secondary">
                               {model.id}
                             </span>
                           ))}
@@ -365,13 +365,13 @@ export default function ModelProviders() {
               </label>
               {!editingId && (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-text-muted">快捷填充：</span>
+                  <span className="text-[13px] text-text-muted">快捷填充：</span>
                   {PRESETS.map((preset) => (
                     <button
                       key={preset.label}
                       type="button"
                       onClick={() => setForm((current) => ({ ...current, apiFormat: preset.apiFormat, baseUrl: preset.baseUrl }))}
-                      className="rounded border border-border px-2 py-1 text-[11px] text-text-secondary transition-colors hover:border-primary hover:text-primary"
+                      className="rounded border border-border px-2 py-1 text-[13px] text-text-secondary transition-colors hover:border-primary hover:text-primary"
                     >
                       {preset.label}
                     </button>

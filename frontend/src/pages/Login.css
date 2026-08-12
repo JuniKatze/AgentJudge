@@ -187,14 +187,14 @@
 .login-agent-map text {
   fill: #3b6da9;
   font-family: "JetBrains Mono", monospace;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 1.1px;
 }
 
 .login-agent-map .login-map-micro {
   fill: #7f9fbe;
-  font-size: 6px;
+  font-size: 8px;
   font-weight: 500;
   letter-spacing: .8px;
 }
@@ -226,7 +226,7 @@
 
 .login-brand strong {
   display: block;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 800;
   line-height: 1;
   letter-spacing: -.035em;
@@ -236,7 +236,7 @@
   display: block;
   margin-top: 5px;
   color: #8492a4;
-  font: 500 7px/1 "JetBrains Mono", monospace;
+  font: 500 9px/1 "JetBrains Mono", monospace;
   letter-spacing: .14em;
 }
 
@@ -245,7 +245,7 @@
   align-items: center;
   gap: 9px;
   color: #7e8fa4;
-  font: 500 8px/1 "JetBrains Mono", monospace;
+  font: 500 10px/1 "JetBrains Mono", monospace;
   letter-spacing: .14em;
 }
 
@@ -271,7 +271,7 @@
   align-items: center;
   gap: 11px;
   color: var(--login-blue);
-  font: 600 9px/1 "JetBrains Mono", monospace;
+  font: 600 11px/1 "JetBrains Mono", monospace;
   letter-spacing: .18em;
 }
 
@@ -356,7 +356,7 @@
   max-width: 535px;
   margin: 22px 0 0;
   color: var(--login-text);
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.9;
 }
 
@@ -431,7 +431,7 @@
   border-radius: 8px;
   background: #f5f8fc;
   color: #70859f;
-  font: 600 9px/1 "JetBrains Mono", monospace;
+  font: 600 11px/1 "JetBrains Mono", monospace;
 }
 
 .login-step-card > code {
@@ -439,20 +439,20 @@
   top: 17px;
   right: 13px;
   color: #97a5b6;
-  font: 500 7px/1 "JetBrains Mono", monospace;
+  font: 500 9px/1 "JetBrains Mono", monospace;
   letter-spacing: .08em;
 }
 
 .login-step-card > strong {
   display: block;
   margin-top: 11px;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .login-step-card > p {
   margin: 4px 0 0;
   color: #8392a5;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .login-step-card:nth-child(1) { animation: login-phase-one 9s ease-in-out infinite; }
@@ -554,7 +554,7 @@
   align-items: center;
   justify-content: space-between;
   color: var(--login-blue);
-  font: 600 8px/1 "JetBrains Mono", monospace;
+  font: 600 10px/1 "JetBrains Mono", monospace;
   letter-spacing: .17em;
 }
 
@@ -571,7 +571,7 @@
 
 .login-card-kicker code {
   color: #91a2b5;
-  font: 500 7px/1 "JetBrains Mono", monospace;
+  font: 500 9px/1 "JetBrains Mono", monospace;
   letter-spacing: .12em;
 }
 
@@ -584,7 +584,7 @@
 
 .login-card-title h2 {
   margin: 0;
-  font-size: 23px;
+  font-size: 24px;
   font-weight: 800;
   letter-spacing: -.05em;
 }
@@ -616,13 +616,13 @@
   justify-content: space-between;
   margin-bottom: 7px;
   color: #506076;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 
 .login-field-label small {
   color: #97a4b5;
-  font: 500 8px/1 "JetBrains Mono", monospace;
+  font: 500 10px/1 "JetBrains Mono", monospace;
   letter-spacing: .1em;
 }
 
@@ -678,7 +678,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   border-radius: 8px;
   background: rgba(255, 241, 242, .82);
   color: #dc2626;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.6;
 }
 
@@ -692,7 +692,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   border-radius: 10px;
   background: linear-gradient(110deg, #1b5fe7 0%, #327bff 100%);
   color: #fff;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   box-shadow: 0 15px 31px rgba(36, 107, 253, .22), inset 0 1px 0 rgba(255, 255, 255, .3);
   transition: transform .18s, background .18s, box-shadow .18s, opacity .18s;
@@ -737,7 +737,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   border-radius: 9px;
   background: rgba(248, 252, 255, .42);
   color: var(--login-text);
-  font-size: 10px;
+  font-size: 12px;
   text-decoration: none;
   transition: border-color .17s, background .17s, color .17s;
 }
@@ -775,8 +775,8 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   color: #d98b08;
 }
 
-.login-init-state strong { display: block; font-size: 13px; }
-.login-init-state p { margin: 7px 0 0; color: var(--login-text); font-size: 11px; }
+.login-init-state strong { display: block; font-size: 15px; }
+.login-init-state p { margin: 7px 0 0; color: var(--login-text); font-size: 13px; }
 
 .login-retry {
   margin-top: 12px;
@@ -785,7 +785,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   background: rgba(239, 245, 255, .84);
   padding: 8px 12px;
   color: var(--login-blue);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -799,7 +799,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   border-radius: 7px;
   background: rgba(255, 250, 238, .7);
   color: #71551f;
-  font: 500 11px/1.3 "JetBrains Mono", monospace;
+  font: 500 13px/1.3 "JetBrains Mono", monospace;
 }
 
 .login-footer {
@@ -810,7 +810,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
   display: flex;
   gap: 28px;
   color: #91a0b2;
-  font: 500 7px/1 "JetBrains Mono", monospace;
+  font: 500 9px/1 "JetBrains Mono", monospace;
   letter-spacing: .14em;
 }
 
@@ -910,7 +910,7 @@ button.login-input-action:hover { background: rgba(238, 243, 249, .8); color: va
 @media (max-width: 480px) {
   .login-topbar { padding: 0 20px; }
   .login-card { padding: 30px 23px 25px; border-radius: 17px; }
-  .login-card-title h2 { font-size: 21px; }
+  .login-card-title h2 { font-size: 22px; }
   .login-form-wrap::after { right: -7px; }
 }
 

@@ -124,7 +124,7 @@ export default function RuleGovernance() {
         <PageHeader
           title="规则学习与治理"
           meta={(
-            <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-wide">
+            <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[12px] tracking-wide">
               <span className="font-semibold text-accent">LLM ANALYSIS</span>
               <span>运行事件</span><span>→</span><span>候选规则</span><span>→</span><span>影子验证</span><span>→</span><span>人工生效</span>
             </span>
@@ -133,7 +133,7 @@ export default function RuleGovernance() {
           大模型分析智能体运行中的高风险工具调用，并在行为模式能够用静态规则表达时生成候选规则。规则经过验证和人工审核后，才会加入运行时检测；这里也统一管理系统内置规则和管理员创建的规则。
         </PageHeader>
         <div className="flex items-center gap-2">
-          <Link to="/governance/trial" className="inline-flex min-h-[38px] items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-[13px] font-medium text-text-secondary hover:border-primary hover:text-primary"><Icon name="bolt" size={14} />策略试运行</Link>
+          <Link to="/governance/trial" className="inline-flex min-h-[38px] items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-[15px] font-medium text-text-secondary hover:border-primary hover:text-primary"><Icon name="bolt" size={14} />策略试运行</Link>
           {canAdmin && <Btn variant="solid" icon="plus" onClick={() => setCreateOpen(true)}>新建规则</Btn>}
         </div>
       </div>
@@ -157,12 +157,12 @@ export default function RuleGovernance() {
               }`}
             >
               {item.label}
-              <span className="ml-2 font-mono text-[10px] text-text-muted">{data?.[item.id]?.length || 0}</span>
+              <span className="ml-2 font-mono text-[12px] text-text-muted">{data?.[item.id]?.length || 0}</span>
             </button>
           ))}
         </div>
         {stage === 'builtin' ? (
-          <span className="flex items-center gap-2 px-2 text-[11px] font-medium text-text-muted">
+          <span className="flex items-center gap-2 px-2 text-[13px] font-medium text-text-muted">
             <Icon name="lock" size={13} /> 全局安全基线
           </span>
         ) : (
@@ -184,7 +184,7 @@ export default function RuleGovernance() {
           </div>
           <div>
             <p className="text-xs font-semibold text-text">系统内置规则是运行时静态检测的基础规则</p>
-            <p className="mt-0.5 text-[11px] leading-5 text-text-secondary">这里可以查看实际使用的匹配条件。内置规则随程序版本维护；管理员新增的规则会进入“候选规则”。</p>
+            <p className="mt-0.5 text-[13px] leading-5 text-text-secondary">这里可以查看实际使用的匹配条件。内置规则随程序版本维护；管理员新增的规则会进入“候选规则”。</p>
           </div>
         </div>
       )}
@@ -218,10 +218,10 @@ export default function RuleGovernance() {
                           ? 'bg-accent'
                           : 'bg-text-muted'
                   }`} />
-                  <h3 className="font-mono text-[13px] font-semibold text-text">{title}</h3>
+                  <h3 className="font-mono text-[15px] font-semibold text-text">{title}</h3>
                   <OriginBadge rule={rule} builtin={builtin} />
                   {!!pick(rule, 'mandatory') && (
-                    <span className="rounded border border-signal-red/30 px-1.5 py-0.5 text-[10px] font-semibold text-signal-red">强制</span>
+                    <span className="rounded border border-signal-red/30 px-1.5 py-0.5 text-[12px] font-semibold text-signal-red">强制</span>
                   )}
                   {!!pick(rule, 'advice') && <AdviceBadge advice={pick(rule, 'advice') as unknown as PromotionAdvice} />}
                 </div>
@@ -233,8 +233,8 @@ export default function RuleGovernance() {
               </div>
 
               <div className="flex flex-wrap gap-2 lg:justify-end">
-                {builtin && <span className="flex items-center gap-1.5 text-[11px] text-text-muted"><Icon name="lock" size={12} />基线只读</span>}
-                {!builtin && !canAdmin && <span className="flex items-center text-[11px] text-text-muted">只读</span>}
+                {builtin && <span className="flex items-center gap-1.5 text-[13px] text-text-muted"><Icon name="lock" size={12} />基线只读</span>}
+                {!builtin && !canAdmin && <span className="flex items-center text-[13px] text-text-muted">只读</span>}
                 {canAdmin && stage === 'candidate' && (
                   <>
                     <Btn
