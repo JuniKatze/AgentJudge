@@ -18,10 +18,10 @@
       },
       "skillSyncIntervalMs": {
         "type": "number",
-        "description": "Interval for discovering Skill additions, edits and removals (default 2s)",
+        "description": "Interval for discovering Skill additions, edits and removals (default 10s)",
         "minimum": 1000,
         "maximum": 60000,
-        "default": 2000
+        "default": 10000
       }
     }
   },
