@@ -15,7 +15,10 @@ const api = vi.hoisted(() => ({
   resolveReview: vi.fn(),
 }))
 
+const toast = vi.hoisted(() => vi.fn())
+
 vi.mock('../lib/api', () => api)
+vi.mock('../lib/toast-store', () => ({ toast }))
 
 const auth: AuthState = {
   loading: false,
@@ -46,6 +49,7 @@ function renderLedger() {
 
 describe('event ledger review flow', () => {
   beforeEach(() => {
+    toast.mockReset()
     api.cancelApproval.mockReset().mockResolvedValue({ ok: true })
     api.resolveReview.mockReset().mockResolvedValue({ ok: true })
     api.getRuntimeEvents.mockReset().mockResolvedValue({
@@ -174,6 +178,45 @@ describe('event ledger review flow', () => {
     ))
     expect(screen.getAllByText('systemctl restart nginx').length).toBeGreaterThan(0)
     expect(screen.getAllByText('journalctl --since yesterday').length).toBeGreaterThan(0)
+  })
+
+  it('recovers automatically when the pagination cursor expires', async () => {
+    // 游标过期(页面停留/切走标签页超过后端宽限期)时:自动重建首屏快照并提示,
+    // 而不是让陈旧的英文错误卡住「加载更多」。
+    const user = userEvent.setup()
+    const first = await api.getRuntimeEvents()
+    api.getRuntimeEvents.mockReset()
+      .mockResolvedValueOnce({ ...first, truncated: true, next_cursor: 'stale-page' })
+      .mockRejectedValueOnce(new Error('cursor is expired or does not match the requested range'))
+      .mockResolvedValueOnce({ ...first, truncated: true, next_cursor: 'fresh-page' })
+      .mockResolvedValueOnce({
+        ...first,
+        events: [{
+          ...first.events[0],
+          toolCallId: 'call-recovered-older',
+          params: { command: 'journalctl --since last-week' },
+          createdAt: 0,
+        }],
+        reviews: [],
+        truncated: false,
+        next_cursor: null,
+      })
+
+    renderLedger()
+    await user.click(await screen.findByRole('button', { name: '加载更多' }))
+
+    // 过期错误被识别:重建首屏(不带 cursor)并提示重试
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      '数据已更新，请再点一次「加载更多」查看更早事件', 'ok',
+    ))
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith('1h'))
+
+    // 重建后使用新游标可以正常翻页
+    await user.click(await screen.findByRole('button', { name: '加载更多' }))
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
+      '1h', 200, 'fresh-page',
+    ))
+    expect(screen.getAllByText('journalctl --since last-week').length).toBeGreaterThan(0)
   })
 
   it('sends the selected time window to the backend instead of filtering a 1h page locally', async () => {

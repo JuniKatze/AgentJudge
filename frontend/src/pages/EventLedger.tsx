@@ -209,7 +209,16 @@ export default function EventLedger() {
       const next = await getRuntimeEvents(filters.time, 200, lastPage.next_cursor)
       setExtraPages((pages) => [...pages, next])
     } catch (error) {
-      toast(error instanceof Error ? error.message : '较早事件加载失败', 'error')
+      const message = error instanceof Error ? error.message : ''
+      // keyset 游标过期(页面停留/切走标签页超过后端宽限期):重建首屏快照,
+      // 提示重试,而不是让陈旧英文错误卡住"加载更早记录"。
+      if (/cursor/.test(message)) {
+        setExtraPages([])
+        await refetchEvents()
+        toast('数据已更新，请再点一次「加载更多」查看更早事件', 'ok')
+      } else {
+        toast(message || '较早事件加载失败', 'error')
+      }
     } finally {
       setLoadingMore(false)
     }
@@ -239,7 +248,7 @@ export default function EventLedger() {
 
         {lastPage?.truncated && (
           <div role="status" className="mt-3 flex items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning-light px-3 py-2 text-xs text-signal-amber">
-            <span>当前显示已载入记录，仍有更早事件。总览数字会随加载继续更新。</span>
+            <span>已显示部分记录，该时间段内还有更早事件。点击「加载更多」继续查看，顶部统计数字会随加载更新。</span>
             <button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="shrink-0 font-semibold text-primary hover:underline disabled:opacity-50">
               {loadingMore ? '加载中…' : '加载更多'}
             </button>

@@ -225,7 +225,10 @@ async def load_ledger(
             until > generated_at + timedelta(seconds=5)
             or since > generated_at
             or until - since > window + timedelta(minutes=5)
-            or generated_at - until > timedelta(minutes=30)
+            # 页面上"加载更早记录"是慢节奏操作:用户可能切走标签页或暂停
+            # 自动刷新后再回来翻页。宽限期必须显著长于会话内的合理翻页间隔,
+            # 否则陈旧的 keyset 书签会让"加载更多"报错(前端会提示重新加载)。
+            or generated_at - until > timedelta(hours=4)
         ):
             raise ValueError("cursor is expired or does not match the requested range")
 

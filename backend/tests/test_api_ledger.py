@@ -1,11 +1,11 @@
 """Unified event-ledger read model tests."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from api.ledger import load_ledger
+from api.ledger import _encode_cursor, load_ledger
 
 
 class _Audit:
@@ -97,3 +97,31 @@ async def test_ledger_rejects_unknown_range():
 async def test_ledger_rejects_invalid_cursor_before_querying_storage():
     with pytest.raises(ValueError, match="cursor"):
         await load_ledger(SimpleNamespace(), "1h", cursor="not-a-cursor")
+
+
+def _stale_cursor(hours_old: float, range_key: str = "1h") -> str:
+    """构造一个 `hours_old` 小时前生成、窗口跨度与 range_key 匹配的 keyset 游标。"""
+    now = datetime.now(timezone.utc)
+    stale_until = now - timedelta(hours=hours_old)
+    since = stale_until - timedelta(hours=1)
+    event = {"timestamp": stale_until.isoformat(), "_sourceRank": 3, "createdAt": 10}
+    return _encode_cursor(event, since, stale_until, range_key)
+
+
+async def test_ledger_accepts_stale_cursor_within_grace_period():
+    """页面停留/切走标签页后回来翻页是正常用法:宽限期内的旧游标必须可用。"""
+    state = SimpleNamespace(
+        audit=_Audit(), approval_store=_Approvals(), review_store=_Reviews(),
+    )
+    result = await load_ledger(
+        state, "1h", limit=1, cursor=_stale_cursor(hours_old=2),
+    )
+    assert result["events"]
+
+
+async def test_ledger_rejects_cursor_beyond_grace_period():
+    state = SimpleNamespace(
+        audit=_Audit(), approval_store=_Approvals(), review_store=_Reviews(),
+    )
+    with pytest.raises(ValueError, match="cursor is expired"):
+        await load_ledger(state, "1h", cursor=_stale_cursor(hours_old=5))
