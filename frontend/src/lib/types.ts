@@ -284,34 +284,6 @@ export type WsMessage =
   | SkillSyncedMsg
   | SkillRemovedMsg
 
-// ── Traffic stream events ──
-
-export interface ToolCallEvent {
-  kind: 'tool_call'
-  id: string
-  hostName: string
-  toolName: string
-  args: string
-  intent?: string
-  ts: number
-  decision?: string
-  decidedBy?: string
-  reason?: string
-}
-
-export interface LlmCallEvent {
-  kind: 'llm_call'
-  id: string
-  hostName: string
-  model: string
-  tokens: number
-  durationMs: number
-  outcome: string
-  ts: number
-}
-
-export type TrafficEvent = ToolCallEvent | LlmCallEvent
-
 // ── 值域类型（跨页面共用，非 API 响应形状） ──
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical'
