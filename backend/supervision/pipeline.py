@@ -127,7 +127,6 @@ class ApprovalPipeline(ApprovalProgressMixin):
         self._denied_resources = DeniedResourceGuard()
         self._dlp = dlp or DataFlowGuard()
         # 无人工审批：watcher 直接裁决，人工只做事后审计。不再保留 pending/窗口。
-        self._timeout_events: dict[str, int] = {}
         self._review_notifier = None
         # 事后审计队列:review_priority != none 的调用写入,由审计员按 SLA 消费。
         self._review_store = review_store
@@ -458,15 +457,6 @@ class ApprovalPipeline(ApprovalProgressMixin):
         await self._skill_runtime.emit_dataflow_edge(
             host_id, session_id, edge, reliable, ts,
         )
-    def _record_timeout(self, kind: str, tool_call_id: str) -> None:
-        self._timeout_events[kind] = self._timeout_events.get(kind, 0) + 1
-        _log.warning(
-            "timeout_event kind=%s tool_call_id=%s", kind, str(tool_call_id)[:8],
-        )
-
-    def timeout_counts(self) -> dict[str, int]:
-        return dict(self._timeout_events)
-
     @staticmethod
     def _elapsed_ms(context: dict) -> int | None:
         started = context.get("_t0")

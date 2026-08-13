@@ -13,7 +13,6 @@ def prometheus_text(
     audit_stats: Mapping,
     approval_counts: Mapping,
     host_status: Mapping,
-    timeout_counts: Mapping,
     watcher_stats: Mapping,
 ) -> str:
     lines = [
@@ -44,13 +43,6 @@ def prometheus_text(
     ])
     for status, count in sorted(status_counts.items()):
         lines.append(f'agentjudge_pointer_hosts{{status="{_label(status)}"}} {count}')
-
-    lines.extend([
-        "# HELP agentjudge_timeout_events_total Timeout/escalation events by kind.",
-        "# TYPE agentjudge_timeout_events_total counter",
-    ])
-    for kind, count in sorted(timeout_counts.items()):
-        lines.append(f'agentjudge_timeout_events_total{{kind="{_label(kind)}"}} {int(count)}')
 
     lines.extend([
         "# HELP agentjudge_watcher_outcomes_total Watcher diagnostics by outcome.",

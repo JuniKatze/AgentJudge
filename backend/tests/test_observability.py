@@ -38,7 +38,6 @@ async def test_metrics_require_token_and_expose_only_low_cardinality_data(monkey
     monkeypatch.setattr(server, "_state", SimpleNamespace(
         audit=Audit(), approval_store=Approvals(),
         cluster=SimpleNamespace(host_status={"private-host-id": "connected"}),
-        pipeline=SimpleNamespace(timeout_counts=lambda: {}),
     ))
 
     denied = await server.prometheus_metrics(_request())

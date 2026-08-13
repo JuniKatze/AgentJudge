@@ -542,7 +542,7 @@ async def prometheus_metrics(request: Request):
     watcher_stats = await _state.audit.watcher_diagnostics_summary()
     body = prometheus_text(
         audit_stats, approval_counts, dict(_state.cluster.host_status),
-        _state.pipeline.timeout_counts(), watcher_stats,
+        watcher_stats,
     )
     return Response(body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
