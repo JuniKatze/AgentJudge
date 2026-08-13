@@ -2,7 +2,7 @@
 
 此前所有测试都直接调用 handler 并 monkeypatch ``server._state``,从未经过
 FastAPI app。这里通过 ASGI 传输 + 手动 lifespan 跑完整路由,
-验证真实 HTTP 面的认证边界与签名审批端点。
+验证真实 HTTP 面的认证边界与路由接线。
 
 pytest-asyncio 配置为 session 级事件循环,app lifespan、seed 用户与
 asyncpg 连接池共用同一循环,不存在跨 loop 问题。

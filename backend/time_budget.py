@@ -52,14 +52,12 @@ VAULT_TIMEOUT_S = 8.0
 SSO_HTTP_TIMEOUT_S = 10.0
 SSO_LISTENER_TIMEOUT_S = 8.0
 
-# ── Authentication / signed decisions ──────────────────────────────────────
+# ── Authentication / sessions ─────────────────────────────────────────────
 SESSION_TTL_S = 12 * 60 * 60
 SESSION_TTL_MIN_S = 300
 LOGIN_WINDOW_S = 5 * 60
 LOGIN_MAX_FAILURES = 5
 OIDC_STATE_TTL_S = 10 * 60
-SIGNED_TOKEN_TTL_S = 900
-SIGNED_TOKEN_TTL_MIN_S = 60
 
 # ── Rule engine / replay ───────────────────────────────────────────────────
 REGEX_MATCH_TIMEOUT_S = 0.02

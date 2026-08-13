@@ -315,6 +315,11 @@ MIGRATIONS: list[tuple[str, str]] = [
           ON model_runs(host_id, run_id, id DESC);
         """,
     ),
+    # 一次性签名审批链接从未实现,相关脚手架(signed_decision_uses 表)一并退役。
+    (
+        "2026-08-13-drop-signed-decision-scaffold",
+        "DROP TABLE IF EXISTS signed_decision_uses;",
+    ),
 ]
 
 

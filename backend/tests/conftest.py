@@ -37,7 +37,7 @@ _ALL_TABLES = [
     "auth_events", "admin_sessions", "admin_user",
     "config_global",
     # 以下仅由迁移创建,不入任何 store.init(),需显式建表以便 TRUNCATE。
-    "signed_decision_uses", "notification_attempts",
+    "notification_attempts",
     "model_providers",
     "agent_written_files",
 ]

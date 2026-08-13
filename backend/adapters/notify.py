@@ -1,8 +1,7 @@
 """通知适配器：邮件 + 飞书 Webhook。
 
 只做"发通知"，不持有业务模型；消息内容来自 pipeline 的待审批/待复核上下文。
-复核提醒只携带“查看复核”链接，不再携带一次性签名审批链接。
-所有发送失败都只记录，绝不阻断审批。
+复核提醒只携带"查看复核"登录链接。所有发送失败都只记录，绝不阻断审批。
 """
 
 from __future__ import annotations
@@ -68,7 +67,7 @@ async def _send_email(cfg: dict, message: dict) -> None:
         use_tls = bool(email.get("useTls", True))
         if use_tls:
             # 隐式 TLS 同样必须校验证书,否则 MITM 冒充 465 端口 SMTP
-            # 服务器即可截获邮件中的一次性签名审批令牌。
+            # 服务器即可截获复核链接与收件信息。
             with smtplib.SMTP_SSL(
                 host, port, timeout=NOTIFY_SMTP_TIMEOUT_S,
                 context=ssl.create_default_context(),
@@ -78,7 +77,7 @@ async def _send_email(cfg: dict, message: dict) -> None:
                 smtp.sendmail(from_addr, recipients, mail.as_string())
         else:
             with smtplib.SMTP(host, port, timeout=NOTIFY_SMTP_TIMEOUT_S) as smtp:
-                # STARTTLS 必须校验证书,否则 MITM 可截获签名审批令牌。
+                # STARTTLS 必须校验证书,否则 MITM 可截获复核链接与收件信息。
                 smtp.starttls(context=ssl.create_default_context())
                 if username:
                     smtp.login(username, password)
