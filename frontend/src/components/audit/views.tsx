@@ -391,17 +391,17 @@ export function OverviewView() {
         </OverviewSection>
       </div>
 
-      <OverviewSection title="近期阻断" meta={blockTotal > blocks.length ? `共 ${blockTotal} 条，显示最近 ${blocks.length} 条` : `${blockTotal} 条`}>
-        <div className="divide-y divide-border border-y border-border">
-          {blocks.slice(0, 12).map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-sm font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-sm text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-sm text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-sm text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-sm text-text-muted">{dateTime(block.ts)}</span></div>)}
+      <OverviewSection title="近期阻断" meta={`共 ${blockTotal} 条（窗口内滚动查看）`}>
+        <div className="max-h-80 divide-y divide-border overflow-y-auto border-y border-border">
+          {blocks.map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-sm font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-sm text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-sm text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-sm text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-sm text-text-muted">{dateTime(block.ts)}</span></div>)}
           {!blocks.length && blocksQuery.isError && <div className="py-8 text-center text-sm text-danger">阻断记录加载失败</div>}
           {!blocks.length && !blocksQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无阻断记录</div>}
         </div>
       </OverviewSection>
 
-      <OverviewSection title="系统告警" meta={alertTotal > alerts.length ? `共 ${alertTotal} 条，显示最近 ${alerts.length} 条` : `${alertTotal} 条`}>
-        <div className="divide-y divide-border border-y border-border">
-          {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-sm font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-sm leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-sm text-text-muted">{dateTime(alert.ts)}</span></div>)}
+      <OverviewSection title="系统告警" meta={`共 ${alertTotal} 条（窗口内滚动查看）`}>
+        <div className="max-h-80 divide-y divide-border overflow-y-auto border-y border-border">
+          {alerts.map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-sm font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-sm leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-sm text-text-muted">{dateTime(alert.ts)}</span></div>)}
           {!alerts.length && alertsQuery.isError && <div className="py-8 text-center text-sm text-danger">告警数据加载失败</div>}
           {!alerts.length && !alertsQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无系统告警</div>}
         </div>
