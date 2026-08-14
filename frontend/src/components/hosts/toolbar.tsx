@@ -19,7 +19,7 @@ export function HostToolbar({ search, statusFilter, groupFilter, groups, onSearc
           placeholder="搜索名称或地址..."
           value={search}
           onChange={e => onSearch(e.target.value)}
-          className="h-8 w-full rounded-md border border-border bg-surface-1 pl-8 pr-3 text-xs outline-none
+          className="h-10 w-full rounded-md border border-border bg-surface-1 pl-8 pr-3 text-sm outline-none
                 transition-all duration-200 hover:border-border-strong
                 focus:border-primary focus:ring-2 focus:ring-primary/10"
         />
@@ -28,7 +28,7 @@ export function HostToolbar({ search, statusFilter, groupFilter, groups, onSearc
       <select
         value={statusFilter}
         onChange={e => onStatus(e.target.value)}
-        className="h-8 rounded-md border border-border bg-surface-1 px-2.5 text-xs outline-none transition-all duration-200
+        className="h-10 rounded-md border border-border bg-surface-1 px-3 text-sm outline-none transition-all duration-200
               hover:border-border-strong focus:border-primary focus:ring-2 focus:ring-primary/10"
       >
         <option value="all">全部状态</option>
@@ -38,7 +38,7 @@ export function HostToolbar({ search, statusFilter, groupFilter, groups, onSearc
       <select
         value={groupFilter}
         onChange={e => onGroup(e.target.value)}
-        className="h-8 rounded-md border border-border bg-surface-1 px-2.5 text-xs outline-none transition-all duration-200
+        className="h-10 rounded-md border border-border bg-surface-1 px-3 text-sm outline-none transition-all duration-200
               hover:border-border-strong focus:border-primary focus:ring-2 focus:ring-primary/10"
       >
         <option value="all">全部分组</option>
@@ -48,7 +48,7 @@ export function HostToolbar({ search, statusFilter, groupFilter, groups, onSearc
       </select>
       <button
         onClick={onAdd}
-        className="ml-auto flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-root
+        className="ml-auto flex h-10 items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-root
               transition-all duration-200 hover:bg-primary-hover "
       >
         <Icon name="plus" size={14} />

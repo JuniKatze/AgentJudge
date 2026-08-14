@@ -60,7 +60,7 @@ export default function SelfCheck() {
   }, [])
 
   return (
-    <div className="p-5 md:p-7" data-testid="page-self-check">
+    <div className="p-6 md:p-8" data-testid="page-self-check">
       <PageHeader title="运行状态" meta={result ? `最近检查：${result.checked_at.replace('T', ' ').slice(0, 19)}` : undefined}>
         查看实时监管通道、Watcher 诊断和关键依赖自检；异常项会说明原因，不用反复打开独立校验页。
       </PageHeader>
@@ -119,7 +119,7 @@ export default function SelfCheck() {
                     <Icon name={meta.icon} size={15} className={meta.className} />
                     <span className="text-xs font-semibold text-text">{check.name}</span>
                   </div>
-                  <span className={`rounded px-1.5 py-0.5 text-[12px] font-semibold ${meta.className}`}>{meta.label}</span>
+                  <span className={`rounded px-1.5 py-0.5 text-[14px] font-semibold ${meta.className}`}>{meta.label}</span>
                 </div>
                 <p className="mt-2 break-all text-xs leading-5 text-text-secondary">{check.detail}</p>
               </div>
@@ -133,5 +133,5 @@ export default function SelfCheck() {
 }
 
 function StatusMetric({ label, value, ok }: { label: string; value: string; ok: boolean }) {
-  return <div className="border-t border-border px-4 py-4 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0"><div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${ok ? 'bg-success' : 'bg-danger'}`} /><span className={`text-sm font-semibold ${ok ? 'text-text' : 'text-danger'}`}>{value}</span></div><div className="mt-2 text-[13px] text-text-muted">{label}</div></div>
+  return <div className="border-t border-border px-4 py-4 first:border-t-0 sm:border-l sm:border-t-0 sm:first:border-l-0"><div className="flex items-center gap-2"><span className={`h-2 w-2 rounded-full ${ok ? 'bg-success' : 'bg-danger'}`} /><span className={`text-sm font-semibold ${ok ? 'text-text' : 'text-danger'}`}>{value}</span></div><div className="mt-2 text-[14px] text-text-muted">{label}</div></div>
 }

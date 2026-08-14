@@ -53,7 +53,7 @@ function Section({ title, note, children }: { title: string; note?: string; chil
     <section className="border-t border-border pt-4">
       <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-semibold text-text">{title}</h2>
-        {note && <span className="text-[13px] text-text-muted">{note}</span>}
+        {note && <span className="text-[14px] text-text-muted">{note}</span>}
       </div>
       {children}
     </section>
@@ -68,7 +68,7 @@ function TokenList({ values, empty }: { values: string[]; empty: string }) {
   if (!values.length) return <span className="text-xs text-text-muted">{empty}</span>
   return (
     <div className="flex flex-wrap gap-1.5">
-      {values.map((value) => <span key={value} className="max-w-full break-all rounded bg-bg-subtle px-2 py-1 font-mono text-[13px] text-text-secondary">{value}</span>)}
+      {values.map((value) => <span key={value} className="max-w-full break-all rounded bg-bg-subtle px-2 py-1 font-mono text-[14px] text-text-secondary">{value}</span>)}
     </div>
   )
 }
@@ -85,13 +85,13 @@ function CapabilityEvidence({ capability }: { capability: SkillCapability }) {
     <div className="grid gap-2 py-3 md:grid-cols-[130px_minmax(0,1fr)_100px] md:items-start">
       <div>
         <div className="text-xs font-semibold text-text">{CAPABILITY_LABELS[type] || type}</div>
-        <div className="mt-1 text-[12px] text-text-muted">{capability.certainty === 'confirmed' ? '已确认' : '不确定'} · {Math.round((capability.confidence || 0) * 100)}%</div>
+        <div className="mt-1 text-[14px] text-text-muted">{capability.certainty === 'confirmed' ? '已确认' : '不确定'} · {Math.round((capability.confidence || 0) * 100)}%</div>
       </div>
       <div className="min-w-0">
-        <div className="break-all font-mono text-[13px] text-text-secondary">{capability.target || '未解析目标'}</div>
-        {evidence.code && <div className="mt-1.5 overflow-hidden text-ellipsis whitespace-nowrap rounded bg-bg-subtle px-2 py-1 font-mono text-[12px] text-text-muted" title={evidence.code}>{evidence.code}</div>}
+        <div className="break-all font-mono text-[14px] text-text-secondary">{capability.target || '未解析目标'}</div>
+        {evidence.code && <div className="mt-1.5 overflow-hidden text-ellipsis whitespace-nowrap rounded bg-bg-subtle px-2 py-1 font-mono text-[14px] text-text-muted" title={evidence.code}>{evidence.code}</div>}
       </div>
-      <div className="break-all font-mono text-[12px] text-text-muted">{evidence.file || '—'}{evidence.line ? `:${evidence.line}` : ''}</div>
+      <div className="break-all font-mono text-[14px] text-text-muted">{evidence.file || '—'}{evidence.line ? `:${evidence.line}` : ''}</div>
     </div>
   )
 }
@@ -145,7 +145,7 @@ export default function SkillReportDetail() {
   const activeRiskDimensions = RISK_DIMENSIONS.filter((item) => (subscores[item.key] || 0) > 0)
 
   return (
-    <div className="p-5 md:p-7" data-testid="page-skill-report-detail">
+    <div className="p-6 md:p-8" data-testid="page-skill-report-detail">
       <Link to="/governance/skills" className="mb-5 inline-flex text-xs text-text-secondary transition-colors hover:text-accent">← 返回 Skill 治理</Link>
       <PageHeader title={scan.name || ''} meta={`扫描 #${scan.scan_id} · 扫描器 v${scan.scanner_version || ''}`}>
         解释本版本为什么被定为 {riskMeta.label}，并区分文档声明、包内代码证据和运行时约束。
@@ -159,7 +159,7 @@ export default function SkillReportDetail() {
           ['部署主机', `${(scan.deployments || []).length} 台`, 'text-text'],
         ].map(([label, value, tone]) => (
           <div key={label} className="bg-surface-1 px-5 py-4">
-            <div className="text-[12px] tracking-wider text-text-muted">{label}</div>
+            <div className="text-[14px] tracking-wider text-text-muted">{label}</div>
             <div className={`mt-2 text-lg font-semibold ${tone}`}>{value}</div>
           </div>
         ))}
@@ -187,7 +187,7 @@ export default function SkillReportDetail() {
                     <span className="text-text-secondary">{item.label}</span>
                     <div className="h-1.5 overflow-hidden rounded-full bg-bg-subtle"><div className="h-full rounded-full bg-primary" style={{ width: `${score * 100}%` }} /></div>
                     <span className="text-right font-mono text-text">{Math.round(score * 100)}</span>
-                    <span className="text-right text-[12px] text-text-muted">×{Math.round(item.weight * 100)}%</span>
+                    <span className="text-right text-[14px] text-text-muted">×{Math.round(item.weight * 100)}%</span>
                   </div>
                 )
               })}
@@ -199,7 +199,7 @@ export default function SkillReportDetail() {
             </div>
             {contract.risk_detail?.floor_reasons?.length ? (
               <div className="mt-3 space-y-1.5">
-                {contract.risk_detail.floor_reasons.map((reason) => <div key={reason.id} className="flex items-center justify-between gap-3 text-[13px]"><span className="text-text-secondary">{reason.label}</span><span className="shrink-0 font-medium text-signal-red">最低 {RISK_META[reason.band || '']?.label || reason.band || ''}</span></div>)}
+                {contract.risk_detail.floor_reasons.map((reason) => <div key={reason.id} className="flex items-center justify-between gap-3 text-[14px]"><span className="text-text-secondary">{reason.label}</span><span className="shrink-0 font-medium text-signal-red">最低 {RISK_META[reason.band || '']?.label || reason.band || ''}</span></div>)}
               </div>
             ) : null}
           </Section>
@@ -209,7 +209,7 @@ export default function SkillReportDetail() {
               {declaredSurface(contract).map((item) => (
                 <div key={item.label} className={`rounded-lg border px-3 py-3 ${item.active ? 'border-border-accent bg-primary-pale' : 'border-border bg-surface-1'}`}>
                   <div className={`text-xs font-medium ${item.active ? 'text-primary' : 'text-text-muted'}`}>{item.label}</div>
-                  <div className="mt-1 text-[12px] text-text-muted">{item.active ? '报告识别到此风险面' : '未识别到'}</div>
+                  <div className="mt-1 text-[14px] text-text-muted">{item.active ? '报告识别到此风险面' : '未识别到'}</div>
                 </div>
               ))}
             </div>
@@ -225,10 +225,10 @@ export default function SkillReportDetail() {
 
           <Section title="允许使用的能力面" note="运行时合约视图 · Can">
             <div className="grid gap-4 sm:grid-cols-2">
-              <div><div className="mb-2 text-[13px] font-medium text-text-secondary">工具词</div><TokenList values={contract.can?.tools || []} empty="未提取到工具词" /></div>
-              <div><div className="mb-2 text-[13px] font-medium text-text-secondary">网络目标</div><TokenList values={contract.can?.net || []} empty="未检测到网络目标" /></div>
-              <div><div className="mb-2 text-[13px] font-medium text-text-secondary">文件读取</div><TokenList values={contract.can?.fs_read || []} empty="未检测到文件读取目标" /></div>
-              <div><div className="mb-2 text-[13px] font-medium text-text-secondary">文件写入</div><TokenList values={contract.can?.fs_write || []} empty="未检测到文件写入目标" /></div>
+              <div><div className="mb-2 text-[14px] font-medium text-text-secondary">工具词</div><TokenList values={contract.can?.tools || []} empty="未提取到工具词" /></div>
+              <div><div className="mb-2 text-[14px] font-medium text-text-secondary">网络目标</div><TokenList values={contract.can?.net || []} empty="未检测到网络目标" /></div>
+              <div><div className="mb-2 text-[14px] font-medium text-text-secondary">文件读取</div><TokenList values={contract.can?.fs_read || []} empty="未检测到文件读取目标" /></div>
+              <div><div className="mb-2 text-[14px] font-medium text-text-secondary">文件写入</div><TokenList values={contract.can?.fs_write || []} empty="未检测到文件写入目标" /></div>
             </div>
             <div className="mt-4 border-t border-border pt-3 text-xs text-text-secondary">命令执行：<span className={contract.can?.exec ? 'font-semibold text-signal-red' : 'text-text-muted'}>{contract.can?.exec ? '允许面已识别' : '未识别'}</span></div>
           </Section>
@@ -242,7 +242,7 @@ export default function SkillReportDetail() {
           </Section>
 
           <Section title="静态扫描发现" note={`${(scan.findings || []).length} 条`}>
-            {(scan.findings || []).length ? <div className="divide-y divide-border border-y border-border">{(scan.findings || []).map((finding, index) => <div key={`${finding.rule_id}-${index}`} className="py-4"><div className="flex items-start justify-between gap-3"><div><span className="text-sm font-semibold text-text">{finding.message}</span><span className="ml-2 font-mono text-[12px] text-text-muted">{finding.rule_id}</span></div><span className="shrink-0 text-[12px] uppercase text-signal-red">{finding.severity}</span></div><p className="mt-2 break-all font-mono text-[13px] leading-5 text-text-secondary">{finding.evidence}</p><div className="mt-1 text-[12px] text-text-muted">{finding.where}{finding.line ? `:${finding.line}` : ''}</div></div>)}</div> : <EmptyEvidence>确定性静态规则未命中危险内容。</EmptyEvidence>}
+            {(scan.findings || []).length ? <div className="divide-y divide-border border-y border-border">{(scan.findings || []).map((finding, index) => <div key={`${finding.rule_id}-${index}`} className="py-4"><div className="flex items-start justify-between gap-3"><div><span className="text-sm font-semibold text-text">{finding.message}</span><span className="ml-2 font-mono text-[14px] text-text-muted">{finding.rule_id}</span></div><span className="shrink-0 text-[14px] uppercase text-signal-red">{finding.severity}</span></div><p className="mt-2 break-all font-mono text-[14px] leading-5 text-text-secondary">{finding.evidence}</p><div className="mt-1 text-[14px] text-text-muted">{finding.where}{finding.line ? `:${finding.line}` : ''}</div></div>)}</div> : <EmptyEvidence>确定性静态规则未命中危险内容。</EmptyEvidence>}
           </Section>
 
           {(taints.length > 0 || recommendations.length > 0) && (
@@ -260,14 +260,14 @@ export default function SkillReportDetail() {
         <aside className="space-y-7">
           <Section title="报告标识">
             <dl className="space-y-3 text-xs">
-              <div><dt className="text-[12px] text-text-muted">内容哈希</dt><dd className="mt-1 break-all font-mono leading-5 text-text-secondary">{scan.hash}</dd></div>
-              <div><dt className="text-[12px] text-text-muted">扫描时间</dt><dd className="mt-1 text-text-secondary">{new Date(scan.scanned_at || '').toLocaleString('zh-CN')}</dd></div>
-              <div><dt className="text-[12px] text-text-muted">报告状态</dt><dd className="mt-1 text-text-secondary">{scan.status}</dd></div>
+              <div><dt className="text-[14px] text-text-muted">内容哈希</dt><dd className="mt-1 break-all font-mono leading-5 text-text-secondary">{scan.hash}</dd></div>
+              <div><dt className="text-[14px] text-text-muted">扫描时间</dt><dd className="mt-1 text-text-secondary">{new Date(scan.scanned_at || '').toLocaleString('zh-CN')}</dd></div>
+              <div><dt className="text-[14px] text-text-muted">报告状态</dt><dd className="mt-1 text-text-secondary">{scan.status}</dd></div>
             </dl>
           </Section>
           <Section title="部署范围">
             <div className="divide-y divide-border border-y border-border">
-              {(scan.deployments || []).map((deployment) => <div key={deployment.host_id} className="py-3"><div className="break-all font-mono text-xs text-text">{deployment.host_id}</div><div className="mt-1 text-[13px] text-text-secondary">{deployment.status} · {new Date(deployment.last_seen_at || '').toLocaleString('zh-CN')}</div></div>)}
+              {(scan.deployments || []).map((deployment) => <div key={deployment.host_id} className="py-3"><div className="break-all font-mono text-xs text-text">{deployment.host_id}</div><div className="mt-1 text-[14px] text-text-secondary">{deployment.status} · {new Date(deployment.last_seen_at || '').toLocaleString('zh-CN')}</div></div>)}
               {!(scan.deployments || []).length && <div className="py-8 text-xs text-text-secondary">尚未关联部署主机</div>}
             </div>
           </Section>

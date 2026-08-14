@@ -33,7 +33,7 @@ export function AdviceBadge({ advice }: { advice: PromotionAdvice }) {
   const meta = adviceMeta[advice.recommendation] || adviceMeta.observe
   return (
     <span
-      className={`rounded border px-1.5 py-0.5 text-[12px] font-semibold ${meta.className}`}
+      className={`rounded border px-1.5 py-0.5 text-[14px] font-semibold ${meta.className}`}
       title={advice.reasons.join('\n')}
     >
       {meta.label} · {Math.round(advice.score)}分
@@ -51,12 +51,12 @@ export function EvidenceLines({ evidence }: { evidence?: Array<Record<string, un
   return (
     <div className="mt-2 space-y-1">
       {conflicts.map((warning, index) => (
-        <div key={`conflict-${index}`} className="text-[13px] leading-5 text-signal-amber">
+        <div key={`conflict-${index}`} className="text-[14px] leading-5 text-signal-amber">
           ⚠ {warning}
         </div>
       ))}
       {feedback.map((entry, index) => (
-        <div key={`feedback-${index}`} className="text-[13px] leading-5 text-signal-red">
+        <div key={`feedback-${index}`} className="text-[14px] leading-5 text-signal-red">
           误报反馈：{String(entry.note || '').trim() || '操作员标记'}
           {entry.toolCallId ? ` · ${String(entry.toolCallId).slice(0, 12)}` : ''}
         </div>
@@ -72,7 +72,7 @@ export function PatternExplanation({ explanation }: { explanation: RuleExplanati
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[13px] font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-accent"
+        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[14px] font-medium text-text-secondary transition-colors hover:border-accent/40 hover:text-accent"
       >
         {open ? '收起' : '查看'}规则解释
       </button>
@@ -80,7 +80,7 @@ export function PatternExplanation({ explanation }: { explanation: RuleExplanati
         <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-surface-1 p-3 text-xs leading-5">
           <p className="text-text">{explanation.summary}</p>
           {explanation.matched_shape && (
-            <p className="font-mono text-[13px] text-text-secondary">命令形态 ≈ {explanation.matched_shape}</p>
+            <p className="font-mono text-[14px] text-text-secondary">命令形态 ≈ {explanation.matched_shape}</p>
           )}
           {explanation.targets.length > 0 && (
             <p className="text-text-secondary">针对：{explanation.targets.join('、')}</p>
@@ -120,7 +120,7 @@ export function RuleMeta({ rule }: { rule: RuleRow }) {
   const falsePositives = pick(rule, 'false_positives')
   const supportCount = pick(rule, 'support_count')
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-text-secondary">
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[14px] text-text-secondary">
       <span>工具 {tool === '*' ? '全部' : tool}</span>
       <span>风险 {severityLabel[severity]}</span>
       <span>处置 {actionLabel[action]}</span>
@@ -136,17 +136,17 @@ export function RuleMeta({ rule }: { rule: RuleRow }) {
 
 export function OriginBadge({ rule, builtin }: { rule: RuleRow; builtin: boolean }) {
   if (builtin) {
-    return <span className="rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[12px] font-semibold text-accent">系统内置</span>
+    return <span className="rounded border border-accent/25 bg-accent-soft px-1.5 py-0.5 text-[14px] font-semibold text-accent">系统内置</span>
   }
   const origin = pick(rule, 'origin')
   const createdBy = pick(rule, 'created_by')
   if (origin === 'manual') {
     return (
       <span
-        className="rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 text-[12px] font-semibold text-text-secondary"
+        className="rounded border border-border-strong bg-surface-2 px-1.5 py-0.5 text-[14px] font-semibold text-text-secondary"
         title={createdBy ? `创建人：${String(createdBy)}` : undefined}
       >手动创建</span>
     )
   }
-  return <span className="rounded border border-border px-1.5 py-0.5 text-[12px] font-semibold text-text-muted">大模型学习</span>
+  return <span className="rounded border border-border px-1.5 py-0.5 text-[14px] font-semibold text-text-muted">大模型学习</span>
 }

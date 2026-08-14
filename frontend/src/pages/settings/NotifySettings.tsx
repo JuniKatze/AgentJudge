@@ -95,7 +95,7 @@ export default function NotifySettings() {
             <input value={notify.feishu.webhook} onChange={(event) => setNotify({ ...notify, feishu: { ...notify.feishu, webhook: event.target.value } })} className="field font-mono" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…" />
           </Field>
         </div>
-        <div className="mt-4 flex gap-5 text-[13px] text-text-secondary">
+        <div className="mt-4 flex gap-5 text-[14px] text-text-secondary">
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={notify.email.enabled} onChange={(event) => setNotify({ ...notify, email: { ...notify.email, enabled: event.target.checked } })} />
             邮件通知
@@ -109,7 +109,7 @@ export default function NotifySettings() {
           <div className="mb-3 flex items-center justify-between">
             <div>
               <div className="text-xs font-semibold text-text">复核提醒</div>
-              <div className="mt-0.5 text-[13px] text-text-muted">critical 默认即时推送；urgent/routine 默认聚合为摘要，避免刷屏。</div>
+              <div className="mt-0.5 text-[14px] text-text-muted">critical 默认即时推送；urgent/routine 默认聚合为摘要，避免刷屏。</div>
             </div>
             <label className="flex shrink-0 items-center gap-1.5 text-xs text-text-secondary">
               <input type="checkbox" checked={notify.reviewAlerts.enabled} onChange={(event) => setNotify({ ...notify, reviewAlerts: { ...notify.reviewAlerts, enabled: event.target.checked } })} />
@@ -118,7 +118,7 @@ export default function NotifySettings() {
           </div>
           <div className="grid gap-4 md:grid-cols-3">
             <div>
-              <span className="mb-1.5 block text-[12px] text-text-muted">即时推送优先级</span>
+              <span className="mb-1.5 block text-[14px] text-text-muted">即时推送优先级</span>
               <div className="flex gap-4 text-xs text-text-secondary">
                 {(['critical', 'urgent'] as const).map((priority) => (
                   <label key={priority} className="flex items-center gap-1.5">

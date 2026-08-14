@@ -17,10 +17,10 @@ export function HostTable({ loading, filtered, emptyText, selectedIds, getGroupN
 }) {
   return (
     <div className="overflow-x-auto rounded-md border border-border bg-surface-1">
-      <table className="w-full min-w-[720px] text-xs">
+      <table className="w-full min-w-[720px] text-sm">
         <thead>
           <tr className="border-b border-border bg-surface-2">
-            <th className="w-9 px-3 py-2.5">
+            <th className="w-9 px-3 py-3">
               <input
                 type="checkbox"
                 checked={filtered.length > 0 && filtered.every(h => selectedIds.has(h.id))}
@@ -36,11 +36,11 @@ export function HostTable({ loading, filtered, emptyText, selectedIds, getGroupN
                 className="rounded border-border text-primary focus:ring-primary/20"
               />
             </th>
-            <th className="px-3 py-2.5 text-left font-medium text-text-secondary">主机名称</th>
-            <th className="px-3 py-2.5 text-left font-medium text-text-secondary">地址</th>
-            <th className="px-3 py-2.5 text-left font-medium text-text-secondary">分组</th>
-            <th className="px-3 py-2.5 text-left font-medium text-text-secondary">状态</th>
-            <th className="px-3 py-2.5 text-right font-medium text-text-secondary">操作</th>
+            <th className="px-3 py-3 text-left font-medium text-text-secondary">主机名称</th>
+            <th className="px-3 py-3 text-left font-medium text-text-secondary">地址</th>
+            <th className="px-3 py-3 text-left font-medium text-text-secondary">分组</th>
+            <th className="px-3 py-3 text-left font-medium text-text-secondary">状态</th>
+            <th className="px-3 py-3 text-right font-medium text-text-secondary">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -58,7 +58,7 @@ export function HostTable({ loading, filtered, emptyText, selectedIds, getGroupN
           ) : (
             filtered.map(h => (
               <tr key={h.id} className="border-b border-border last:border-0 transition-colors hover:bg-surface-2">
-                <td className="px-3 py-2.5">
+                <td className="px-3 py-3">
                   <input
                     type="checkbox"
                     checked={selectedIds.has(h.id)}
@@ -67,36 +67,36 @@ export function HostTable({ loading, filtered, emptyText, selectedIds, getGroupN
                     className="rounded border-border text-primary focus:ring-primary/20"
                   />
                 </td>
-                <td className="px-3 py-2.5 font-medium text-text">{h.name}</td>
-                <td className="px-3 py-2.5 font-mono text-[13px] text-text-secondary">{h.address}</td>
-                <td className="px-3 py-2.5 text-text-secondary">{getGroupName(h)}</td>
-                <td className="px-3 py-2.5"><StatusDot state={h.status || 'unconnected'} /></td>
-                <td className="px-3 py-2.5 text-right">
+                <td className="px-3 py-3 font-medium text-text">{h.name}</td>
+                <td className="px-3 py-3 font-mono text-sm text-text-secondary">{h.address}</td>
+                <td className="px-3 py-3 text-text-secondary">{getGroupName(h)}</td>
+                <td className="px-3 py-3"><StatusDot state={h.status || 'unconnected'} /></td>
+                <td className="px-3 py-3 text-right">
                   <div className="flex items-center justify-end gap-1.5">
                     {h.status === 'connected' ? (
                       <button
                         onClick={() => onDisconnect(h.id)}
-                        className="rounded border border-warning/30 px-2 py-1 text-[13px] font-medium text-signal-amber transition-all duration-200 hover:bg-signal-amber/10"
+                        className="rounded border border-warning/30 px-2 py-1 text-[14px] font-medium text-signal-amber transition-all duration-200 hover:bg-signal-amber/10"
                       >
                         断开
                       </button>
                     ) : (
                       <button
                         onClick={() => onConnect(h.id)}
-                        className="rounded border border-accent/30 px-2 py-1 text-[13px] font-medium text-primary transition-all duration-200 hover:bg-accent/10"
+                        className="rounded border border-accent/30 px-2 py-1 text-[14px] font-medium text-primary transition-all duration-200 hover:bg-accent/10"
                       >
                         连接
                       </button>
                     )}
                     <button
                       onClick={() => onEdit(h)}
-                      className="rounded border border-border px-2 py-1 text-[13px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text"
+                      className="rounded border border-border px-2 py-1 text-[14px] font-medium text-text-secondary transition-all duration-200 hover:border-border-strong hover:text-text"
                     >
                       编辑
                     </button>
                     <button
                       onClick={() => onDelete(h.id)}
-                      className="rounded border border-danger/30 px-2 py-1 text-[13px] font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
+                      className="rounded border border-danger/30 px-2 py-1 text-[14px] font-medium text-signal-red transition-all duration-200 hover:bg-signal-red/10"
                     >
                       删除
                     </button>

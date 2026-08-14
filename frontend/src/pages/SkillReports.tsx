@@ -32,7 +32,7 @@ export default function SkillReports() {
   )
 
   return (
-    <div className="p-5 md:p-7" data-testid="page-skill-reports">
+    <div className="p-6 md:p-8" data-testid="page-skill-reports">
       <PageHeader title="Skill 治理">
         查看 Skill 扫描结果、风险、版本变化和部署范围。
       </PageHeader>
@@ -50,28 +50,28 @@ export default function SkillReports() {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索 Skill"
-            className="w-full rounded-lg border border-border bg-surface-1 py-2 pl-9 pr-3 text-sm"
+            className="w-full rounded-lg border border-border bg-surface-1 py-2.5 pl-9 pr-3 text-sm"
           />
         </label>
         <select
           value={hostId}
           onChange={(event) => setHostId(event.target.value)}
           aria-label="按主机筛选"
-          className="min-w-[170px] rounded-lg border border-border bg-surface-1 px-3 py-2 text-sm text-text"
+          className="min-w-[170px] rounded-lg border border-border bg-surface-1 px-3 py-2.5 text-sm text-text"
         >
           <option value="">全部主机</option>
           {hosts.map((host) => (
             <option key={host.id} value={host.id}>{host.name}{host.address ? ` · ${host.address}` : ''}</option>
           ))}
         </select>
-        <select value={risk} onChange={(event) => setRisk(event.target.value)} className="rounded-lg border border-border bg-surface-1 px-3 py-2 text-sm">
+        <select value={risk} onChange={(event) => setRisk(event.target.value)} className="rounded-lg border border-border bg-surface-1 px-3 py-2.5 text-sm">
           <option value="">全部风险</option>
           <option value="critical">严重</option>
           <option value="high">高危</option>
           <option value="medium">中危</option>
           <option value="low">低危</option>
         </select>
-        <span className="font-mono text-xs text-text-muted">{filtered.length} 个版本</span>
+        <span className="font-mono text-sm text-text-muted">{filtered.length} 个版本</span>
       </div>
 
       <div className="divide-y divide-border border-y border-border">
@@ -83,18 +83,18 @@ export default function SkillReports() {
           >
             <div className="min-w-0">
               <h3 className="truncate text-sm font-semibold text-text group-hover:text-accent">{skill.name}</h3>
-              <div className="mt-1 truncate font-mono text-[13px] text-text-muted">{skill.hash}</div>
+              <div className="mt-1 truncate font-mono text-[14px] text-text-muted">{skill.hash}</div>
             </div>
             <div>
-              <div className="text-[12px] uppercase tracking-wider text-text-muted">风险</div>
+              <div className="text-[14px] uppercase tracking-wider text-text-muted">风险</div>
               <div className={`mt-1 text-xs font-semibold ${riskOrder[skill.risk || 'low'] >= 3 ? 'text-signal-red' : skill.risk === 'medium' ? 'text-signal-amber' : 'text-signal-green'}`}>{skill.risk || 'low'}</div>
             </div>
             <div>
-              <div className="text-[12px] uppercase tracking-wider text-text-muted">部署主机</div>
+              <div className="text-[14px] uppercase tracking-wider text-text-muted">部署主机</div>
               <div className="mt-1 font-mono text-xs text-text">{skill.deployment_count || 0}</div>
             </div>
             <div>
-              <div className="text-[12px] uppercase tracking-wider text-text-muted">最近扫描</div>
+              <div className="text-[14px] uppercase tracking-wider text-text-muted">最近扫描</div>
               <div className="mt-1 text-xs text-text-secondary">{skill.scanned_at ? new Date(skill.scanned_at).toLocaleString('zh-CN') : '历史数据'}</div>
             </div>
             <Icon name="chevron-right" size={16} className="text-text-muted group-hover:translate-x-1 group-hover:text-accent transition-all" />

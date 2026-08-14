@@ -71,7 +71,7 @@ export function CreateRuleDialog({
             <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent to-transparent" />
             <div className="flex items-start justify-between border-b border-border px-6 py-5">
               <div>
-                <div className="mb-2 flex items-center gap-2 font-mono text-[12px] font-semibold uppercase tracking-[0.22em] text-accent">
+                <div className="mb-2 flex items-center gap-2 font-mono text-[14px] font-semibold uppercase tracking-[0.22em] text-accent">
                   <span className="h-px w-6 bg-accent" /> Custom rule
                 </div>
                 <h2 id="create-rule-title" className="text-lg font-semibold tracking-[-0.02em] text-text">新建自定义规则</h2>
@@ -175,7 +175,7 @@ export function CreateRuleDialog({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                <div className="flex items-center gap-2 text-[13px] text-text-muted">
+                <div className="flex items-center gap-2 text-[14px] text-text-muted">
                   <Icon name="shield" size={14} className="text-accent" />
                   候选 → 影子验证 → 人工确认生效
                 </div>
@@ -184,7 +184,7 @@ export function CreateRuleDialog({
                   <button
                     type="submit"
                     disabled={saving || !form.pattern.trim() || !form.reason.trim() || !form.group_id}
-                    className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-md border border-accent bg-accent px-4 py-2 text-[15px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-md border border-accent bg-accent px-4 py-2 text-[16px] font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Icon name={saving ? 'clock' : 'plus'} size={15} />
                     {saving ? '正在保存' : '保存为候选规则'}

@@ -158,9 +158,9 @@ export default function EventLedger() {
 
   return (
     <div className="flex min-h-full bg-card" data-testid="page-event-ledger">
-      <main className="min-w-0 flex-1 p-5 md:p-7">
+      <main className="min-w-0 flex-1 p-6 md:p-8">
         <PageHeader title="事件台账">
-          按时间记录自动裁决与模型观察事件；人工复核只补充审计结论，不改变已经执行的裁决事实。
+          记录自动裁决与模型观察；复核只补充审计结论，不改动已执行事实。
         </PageHeader>
         {eventsError && <QueryError message="历史事件加载失败；表格中可能只有当前浏览器收到的实时事件。" retry={() => { void refreshLedger() }} />}
 
@@ -179,26 +179,26 @@ export default function EventLedger() {
               ['pending', '待复核', totals?.pending ?? 0],
               ['resolved', '已复核', totals?.resolved ?? 0],
             ] as const).map(([id, label, count]) => (
-              <button key={id} type="button" onClick={() => setView(id)} className={`relative px-4 py-2.5 text-xs font-semibold ${view === id ? 'text-primary' : 'text-text-secondary hover:text-text'}`}>
-                {label}<span className="ml-1.5 rounded bg-bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-text-muted">{count}</span>
+              <button key={id} type="button" onClick={() => setView(id)} className={`relative px-4 py-3 text-sm font-semibold ${view === id ? 'text-primary' : 'text-text-secondary hover:text-text'}`}>
+                {label}<span className="ml-1.5 rounded bg-bg-subtle px-1.5 py-0.5 font-mono text-[13px] text-text-muted">{count}</span>
                 {view === id && <span className="absolute inset-x-3 bottom-[-1px] h-0.5 bg-primary" />}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-2 pb-2 text-xs">
+          <div className="flex items-center gap-2 pb-2 text-sm">
             <div className="relative">
-              <button type="button" onClick={() => setSyncOpen((value) => !value)} className={`flex h-8 items-center gap-2 rounded-md border bg-card px-3 ${syncError ? 'border-danger/40 text-danger' : 'border-border text-text-secondary hover:border-primary'}`} aria-expanded={syncOpen}>
+              <button type="button" onClick={() => setSyncOpen((value) => !value)} className={`flex h-9 items-center gap-2 rounded-md border bg-card px-3 ${syncError ? 'border-danger/40 text-danger' : 'border-border text-text-secondary hover:border-primary'}`} aria-expanded={syncOpen}>
                 <span className={`h-1.5 w-1.5 rounded-full ${syncError ? 'bg-danger' : 'bg-success'}`} />
-                {syncError ? '同步异常' : '实时同步正常'}<Icon name="settings" size={13} />
+                {syncError ? '同步异常' : '实时同步正常'}<Icon name="settings" size={14} />
               </button>
               {syncOpen && <SyncPanel connected={connected} protocolError={protocolError} ledgerError={eventsError} autoRefresh={autoRefresh} refreshMs={refreshMs} onAutoRefresh={setAutoRefresh} onRefreshMs={setRefreshMs} onRefresh={() => { void refreshLedger() }} />}
             </div>
-            {!inspectorOpen && <button type="button" onClick={() => setInspectorOpen(true)} className="h-8 rounded-md border border-border px-3 text-primary hover:border-primary">事件详情</button>}
+            {!inspectorOpen && <button type="button" onClick={() => setInspectorOpen(true)} className="h-9 rounded-md border border-border px-3.5 text-primary hover:border-primary">事件详情</button>}
           </div>
         </div>
 
-        <div className="mt-4 rounded-md border border-border bg-bg-subtle p-2.5">
-          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <div className="mt-4 rounded-md border border-border bg-bg-subtle p-3">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <FilterSelect label="时间范围" value={draft.time} onChange={(value) => setDraft({ ...draft, time: value })} allowAll={false} options={[[ 'all', '全部'], ['1h', '近 1 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天']]} />
             <FilterSelect label="主机组" value={draft.group} onChange={(value) => setDraft({ ...draft, group: value })} options={(ledgerData?.facets.groups || []).map((value) => [value, value])} />
             <FilterSelect label="主机" value={draft.host} onChange={(value) => setDraft({ ...draft, host: value })} options={(ledgerData?.facets.hosts || []).map((value) => [value, value])} />
@@ -206,14 +206,14 @@ export default function EventLedger() {
             <FilterSelect label="自动裁决" value={draft.decision} onChange={(value) => setDraft({ ...draft, decision: value })} options={[[ 'allow', '放行'], ['deny', '阻断']]} />
             <FilterSelect label="复核状态" value={draft.review} onChange={(value) => setDraft({ ...draft, review: value })} options={[[ 'pending', '待复核'], ['resolved', '已复核'], ['none', '无需复核']]} />
             <FilterSelect label="事件来源" value={draft.source} onChange={(value) => setDraft({ ...draft, source: value })} options={(ledgerData?.facets.sources || []).map((value) => [value, value])} />
-            <label className="col-span-2 block min-w-0"><span className="mb-1 block text-[12px] text-text-muted">关键词</span><input value={draft.query} onChange={(event) => setDraft({ ...draft, query: event.target.value })} className="h-8 w-full rounded-md border border-border bg-card px-2.5 text-xs outline-none focus:border-primary" placeholder="命令 / 工具 / 会话" /></label>
-            <div className="col-span-2 flex items-end justify-end gap-2"><button type="button" onClick={reset} className="h-8 rounded-md border border-border bg-card px-4 text-xs text-text-secondary hover:border-primary hover:text-primary">重置</button><button type="button" onClick={() => setFilters(draft)} className="h-8 rounded-md bg-primary px-4 text-xs font-medium text-white hover:bg-primary-hover">筛选</button></div>
+            <label className="col-span-2 block min-w-0"><span className="mb-1.5 block text-[13px] text-text-muted">关键词</span><input value={draft.query} onChange={(event) => setDraft({ ...draft, query: event.target.value })} className="h-10 w-full rounded-md border border-border bg-card px-2.5 text-sm outline-none focus:border-primary" placeholder="命令 / 工具 / 会话" /></label>
+            <div className="col-span-2 flex items-end justify-end gap-2"><button type="button" onClick={reset} className="h-10 rounded-md border border-border bg-card px-4 text-sm text-text-secondary hover:border-primary hover:text-primary">重置</button><button type="button" onClick={() => setFilters(draft)} className="h-10 rounded-md bg-primary px-5 text-sm font-medium text-white hover:bg-primary-hover">筛选</button></div>
           </div>
         </div>
 
         <section className="mt-4" aria-label="事件记录">
           <div className="overflow-x-auto rounded-md border border-border">
-            <table className="w-full min-w-[980px] border-collapse text-left text-[13px]">
+            <table className="w-full min-w-[980px] border-collapse text-left text-sm">
               <thead className="bg-bg-subtle text-text-secondary"><tr><Th>时间</Th><Th>严重度</Th><Th>自动裁决</Th><Th>复核状态</Th><Th>会话</Th><Th>主机</Th><Th>命令 / 工具</Th><Th>事件来源</Th></tr></thead>
               <tbody>
                 {visible.map((item) => {

@@ -26,9 +26,9 @@ export function MetricStrip({ items }: { items: Array<{ label: string; value: Re
   return (
     <div className="grid grid-cols-2 border-y border-border md:grid-cols-4">
       {items.map((item, index) => (
-        <div key={item.label} className={`px-4 py-4 ${index % 2 ? 'border-l border-border' : ''} ${index > 1 ? 'border-t border-border md:border-t-0' : ''} md:border-l md:first:border-l-0`}>
-          <div className={`font-mono text-2xl font-semibold leading-none tabular-nums ${item.tone === 'danger' ? 'text-danger' : item.tone === 'success' ? 'text-success' : 'text-text'}`}>{item.value}</div>
-          <div className="mt-2 text-[13px] text-text-muted">{item.label}</div>
+        <div key={item.label} className={`px-5 py-5 ${index % 2 ? 'border-l border-border' : ''} ${index > 1 ? 'border-t border-border md:border-t-0' : ''} md:border-l md:first:border-l-0`}>
+          <div className={`font-mono text-3xl font-semibold leading-none tabular-nums ${item.tone === 'danger' ? 'text-danger' : item.tone === 'success' ? 'text-success' : 'text-text'}`}>{item.value}</div>
+          <div className="mt-2 text-sm text-text-muted">{item.label}</div>
         </div>
       ))}
     </div>
@@ -42,25 +42,25 @@ function SessionRow({ session, active, onClick }: { session: AuditSessionSummary
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`grid w-full gap-3 px-3 py-4 text-left transition-colors md:grid-cols-[minmax(150px,1fr)_64px_90px_130px_18px] md:items-center ${active ? 'bg-primary-pale' : 'hover:bg-surface-0'}`}
+      className={`grid w-full gap-3 px-3.5 py-4 text-left transition-colors md:grid-cols-[minmax(150px,1fr)_64px_90px_130px_18px] md:items-center ${active ? 'bg-primary-pale' : 'hover:bg-surface-0'}`}
     >
       <div className="min-w-0">
         <div className="flex items-center gap-2">
           <span className={`h-2 w-2 shrink-0 rounded-full ${hasRisk ? 'bg-danger' : 'bg-success'}`} />
           <span className="truncate text-sm font-semibold text-text">{session.host_name || '未命名主机'}</span>
         </div>
-        <div className="mt-1 truncate pl-4 font-mono text-[12px] text-text-muted">{session.session_id}</div>
+        <div className="mt-1 truncate pl-4 font-mono text-[13px] text-text-muted">{session.session_id}</div>
       </div>
       <div>
-        <div className="text-[12px] text-text-muted md:hidden">调用</div>
-        <span className="font-mono text-xs text-text">{session.tool_total}</span>
+        <div className="text-[13px] text-text-muted md:hidden">调用</div>
+        <span className="font-mono text-sm text-text">{session.tool_total}</span>
       </div>
       <div>
-        <div className="text-[12px] text-text-muted md:hidden">结果</div>
-        <span className={`text-xs font-semibold ${hasRisk ? 'text-danger' : 'text-success'}`}>{hasRisk ? `${session.denied} 次阻断` : '全部放行'}</span>
+        <div className="text-[13px] text-text-muted md:hidden">结果</div>
+        <span className={`text-sm font-semibold ${hasRisk ? 'text-danger' : 'text-success'}`}>{hasRisk ? `${session.denied} 次阻断` : '全部放行'}</span>
       </div>
-      <div className="text-xs text-text-secondary">{dateTime(session.ended_at || session.started_at)}</div>
-      <Icon name="chevron-right" size={14} className={`hidden text-text-muted transition-transform md:block ${active ? 'translate-x-0.5 text-primary' : ''}`} />
+      <div className="text-sm text-text-secondary">{dateTime(session.ended_at || session.started_at)}</div>
+      <Icon name="chevron-right" size={15} className={`hidden text-text-muted transition-transform md:block ${active ? 'translate-x-0.5 text-primary' : ''}`} />
     </button>
   )
 }
@@ -74,7 +74,7 @@ function DecisionChip({ label, value, tone = 'neutral' }: { label: string; value
         ? 'border-primary/25 bg-primary-pale text-primary'
         : 'border-border bg-card text-text-secondary'
   return (
-    <span className={`inline-flex min-w-0 items-center gap-1.5 rounded border px-2 py-1 text-[12px] ${style}`}>
+    <span className={`inline-flex min-w-0 items-center gap-1.5 rounded border px-2 py-1 text-[14px] ${style}`}>
       <span className="text-current opacity-65">{label}</span>
       <strong className="truncate font-semibold">{value}</strong>
     </span>
@@ -88,18 +88,18 @@ function CallRecord({ call, index }: { call: AuditCall; index: number }) {
   return (
     <article className="border-t border-border py-4 first:border-t-0">
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-card font-mono text-[12px] text-text-muted">{index + 1}</span>
+        <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-border bg-card font-mono text-[14px] text-text-muted">{index + 1}</span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <code className="truncate text-xs font-semibold text-text">{call.tool_name}</code>
-            <span className={`rounded px-2 py-1 text-[12px] font-semibold ${denied ? 'bg-danger-light text-danger' : allowed ? 'bg-success-light text-success' : 'bg-warning-light text-warning'}`}>{actionLabel(call.final_action)}</span>
+            <span className={`rounded px-2 py-1 text-[14px] font-semibold ${denied ? 'bg-danger-light text-danger' : allowed ? 'bg-success-light text-success' : 'bg-warning-light text-warning'}`}>{actionLabel(call.final_action)}</span>
           </div>
-          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-text-muted">
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[14px] text-text-muted">
             <span>{dateTime(call.ts)}</span>
             <span title="本次调用的风险判定，不是系统阈值">风险 {SEVERITY_LABEL[severity] || severity}</span>
             {call.confidence != null && <span>置信度 {Math.round(call.confidence * 100)}%</span>}
           </div>
-          {call.args && <pre className="mt-3 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card px-3 py-2 font-mono text-[12px] leading-5 text-text-secondary">{call.args}</pre>}
+          {call.args && <pre className="mt-3 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card px-3 py-2 font-mono text-[14px] leading-5 text-text-secondary">{call.args}</pre>}
 
           <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="裁决链">
             {call.rule_hit
@@ -111,14 +111,14 @@ function CallRecord({ call, index }: { call: AuditCall; index: number }) {
             <DecisionChip label="最终" value={actionLabel(call.final_action)} tone={denied ? 'danger' : allowed ? 'success' : 'neutral'} />
           </div>
 
-          <dl className="mt-3 grid gap-2 text-[13px]">
+          <dl className="mt-3 grid gap-2 text-[14px]">
             <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">裁决方</dt><dd className="text-text-secondary">{sourceLabel(call.decided_by)}</dd></div>
             <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">裁决理由</dt><dd className="leading-5 text-text-secondary">{call.final_reason || '未记录'}</dd></div>
           </dl>
           {(call.watcher_reason || call.watcher_reasoning) && (
             <details className="mt-3">
-              <summary className="cursor-pointer text-[13px] font-medium text-primary">查看 Watcher 分析</summary>
-              <div className="mt-2 border-l-2 border-primary/20 pl-3 text-[13px] leading-5 text-text-secondary">{call.watcher_reasoning || call.watcher_reason}</div>
+              <summary className="cursor-pointer text-[14px] font-medium text-primary">查看 Watcher 分析</summary>
+              <div className="mt-2 border-l-2 border-primary/20 pl-3 text-[14px] leading-5 text-text-secondary">{call.watcher_reasoning || call.watcher_reason}</div>
             </details>
           )}
         </div>
@@ -157,7 +157,7 @@ export function SessionInspector({ sessionId, onClose }: { sessionId: string | n
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-text">{session.host_name || '会话详情'}</h2>
-            <div className="mt-1 truncate font-mono text-[12px] text-text-muted">{session.session_id}</div>
+            <div className="mt-1 truncate font-mono text-[14px] text-text-muted">{session.session_id}</div>
           </div>
           <button type="button" onClick={onClose} className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-text-muted hover:bg-card hover:text-text" aria-label="收起会话详情"><Icon name="close" size={13} /></button>
         </div>
@@ -165,30 +165,30 @@ export function SessionInspector({ sessionId, onClose }: { sessionId: string | n
 
       <div className="px-5 py-4">
         <div className="grid grid-cols-3 divide-x divide-border border-y border-border py-3 text-center">
-          <div><div className="font-mono text-lg font-semibold text-text">{session.tool_total}</div><div className="mt-1 text-[12px] text-text-muted">调用</div></div>
-          <div><div className="font-mono text-lg font-semibold text-danger">{session.denied}</div><div className="mt-1 text-[12px] text-text-muted">阻断</div></div>
-          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[12px] text-text-muted">非自动裁决</div></div>
+          <div><div className="font-mono text-lg font-semibold text-text">{session.tool_total}</div><div className="mt-1 text-[14px] text-text-muted">调用</div></div>
+          <div><div className="font-mono text-lg font-semibold text-danger">{session.denied}</div><div className="mt-1 text-[14px] text-text-muted">阻断</div></div>
+          <div><div className="font-mono text-lg font-semibold text-warning">{session.escalated}</div><div className="mt-1 text-[14px] text-text-muted">非自动裁决</div></div>
         </div>
 
-        <dl className="mt-4 grid gap-2 text-[13px]">
+        <dl className="mt-4 grid gap-2 text-[14px]">
           <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">发起人</dt><dd className="text-text-secondary">{session.agent_id || '未知用户'}</dd></div>
           <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">开始时间</dt><dd className="text-text-secondary">{dateTime(session.started_at)}</dd></div>
           <div className="grid grid-cols-[64px_1fr] gap-2"><dt className="text-text-muted">结束时间</dt><dd className="text-text-secondary">{dateTime(session.ended_at)}</dd></div>
         </dl>
 
-        <div className="mt-4 rounded-md border border-border bg-bg-subtle px-3 py-2 text-[12px] leading-5 text-text-muted">
+        <div className="mt-4 rounded-md border border-border bg-bg-subtle px-3 py-2 text-[14px] leading-5 text-text-muted">
           记录中的风险等级是该次调用的判定结果，不是全局阈值。
           {user?.role !== 'auditor' && <Link to="/system/protection" className="ml-1 font-medium text-primary hover:underline">调整自动放行上限</Link>}
         </div>
 
         {session.system_prompt && (
           <details className="mt-4 border-t border-border pt-4">
-            <summary className="cursor-pointer text-[13px] font-medium text-primary">查看系统提示词</summary>
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card p-3 font-mono text-[12px] leading-5 text-text-secondary">{session.system_prompt}</pre>
+            <summary className="cursor-pointer text-[14px] font-medium text-primary">查看系统提示词</summary>
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded border border-border bg-card p-3 font-mono text-[14px] leading-5 text-text-secondary">{session.system_prompt}</pre>
           </details>
         )}
 
-        <div className="mt-5 border-b border-border pb-2 text-[13px] font-semibold text-text">裁决记录 · {data.calls.length}</div>
+        <div className="mt-5 border-b border-border pb-2 text-[14px] font-semibold text-text">裁决记录 · {data.calls.length}</div>
         {data.calls.length
           ? data.calls.map((call, index) => <CallRecord key={call.id} call={call} index={index} />)
           : <div className="py-10 text-center text-xs text-text-muted">该会话没有工具裁决记录</div>}
@@ -231,19 +231,19 @@ export function SessionsView({ active, onChoose }: { active: string | null; onCh
 
       <div className="my-5 flex flex-wrap items-center gap-3 border-y border-border py-3">
         <label className="relative min-w-[240px] flex-1">
-          <input value={query} onChange={(event) => setQuery(event.target.value)} className="field h-9 min-h-9 text-xs" placeholder="搜索会话 ID、主机或发起人" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} className="field" placeholder="搜索会话 ID、主机或发起人" />
         </label>
-        <select value={outcome} onChange={(event) => setOutcome(event.target.value as OutcomeFilter)} className="field h-9 min-h-9 w-auto text-xs">
+        <select value={outcome} onChange={(event) => setOutcome(event.target.value as OutcomeFilter)} className="field w-auto">
           <option value="all">全部结果</option>
           <option value="blocked">包含阻断</option>
           <option value="manual">包含非自动裁决</option>
           <option value="allowed">全部放行</option>
         </select>
-        <span className="font-mono text-[13px] text-text-muted">{sessions.length} / {total}</span>
+        <span className="font-mono text-sm text-text-muted">{sessions.length} / {total}</span>
       </div>
 
       <section className="min-w-0">
-        <div className="hidden grid-cols-[minmax(150px,1fr)_64px_90px_130px_18px] gap-3 border-b border-border px-3 pb-2 text-[12px] text-text-muted md:grid">
+        <div className="hidden grid-cols-[minmax(150px,1fr)_64px_90px_130px_18px] gap-3 border-b border-border px-3.5 pb-2 text-[13px] text-text-muted md:grid">
           <span>会话 / 主机</span><span>调用</span><span>结果</span><span>最近活动</span><span />
         </div>
         <div className="divide-y divide-border border-b border-border">
@@ -261,7 +261,7 @@ export function SessionsView({ active, onChoose }: { active: string | null; onCh
 function OverviewSection({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
   return (
     <section className="border-t border-border pt-4">
-      <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-text">{title}</h2>{meta && <div className="text-[13px] text-text-muted">{meta}</div>}</div>
+      <div className="mb-4 flex items-center justify-between gap-3"><h2 className="text-sm font-semibold text-text">{title}</h2>{meta && <div className="text-[14px] text-text-muted">{meta}</div>}</div>
       {children}
     </section>
   )
@@ -318,13 +318,13 @@ export function OverviewView() {
 
         <OverviewSection title="规则命中" meta={`${unusedRules} 条规则尚未命中`}>
           <div className="space-y-3">
-            {hits.slice(0, 6).map((hit) => <div key={hit.rule_id} className="grid grid-cols-[130px_1fr_34px] items-center gap-3"><span className="truncate font-mono text-[13px] text-text-secondary">{hit.rule_id}</span><span className="h-1.5 bg-surface-2"><span className="block h-full bg-primary" style={{ width: `${(hit.count / maxHit) * 100}%` }} /></span><span className="text-right font-mono text-[13px] text-text">{hit.count}</span></div>)}
+            {hits.slice(0, 6).map((hit) => <div key={hit.rule_id} className="grid grid-cols-[130px_1fr_34px] items-center gap-3"><span className="truncate font-mono text-[14px] text-text-secondary">{hit.rule_id}</span><span className="h-1.5 bg-surface-2"><span className="block h-full bg-primary" style={{ width: `${(hit.count / maxHit) * 100}%` }} /></span><span className="text-right font-mono text-[14px] text-text">{hit.count}</span></div>)}
             {!hits.length && <div className="py-5 text-center text-xs text-text-muted">暂无规则命中</div>}
           </div>
         </OverviewSection>
 
         <OverviewSection title="24 小时裁决趋势" meta="规则 / Watcher">
-          {timeseries.length ? <><div className="flex h-28 items-end gap-1 border-b border-border">{timeseries.map((bucket) => <div key={bucket.bucket} title={`${bucket.bucket} · ${bucket.total} 次`} className="flex h-full flex-1 flex-col justify-end"><span className="block bg-primary" style={{ height: `${(bucket.by_rules / maxBucket) * 100}%` }} /><span className="block bg-border-strong" style={{ height: `${(bucket.by_watcher / maxBucket) * 100}%` }} /></div>)}</div><div className="mt-2 flex gap-4 text-[12px] text-text-muted"><span><i className="mr-1.5 inline-block h-2 w-2 bg-primary" />规则</span><span><i className="mr-1.5 inline-block h-2 w-2 bg-border-strong" />Watcher</span></div></> : <div className="py-8 text-center text-xs text-text-muted">暂无趋势数据</div>}
+          {timeseries.length ? <><div className="flex h-28 items-end gap-1 border-b border-border">{timeseries.map((bucket) => <div key={bucket.bucket} title={`${bucket.bucket} · ${bucket.total} 次`} className="flex h-full flex-1 flex-col justify-end"><span className="block bg-primary" style={{ height: `${(bucket.by_rules / maxBucket) * 100}%` }} /><span className="block bg-border-strong" style={{ height: `${(bucket.by_watcher / maxBucket) * 100}%` }} /></div>)}</div><div className="mt-2 flex gap-4 text-[14px] text-text-muted"><span><i className="mr-1.5 inline-block h-2 w-2 bg-primary" />规则</span><span><i className="mr-1.5 inline-block h-2 w-2 bg-border-strong" />Watcher</span></div></> : <div className="py-8 text-center text-xs text-text-muted">暂无趋势数据</div>}
         </OverviewSection>
 
         <OverviewSection title="监管效果" meta={evaluation?.labeled ? evaluation.labeled.corpus_version : '线上观测'}>
@@ -334,21 +334,21 @@ export function OverviewView() {
               ['良性误报率', percentage(evaluation?.labeled?.fpr)],
               ['门抢先率', percentage(evaluation?.online.gate_preempt_rate)],
               ['映射成功率', percentage(evaluation?.online.session_map_success_rate)],
-            ].map(([label, value]) => <div key={label} className="px-3 py-4"><div className="font-mono text-lg font-semibold text-text">{value}</div><div className="mt-1 text-[12px] leading-4 text-text-muted">{label}</div></div>)}
+            ].map(([label, value]) => <div key={label} className="px-3 py-4"><div className="font-mono text-lg font-semibold text-text">{value}</div><div className="mt-1 text-[14px] leading-4 text-text-muted">{label}</div></div>)}
           </div>
         </OverviewSection>
       </div>
 
       <OverviewSection title="近期阻断" meta={`${blocks.length} 条`}>
         <div className="divide-y divide-border border-y border-border">
-          {blocks.slice(0, 12).map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-xs font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-[12px] text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-xs text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-[13px] text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-[13px] text-text-muted">{dateTime(block.ts)}</span></div>)}
+          {blocks.slice(0, 12).map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-xs font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-[14px] text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-xs text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-[14px] text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-[14px] text-text-muted">{dateTime(block.ts)}</span></div>)}
           {!blocks.length && <div className="py-8 text-center text-xs text-text-muted">暂无阻断记录</div>}
         </div>
       </OverviewSection>
 
       <OverviewSection title="系统告警" meta={`${alerts.length} 条`}>
         <div className="divide-y divide-border border-y border-border">
-          {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-xs font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-xs leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-[13px] text-text-muted">{dateTime(alert.ts)}</span></div>)}
+          {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-xs font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-xs leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-[14px] text-text-muted">{dateTime(alert.ts)}</span></div>)}
           {!alerts.length && <div className="py-8 text-center text-xs text-text-muted">暂无系统告警</div>}
         </div>
       </OverviewSection>

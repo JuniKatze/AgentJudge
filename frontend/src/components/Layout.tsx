@@ -189,12 +189,12 @@ export default function Layout({ children }: { children: ReactNode }) {
         className="relative z-20 flex h-full shrink-0 flex-col border-r border-sidebar-border bg-surface-0 transition-[width] duration-200 ease-out"
         style={{ width: collapsed ? 68 : 232 }}
       >
-        <div className={`flex h-[52px] shrink-0 items-center border-b border-sidebar-border ${collapsed ? 'justify-center px-2' : 'px-3.5'}`}>
+        <div className={`flex h-14 shrink-0 items-center border-b border-sidebar-border ${collapsed ? 'justify-center px-2' : 'px-3.5'}`}>
           {collapsed ? (
             <button
               type="button"
               onClick={() => setCollapsed(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-sidebar-border bg-card text-primary transition-colors hover:border-border-strong"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-sidebar-border bg-card text-primary transition-colors hover:border-border-strong"
               aria-label="展开目录"
             >
               <img src={brandLogo} alt="" className="h-6 w-6 rounded-md object-cover" />
@@ -208,7 +208,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setCollapsed(true)}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sidebar-border bg-card text-sidebar-muted transition-colors hover:border-border-strong hover:text-primary"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-sidebar-border bg-card text-sidebar-muted transition-colors hover:border-border-strong hover:text-primary"
                 aria-label="收起目录"
               >
                 <Icon name="left" size={13} />
@@ -232,7 +232,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                   to={visibleItems[0]?.to || group.firstTo}
                   title={group.label}
                   aria-label={group.label}
-                  className={`mb-1.5 flex h-10 items-center justify-center rounded-lg border transition-colors duration-150 ${
+                  className={`mb-1.5 flex h-11 items-center justify-center rounded-lg border transition-colors duration-150 ${
                     groupActive
                       ? 'border-primary/40 bg-primary-pale text-primary'
                       : 'border-transparent text-sidebar-text hover:bg-card hover:text-text'
@@ -248,7 +248,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => toggleNavGroup(group.id)}
-                  className="flex h-7 w-full items-center px-2.5 text-[12px] font-bold tracking-[0.1em] text-sidebar-text transition-colors duration-150 hover:text-text"
+                  className="flex h-8 w-full items-center px-2.5 text-[14px] font-bold tracking-[0.1em] text-sidebar-text transition-colors duration-150 hover:text-text"
                   aria-expanded={!groupCollapsed}
                   aria-controls={`nav-group-${group.id}`}
                 >
@@ -266,7 +266,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                       <NavLink
                         key={item.to}
                         to={item.to}
-                        className={({ isActive }) => `flex h-10 items-center gap-2.5 rounded-lg border px-2.5 text-[15px] transition-colors duration-150 ${
+                        className={({ isActive }) => `flex h-11 items-center gap-2.5 rounded-lg border px-3 text-base transition-colors duration-150 ${
                           isActive
                             ? 'border-primary/40 bg-primary-pale font-semibold text-primary'
                             : 'border-transparent text-sidebar-text hover:bg-card hover:text-text'
@@ -284,19 +284,19 @@ export default function Layout({ children }: { children: ReactNode }) {
         </nav>
 
         <div className={`shrink-0 p-2.5 ${collapsed ? 'px-2' : ''}`}>
-          <div className={`flex h-10 items-center rounded-full border border-sidebar-border bg-card px-3 ${collapsed ? 'justify-center px-0' : 'justify-between'}`}>
+          <div className={`flex h-11 items-center rounded-full border border-sidebar-border bg-card px-3.5 ${collapsed ? 'justify-center px-0' : 'justify-between'}`}>
             <div className="flex min-w-0 items-center gap-2">
               <span className={`h-2 w-2 shrink-0 rounded-full ${connected ? 'bg-success' : 'bg-danger'}`} />
-              {!collapsed && <span className="truncate text-[13px] text-sidebar-text">{protocolError ? '实时消息协议异常' : connected ? '实时通道已连接' : '实时通道断开'}</span>}
+              {!collapsed && <span className="truncate text-sm text-sidebar-text">{protocolError ? '实时消息协议异常' : connected ? '实时通道已连接' : '实时通道断开'}</span>}
             </div>
-            {!collapsed && <span className="text-[12px] font-semibold tracking-[0.08em] text-sidebar-muted">{protocolError ? 'ERROR' : connected ? 'OPEN' : 'CLOSED'}</span>}
+            {!collapsed && <span className="text-[14px] font-semibold tracking-[0.08em] text-sidebar-muted">{protocolError ? 'ERROR' : connected ? 'OPEN' : 'CLOSED'}</span>}
           </div>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col bg-bg">
-        <header className="relative z-20 flex h-[52px] shrink-0 items-center justify-between border-b border-border bg-card px-5 md:px-6">
-          <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pr-5 text-[15px]" aria-label="面包屑">
+        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between border-b border-border bg-card px-5 md:px-7">
+          <nav className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden pr-5 text-base" aria-label="面包屑">
             {bc.map((item, index) => (
               <div key={`${item.label}-${index}`} className={`flex min-w-0 items-center gap-2 ${index === bc.length - 1 ? 'flex-1' : 'shrink-0'}`}>
                 {index > 0 && <span className="shrink-0 text-text-muted">/</span>}
@@ -310,20 +310,20 @@ export default function Layout({ children }: { children: ReactNode }) {
           </nav>
           <div className="flex shrink-0 items-center gap-4">
             <div className="relative">
-              <button type="button" onClick={() => { setNoticeOpen((value) => !value); setAccountOpen(false) }} className="relative flex h-8 w-8 items-center justify-center rounded-full text-text-secondary hover:bg-bg-subtle hover:text-primary" aria-label="通知" aria-expanded={noticeOpen}>
+              <button type="button" onClick={() => { setNoticeOpen((value) => !value); setAccountOpen(false) }} className="relative flex h-9 w-9 items-center justify-center rounded-full text-text-secondary hover:bg-bg-subtle hover:text-primary" aria-label="通知" aria-expanded={noticeOpen}>
                 <Icon name="bell" size={17} />
               </button>
-              {noticeOpen && <div className="absolute right-0 top-10 w-64 rounded-md border border-border bg-card p-4 text-xs text-text-secondary shadow-lg"><div className="font-semibold text-text">通知</div><div className="mt-4 text-center text-text-muted">暂无未读通知</div></div>}
+              {noticeOpen && <div className="absolute right-0 top-11 w-64 rounded-md border border-border bg-card p-4 text-sm text-text-secondary shadow-lg"><div className="font-semibold text-text">通知</div><div className="mt-4 text-center text-text-muted">暂无未读通知</div></div>}
             </div>
             <div className="relative">
-              <button type="button" onClick={() => { setAccountOpen((value) => !value); setNoticeOpen(false) }} className="flex items-center gap-2 text-[15px] text-text-secondary" aria-label="管理员菜单" aria-expanded={accountOpen}>
+              <button type="button" onClick={() => { setAccountOpen((value) => !value); setNoticeOpen(false) }} className="flex items-center gap-2 text-base text-text-secondary" aria-label="管理员菜单" aria-expanded={accountOpen}>
                 {user?.hasAvatar
                   ? <img src={adminAvatarUrl(user)} alt="" className="h-7 w-7 rounded-full border border-border object-cover" />
-                  : <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-semibold text-white">{initial}</span>}
+                  : <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-sm font-semibold text-white">{initial}</span>}
                 <span className="hidden max-w-32 truncate sm:inline">{user?.username || 'admin'}</span>
                 <Icon name="chevron-down" size={11} />
               </button>
-              {accountOpen && <div className="absolute right-0 top-10 w-52 rounded-md border border-border bg-card p-2 text-xs shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[12px] text-text-muted">{user?.role === 'auditor' ? '安全审计员' : '管理员'}</div></div>{canAdmin && <NavLink to="/system/users" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与权限</NavLink>}<button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
+              {accountOpen && <div className="absolute right-0 top-11 w-56 rounded-md border border-border bg-card p-2 text-sm shadow-lg"><div className="border-b border-border px-2 py-2"><div className="truncate font-semibold text-text">{user?.username || 'admin'}</div><div className="mt-0.5 truncate text-[14px] text-text-muted">{user?.role === 'auditor' ? '安全审计员' : '管理员'}</div></div>{canAdmin && <NavLink to="/system/users" onClick={() => setAccountOpen(false)} className="mt-1 flex items-center gap-2 rounded px-2 py-2 text-text-secondary hover:bg-primary-pale hover:text-primary"><Icon name="settings" size={13} />账户与权限</NavLink>}<button type="button" disabled={signingOut} onClick={() => void signOut()} className="mt-0.5 flex w-full items-center gap-2 rounded px-2 py-2 text-left text-text-secondary hover:bg-danger-light hover:text-danger disabled:opacity-50"><Icon name="disconnect" size={13} />{signingOut ? '正在退出…' : '退出系统'}</button></div>}
             </div>
           </div>
         </header>

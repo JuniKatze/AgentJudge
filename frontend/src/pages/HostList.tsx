@@ -147,7 +147,7 @@ export default function HostList() {
  }
 
  return (
-  <div className="min-h-full p-5 md:p-7" data-testid="page-hosts">
+  <div className="min-h-full p-6 md:p-8" data-testid="page-hosts">
    <PageHeader title="主机">
     注册和管理接入 AgentJudge 的主机。
    </PageHeader>
