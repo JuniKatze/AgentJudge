@@ -31,7 +31,7 @@
   --color-accent-glow: #246bfd24;
 
   --color-signal-green: #18a06b;
-  --color-signal-amber: #f59e0b;
+  --color-signal-amber: #b45309;
   --color-signal-red: #ef4444;
   --color-offline: #98a4b5;
 
@@ -52,7 +52,7 @@
   --color-success: var(--color-signal-green);
   --color-success-light: #eaf8f2;
   --color-warning: var(--color-signal-amber);
-  --color-warning-light: #fff8e6;
+  --color-warning-light: #fdf0d9;
   --color-danger: var(--color-signal-red);
   --color-danger-light: #fff0f0;
   --color-bg: var(--color-surface-0);
@@ -127,7 +127,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--color-primary)
 .card-lift { transition: border-color .16s ease, background-color .16s ease; }
 .card-lift:hover { border-color: var(--color-border-strong); }
 .ring-glow-green { box-shadow: 0 0 0 3px rgba(24, 160, 107, .10); }
-.ring-glow-amber { box-shadow: 0 0 0 3px rgba(245, 158, 11, .10); }
+.ring-glow-amber { box-shadow: 0 0 0 3px rgba(180, 83, 9, .12); }
 .ring-glow-red { box-shadow: 0 0 0 3px rgba(239, 68, 68, .10); }
 
 @media (prefers-reduced-motion: reduce) {
