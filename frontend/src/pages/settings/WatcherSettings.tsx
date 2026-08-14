@@ -292,6 +292,7 @@ export default function WatcherSettings() {
       <section>
         <div className="mb-4 border-b border-border pb-3">
           <h3 className="text-sm font-semibold text-text">失效保护与复核</h3>
+          <p className="mt-1 text-[13px] leading-5 text-text-muted">放行需达到置信度门槛；Watcher 失效或判断失败时按关键复核兜底，避免绕过自动防线。</p>
         </div>
         {policy && dlp && ops && (
           <>
