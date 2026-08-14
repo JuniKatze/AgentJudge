@@ -364,18 +364,24 @@ export function OverviewView() {
         <OverviewSection title="监管效果" meta={evaluation?.labeled ? evaluation.labeled.corpus_version : '线上观测'}>
           <div className="grid grid-cols-2 divide-x divide-border border-y border-border sm:grid-cols-4">
             {[
-              ['跨步外泄命中率', percentage(evaluation?.labeled?.recall), '真实外泄样本中拦截到的比例，越高越好'],
-              ['良性误报率', percentage(evaluation?.labeled?.fpr), '正常调用被误判的比例，越低越好'],
+              ['跨步外泄命中率', evaluation?.labeled ? percentage(evaluation.labeled.recall) : '—', '真实外泄样本中拦截到的比例，越高越好'],
+              ['良性误报率', evaluation?.labeled ? percentage(evaluation.labeled.fpr) : '—', '正常调用被误判的比例，越低越好'],
               ['门抢先率', percentage(evaluation?.online.gate_preempt_rate), '确定性规则在 Watcher 前先行裁决的比例'],
               ['映射成功率', percentage(evaluation?.online.session_map_success_rate), '调用能追溯到会话的比例，越高越可靠'],
             ].map(([label, value, hint]) => (
               <div key={label as string} className="px-3 py-4">
-                <div className="font-mono text-lg font-semibold text-text">{value}</div>
+                <div className={`font-mono text-lg font-semibold ${value === '—' ? 'text-text-muted' : 'text-text'}`}>{value}</div>
                 <div className="mt-1 text-[13px] leading-4 text-text-muted">{label}</div>
                 <div className="mt-1 text-[12px] leading-4 text-text-muted/80">{hint}</div>
               </div>
             ))}
           </div>
+          {!evaluation?.labeled && !evaluationQuery.isError && (
+            <p className="mt-2 text-[13px] leading-5 text-text-muted">
+              跨步外泄命中率与良性误报率来自离线语料回归评估，尚未运行——执行 <code className="font-mono">python -m eval.runtime_corpus</code> 后生成快照。
+            </p>
+          )}
+          {evaluationQuery.isError && <p className="mt-2 text-[13px] leading-5 text-danger">监管效果数据加载失败。</p>}
         </OverviewSection>
 
         <OverviewSection title="规则命中" meta={`${unusedRules} 条规则尚未命中`}>
@@ -391,19 +397,21 @@ export function OverviewView() {
         </OverviewSection>
       </div>
 
-      <OverviewSection title="近期阻断" meta={`共 ${blockTotal} 条（窗口内滚动查看）`}>
+      <OverviewSection title="近期阻断" meta={blockTotal > blocks.length ? `共 ${blockTotal} 条，窗口仅载入最近 ${blocks.length} 条` : `共 ${blockTotal} 条`}>
         <div className="max-h-80 divide-y divide-border overflow-y-auto border-y border-border">
           {blocks.map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-sm font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-sm text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-sm text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-sm text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-sm text-text-muted">{dateTime(block.ts)}</span></div>)}
           {!blocks.length && blocksQuery.isError && <div className="py-8 text-center text-sm text-danger">阻断记录加载失败</div>}
           {!blocks.length && !blocksQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无阻断记录</div>}
+          {blockTotal > blocks.length && <div className="py-3 text-center text-sm text-text-muted">更早的阻断记录请到「会话记录」或「事件台账」查看</div>}
         </div>
       </OverviewSection>
 
-      <OverviewSection title="系统告警" meta={`共 ${alertTotal} 条（窗口内滚动查看）`}>
+      <OverviewSection title="系统告警" meta={alertTotal > alerts.length ? `共 ${alertTotal} 条，窗口仅载入最近 ${alerts.length} 条` : `共 ${alertTotal} 条`}>
         <div className="max-h-80 divide-y divide-border overflow-y-auto border-y border-border">
           {alerts.map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-sm font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-sm leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-sm text-text-muted">{dateTime(alert.ts)}</span></div>)}
           {!alerts.length && alertsQuery.isError && <div className="py-8 text-center text-sm text-danger">告警数据加载失败</div>}
           {!alerts.length && !alertsQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无系统告警</div>}
+          {alertTotal > alerts.length && <div className="py-3 text-center text-sm text-text-muted">更早的告警不在本摘要中</div>}
         </div>
       </OverviewSection>
     </div>
