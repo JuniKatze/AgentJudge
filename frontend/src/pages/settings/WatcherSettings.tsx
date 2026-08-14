@@ -122,13 +122,14 @@ export default function WatcherSettings() {
           retry={() => { void refetchConfig(); void refetchProviders() }}
         />
       )}
-      <section>
-        <div className="mb-4 border-b border-border pb-3">
-          <h3 className="text-sm font-semibold text-text">基础防护</h3>
-          <p className="mt-1 text-xs leading-5 text-text-muted">规则与 Skill 契约先做确定性检查；只有需要理解上下文时才交给 Watcher。Watcher 不可用或判断失败时，系统默认拒绝并进入复核。</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-2">
-          <Field label="Watcher 模型">
+      <div className="grid gap-8 lg:grid-cols-2">
+        <section>
+          <div className="mb-4 border-b border-border pb-3">
+            <h3 className="text-sm font-semibold text-text">基础防护</h3>
+            <p className="mt-1 text-xs leading-5 text-text-muted">规则与 Skill 契约先做确定性检查；只有需要理解上下文时才交给 Watcher。Watcher 不可用或判断失败时，系统默认拒绝并进入复核。</p>
+          </div>
+          <div className="grid gap-4">
+            <Field label="Watcher 模型">
             <div className="relative" onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setModelOpen(false)
             }}>
@@ -289,16 +290,18 @@ export default function WatcherSettings() {
       </section>
 
       <section>
-        <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">失效保护与复核</h3>
+        <div className="mb-4 border-b border-border pb-3">
+          <h3 className="text-sm font-semibold text-text">失效保护与复核</h3>
+        </div>
         {policy && dlp && ops && (
           <>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-4">
               <Field label="最低自动放行置信度">
                 <input type="number" min={0} max={1} step={0.05} value={policy.minAllowConfidence} onChange={(event) => setPolicy({ ...policy, minAllowConfidence: Number(event.target.value) })} className="field" />
                 <p className="mt-1 text-[12px] leading-4 text-text-muted">低于门槛的放行建议会被安全阻断；Watcher 失效固定按 critical 复核，无需单独配置。</p>
               </Field>
             </div>
-            <div className="mt-6">
+            <div className="mt-4">
               <div className="mb-4 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
                 <div><div className="text-xs font-medium text-text">会话连续性参考</div><div className="mt-0.5 text-[13px] text-text-muted">相同操作曾被允许时，仅把这一事实交给 Watcher 参考；每次调用仍独立研判。</div></div>
                 <button type="button" role="switch" aria-checked={ops.sessionAllow === true} onClick={() => setOps({ ...ops, sessionAllow: !(ops.sessionAllow === true) })} className={`relative h-5 w-9 rounded-full transition-colors ${ops.sessionAllow === true ? 'bg-primary' : 'bg-border-strong'}`}>
@@ -309,6 +312,7 @@ export default function WatcherSettings() {
           </>
         )}
       </section>
+      </div>
 
       <div className="flex items-center border-t border-border pt-5">
         <Btn variant="solid" onClick={save} disabled={watcher.enabled && !watcher.provider_id}>保存防护设置</Btn>
