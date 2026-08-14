@@ -64,6 +64,10 @@ export type AlertListView = {
      * Alerts
      */
     alerts: Array<AlertRow>;
+    /**
+     * Total
+     */
+    total?: number;
     [key: string]: unknown;
 };
 
@@ -377,6 +381,10 @@ export type BlockListView = {
      * Blocks
      */
     blocks: Array<BlockRow>;
+    /**
+     * Total
+     */
+    total?: number;
     [key: string]: unknown;
 };
 

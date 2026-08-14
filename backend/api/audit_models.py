@@ -236,6 +236,7 @@ class AlertRow(_Tolerant):
 
 class AlertListView(_Tolerant):
     alerts: list[AlertRow]
+    total: int = 0
 
 
 class RuleHitRow(_Tolerant):
@@ -283,6 +284,7 @@ class BlockRow(_Tolerant):
 
 class BlockListView(_Tolerant):
     blocks: list[BlockRow]
+    total: int = 0
 
 
 # ── eval / retention ─────────────────────────────────────────────────────────

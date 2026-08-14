@@ -18,10 +18,8 @@ import type {
   SessionListView,
   SessionDetailView,
   BlockListView,
-  BlockRow,
   EvalView,
   AlertListView,
-  AlertRow,
   RuleHitListView,
   RuleHitRow,
   TimeSeriesView,
@@ -337,9 +335,9 @@ export function getAuditSession(id: string): Promise<SessionDetailView> {
   return request(`/api/audit/sessions/${encodeURIComponent(id)}`)
 }
 
-export function getAuditBlocks(limit = 50, hostId?: string): Promise<BlockRow[]> {
+export function getAuditBlocks(limit = 50, hostId?: string): Promise<BlockListView> {
   const qs = hostId ? `?limit=${limit}&host_id=${encodeURIComponent(hostId)}` : `?limit=${limit}`
-  return request<BlockListView>(`/api/audit/blocks${qs}`).then(r => r.blocks)
+  return request<BlockListView>(`/api/audit/blocks${qs}`)
 }
 
 // ── Audit Stats / Eval ──
@@ -349,9 +347,9 @@ export function getEval(hostId?: string): Promise<EvalView> {
   return request(`/api/audit/eval${qs}`)
 }
 
-export function getAlerts(hostId?: string): Promise<AlertRow[]> {
+export function getAlerts(hostId?: string): Promise<AlertListView> {
   const qs = hostId ? `?host_id=${encodeURIComponent(hostId)}` : ''
-  return request<AlertListView>(`/api/alerts${qs}`).then(r => r.alerts)
+  return request<AlertListView>(`/api/alerts${qs}`)
 }
 
 export function getRuleHits(hostId?: string): Promise<RuleHitRow[]> {

@@ -203,12 +203,21 @@ class AuditRuntimeQueriesMixin:
             "gate_latency_p95_ms": _percentile(lats, 0.95),
         }
 
-    async def alerts(self, limit: int = 100, host_id: str | None = None) -> list[dict]:
-        """Return recent non-blocking alerts, newest first."""
+    async def alerts(self, limit: int = 100, host_id: str | None = None) -> dict:
+        """Return recent non-blocking alerts, newest first, plus the true total.
+
+        ``total`` is the whole-set count (ignoring ``limit``), so dashboards can
+        distinguish "we capped the list" from "there really are N alerts".
+        """
+        limit = max(1, min(int(limit), 500))
         pool = await get_pool()
         async with pool.acquire() as conn:
             if host_id:
                 rows = await conn.fetch(Q.Q_ALERTS_BY_HOST, host_id, limit)
+                total = await conn.fetchval(
+                    "SELECT COUNT(*) FROM alerts WHERE host_id = $1", host_id,
+                )
             else:
                 rows = await conn.fetch(Q.Q_ALERTS_ALL, limit)
-        return [dict(r) for r in rows]
+                total = await conn.fetchval("SELECT COUNT(*) FROM alerts")
+        return {"alerts": [dict(r) for r in rows], "total": int(total or 0)}

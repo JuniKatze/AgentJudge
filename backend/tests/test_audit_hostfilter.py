@@ -47,6 +47,6 @@ async def test_alerts_filtered_by_host():
     await s.note_alert("sess", "A", "hostA", "src", "kind", "detail A", "2026-06-26T10:00:00Z")
     await s.note_alert("sess", "B", "hostB", "src", "kind", "detail B", "2026-06-26T10:00:00Z")
     all_alerts = await s.alerts()
-    assert len(all_alerts) == 2
+    assert all_alerts["total"] == 2 and len(all_alerts["alerts"]) == 2
     alerts_a = await s.alerts(host_id="A")
-    assert len(alerts_a) == 1 and alerts_a[0]["host_id"] == "A"
+    assert alerts_a["total"] == 1 and len(alerts_a["alerts"]) == 1 and alerts_a["alerts"][0]["host_id"] == "A"

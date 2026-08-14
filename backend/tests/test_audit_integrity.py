@@ -317,5 +317,7 @@ async def test_timeseries_buckets():
 async def test_alert_recording():
     s = await _mk()
     await s.note_alert("sess", "h", "host", "llm_input", "hidden_ascii", "ignore rules", "2026-06-26T10:00:00Z")
-    rows = await s.alerts()
+    result = await s.alerts()
+    rows = result["alerts"]
+    assert result["total"] == 1
     assert len(rows) == 1 and rows[0]["kind"] == "hidden_ascii" and rows[0]["detail"] == "ignore rules"

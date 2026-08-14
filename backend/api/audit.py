@@ -164,7 +164,7 @@ class AuditBoundary:
         return await self._state.audit.stats(host_id)
 
     async def alerts(self, host_id: str | None = None):
-        return {"alerts": await self._state.audit.alerts(host_id=host_id)}
+        return await self._state.audit.alerts(host_id=host_id)
 
     async def rule_hits(self, host_id: str | None = None):
         return {"hits": await self._state.audit.rule_hits(host_id)}
@@ -204,7 +204,7 @@ class AuditBoundary:
         return {**result, "days": days, "cutoff": cutoff.isoformat()}
 
     async def audit_blocks(self, limit: int = 50, host_id: str | None = None):
-        return {"blocks": await self._state.audit.recent_blocks(limit, host_id)}
+        return await self._state.audit.recent_blocks(limit, host_id)
 
     def register(self, app: FastAPI, require_auth, require_admin, require_auditor) -> None:
         router = APIRouter(dependencies=[Depends(require_auth)])

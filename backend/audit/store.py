@@ -1138,16 +1138,23 @@ class AuditStore(AuditRuntimeQueriesMixin):
         )
         return {"session": session, "calls": calls}
 
-    async def recent_blocks(self, limit: int = 50, host_id: str | None = None) -> list[dict]:
-        """Most recently blocked/escalated tool calls (newest first)."""
+    async def recent_blocks(self, limit: int = 50, host_id: str | None = None) -> dict:
+        """Most recently blocked/escalated tool calls (newest first), with true total."""
         limit = max(1, min(500, limit))
         pool = await get_pool()
         async with pool.acquire() as conn:
             if host_id:
                 rows = await conn.fetch(Q.Q_RECENT_BLOCKS_BY_HOST, host_id, limit)
+                total = await conn.fetchval(
+                    "SELECT COUNT(*) FROM tool_calls "
+                    "WHERE final_action != 'allow' AND host_id = $1", host_id,
+                )
             else:
                 rows = await conn.fetch(Q.Q_RECENT_BLOCKS, limit)
-        return [dict(r) for r in rows]
+                total = await conn.fetchval(
+                    "SELECT COUNT(*) FROM tool_calls WHERE final_action != 'allow'",
+                )
+        return {"blocks": [dict(r) for r in rows], "total": int(total or 0)}
 
     async def stats(self, host_id: str | None = None) -> dict:
         """Aggregate metrics for the cluster dashboard."""
