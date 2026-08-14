@@ -43,7 +43,6 @@ export default function WatcherSettings() {
   const [notice, setNotice] = useState<{ text: string; error: boolean }>({ text: '', error: false })
   const [modelOpen, setModelOpen] = useState(false)
   const [fallbackInput, setFallbackInput] = useState('')
-  const [advancedOpen, setAdvancedOpen] = useState(false)
   const watcherLimits = data?.watcherLimits
   const concurrencyLimits = watcherLimits?.concurrency
   const providers: ModelProvider[] = providerData?.providers || []
@@ -214,7 +213,6 @@ export default function WatcherSettings() {
               <p className="mt-1 text-[12px] leading-4 text-text-muted">识别跨工具、跨步骤的数据读取与外发风险，独立于 Watcher 模型运行。</p>
             </Field>
           )}
-          {advancedOpen && <>
             <Field label="备用模型（降级顺序，最多 5 个）">
             <div className="space-y-2">
               {(watcher.fallback_models || []).length ? (
@@ -276,7 +274,6 @@ export default function WatcherSettings() {
             <Field label="并发数">
               <input type="number" min={concurrencyLimits?.min ?? 1} max={concurrencyLimits?.max ?? 20} value={watcher.concurrency} onChange={(event) => setWatcherField('concurrency', Number(event.target.value))} className="field" />
             </Field>
-          </>}
         </div>
         <div className="mt-5 flex min-h-[46px] items-center justify-between rounded-md border border-border bg-card px-3.5">
           <div><div className="text-xs font-medium text-text">启用 Watcher</div><div className="mt-0.5 text-[13px] text-text-muted">{watcher.enabled ? '语义研判已启用' : '语义研判已停用'}</div></div>
@@ -291,12 +288,7 @@ export default function WatcherSettings() {
         )}
       </section>
 
-      <button type="button" onClick={() => setAdvancedOpen((current) => !current)} aria-expanded={advancedOpen} className="flex w-full items-center justify-between border-y border-border py-3 text-left text-xs font-semibold text-text-secondary transition-colors hover:text-primary">
-          <span><span className="text-text">高级设置</span><span className="ml-2 font-normal text-text-muted">低置信度处理与会话连续性</span></span>
-        <Icon name="chevron-down" size={14} className={`transition-transform ${advancedOpen ? 'rotate-180' : ''}`} />
-      </button>
-
-      {advancedOpen && <section>
+      <section>
         <h3 className="mb-4 border-b border-border pb-3 text-sm font-semibold text-text">失效保护与复核</h3>
         {policy && dlp && ops && (
           <>
@@ -316,7 +308,7 @@ export default function WatcherSettings() {
             </div>
           </>
         )}
-      </section>}
+      </section>
 
       <div className="flex items-center border-t border-border pt-5">
         <Btn variant="solid" onClick={save} disabled={watcher.enabled && !watcher.provider_id}>保存防护设置</Btn>
