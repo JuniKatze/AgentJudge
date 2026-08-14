@@ -30,9 +30,9 @@ export default function Audit() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <PageHeader title="会话审计">查找历史会话，还原每次工具调用的完整裁决。</PageHeader>
           <div className="flex shrink-0 items-center gap-2 pb-1.5">
-            <button type="button" onClick={() => void queryClient.invalidateQueries()} className="h-10 rounded-md border border-border bg-card px-3.5 text-sm text-primary transition-colors hover:border-primary">刷新数据</button>
-            <a href={auditExportUrl('json', '24h')} download className="h-10 rounded-md border border-border bg-card px-3.5 text-sm text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 JSON</a>
-            <a href={auditExportUrl('html', '24h')} download className="h-10 rounded-md border border-border bg-card px-3.5 text-sm text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 HTML 报告</a>
+            <button type="button" onClick={() => void queryClient.invalidateQueries()} className="inline-flex h-10 items-center justify-center rounded-md border border-border bg-card px-3.5 text-sm text-primary transition-colors hover:border-primary">刷新数据</button>
+            <a href={auditExportUrl('json', '24h')} download className="inline-flex h-10 items-center justify-center rounded-md border border-border bg-card px-3.5 text-sm text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 JSON</a>
+            <a href={auditExportUrl('html', '24h')} download className="inline-flex h-10 items-center justify-center rounded-md border border-border bg-card px-3.5 text-sm text-text-secondary transition-colors hover:border-accent hover:text-accent">导出 HTML 报告</a>
           </div>
         </div>
 
