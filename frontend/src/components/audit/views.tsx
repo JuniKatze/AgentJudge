@@ -292,9 +292,50 @@ export function OverviewView() {
   const unusedRules = allRules.filter((rule) => !fired.has(rule.id)).length
   const percentage = (value?: number | null) => value == null ? '—' : `${Math.round(value * 100)}%`
 
+  // ── 关键信号（审计摘要：一屏先给结论） ────────────────────────────────
+  const integrityOk = integrity?.ok === true
+  const integrityTone = integrity == null ? 'neutral' : integrityOk ? (integrity.externalAnchored ? 'success' : 'warning') : 'danger'
+  const integrityText = integrity
+    ? integrityOk
+      ? integrity.externalAnchored ? '校验通过，外部锚点已确认' : '链内校验通过，未配置外部锚点'
+      : '检测到完整性异常'
+    : integrityQuery.isError ? '完整性校验加载失败' : '正在校验'
+  const blocked24h = timeseries.reduce((sum, bucket) => sum + (bucket.denied || 0), 0)
+  const alertCount = alerts.length
+  const alertTone = alertCount > 0 ? 'danger' : 'success'
+  const alertText = alertCount > 0 ? `${alertCount} 条未处理告警` : '无系统告警'
+  const blockedTone = blocked24h > 0 ? 'warning' : 'success'
+  const blockedText = blocked24h > 0 ? `近 24 小时阻断 ${blocked24h} 次` : '近 24 小时无阻断'
+
+  const signal = (tone: string, dot: string, title: string, text: string) => (
+    <div className={`flex items-start gap-3 rounded-lg border px-4 py-3 ${tone}`}>
+      <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${dot}`} />
+      <div className="min-w-0">
+        <div className="text-sm font-semibold text-text">{title}</div>
+        <div className="mt-0.5 text-[13px] leading-5 text-text-muted">{text}</div>
+      </div>
+    </div>
+  )
+
+  const integritySignal = integrityTone === 'neutral'
+    ? signal('border-border bg-bg-subtle', 'bg-border-strong', '审计链完整性', integrityText)
+    : signal(
+      integrityOk ? (integrity?.externalAnchored ? 'border-success/25 bg-success-light' : 'border-warning/25 bg-warning-light') : 'border-danger/25 bg-danger-light',
+      integrityTone === 'success' ? 'bg-success' : integrityTone === 'warning' ? 'bg-warning' : 'bg-danger',
+      '审计链完整性',
+      integrityText,
+    )
+
   return (
     <div className="space-y-7">
-      {failed > 0 && <div role="alert" className="border border-danger/25 bg-danger-light px-4 py-3 text-xs text-danger">审计概览有 {failed} 组数据加载失败；其他已加载内容仍可查看，请点击页面右上角“刷新数据”重试。</div>}
+      {failed > 0 && <div role="alert" className="border border-danger/25 bg-danger-light px-4 py-3 text-sm text-danger">审计概览有 {failed} 组数据加载失败；其他已加载内容仍可查看，请点击页面右上角“刷新数据”重试。</div>}
+
+      <div className="grid gap-3 md:grid-cols-3">
+        {integritySignal}
+        {signal(alertTone === 'danger' ? 'border-danger/25 bg-danger-light' : 'border-success/25 bg-success-light', alertTone === 'danger' ? 'bg-danger' : 'bg-success', '系统告警', alertText)}
+        {signal(blockedTone === 'warning' ? 'border-warning/25 bg-warning-light' : 'border-success/25 bg-success-light', blockedTone === 'warning' ? 'bg-warning' : 'bg-success', '阻断情况', blockedText)}
+      </div>
+
       <MetricStrip items={[
         { label: '工具调用', value: stats?.total ?? '—' },
         { label: '已阻断', value: stats?.denied ?? '—', tone: 'danger' },
@@ -310,46 +351,56 @@ export function OverviewView() {
               <div className={`text-sm font-semibold ${integrity?.ok ? integrity.externalAnchored ? 'text-success' : 'text-signal-amber' : 'text-danger'}`}>
                 {integrity?.ok ? integrity.externalAnchored ? '审计链与外部锚点校验通过' : '链内校验通过，未配置外部锚点' : integrity ? '检测到完整性异常' : '正在校验'}
               </div>
-              {integrity?.ok && !integrity.externalAnchored && <div className="mt-1 text-xs leading-5 text-signal-amber">当前可发现链内篡改，但不能独立证明整段会话或整库未被删除。</div>}
-              {integrity?.reason && <div className="mt-1 text-xs leading-5 text-danger">{integrity.reason}</div>}
+              {integrity?.ok && !integrity.externalAnchored && <div className="mt-1 text-[13px] leading-5 text-signal-amber">当前可发现链内篡改，但不能独立证明整段会话或整库未被删除。</div>}
+              {integrity?.reason && <div className="mt-1 text-[13px] leading-5 text-danger">{integrity.reason}</div>}
+              {integrityQuery.isError && <div className="mt-1 text-[13px] leading-5 text-danger">完整性校验加载失败。</div>}
             </div>
           </div>
-        </OverviewSection>
-
-        <OverviewSection title="规则命中" meta={`${unusedRules} 条规则尚未命中`}>
-          <div className="space-y-3">
-            {hits.slice(0, 6).map((hit) => <div key={hit.rule_id} className="grid grid-cols-[130px_1fr_34px] items-center gap-3"><span className="truncate font-mono text-[14px] text-text-secondary">{hit.rule_id}</span><span className="h-1.5 bg-surface-2"><span className="block h-full bg-primary" style={{ width: `${(hit.count / maxHit) * 100}%` }} /></span><span className="text-right font-mono text-[14px] text-text">{hit.count}</span></div>)}
-            {!hits.length && <div className="py-5 text-center text-xs text-text-muted">暂无规则命中</div>}
-          </div>
-        </OverviewSection>
-
-        <OverviewSection title="24 小时裁决趋势" meta="规则 / Watcher">
-          {timeseries.length ? <><div className="flex h-28 items-end gap-1 border-b border-border">{timeseries.map((bucket) => <div key={bucket.bucket} title={`${bucket.bucket} · ${bucket.total} 次`} className="flex h-full flex-1 flex-col justify-end"><span className="block bg-primary" style={{ height: `${(bucket.by_rules / maxBucket) * 100}%` }} /><span className="block bg-border-strong" style={{ height: `${(bucket.by_watcher / maxBucket) * 100}%` }} /></div>)}</div><div className="mt-2 flex gap-4 text-[14px] text-text-muted"><span><i className="mr-1.5 inline-block h-2 w-2 bg-primary" />规则</span><span><i className="mr-1.5 inline-block h-2 w-2 bg-border-strong" />Watcher</span></div></> : <div className="py-8 text-center text-xs text-text-muted">暂无趋势数据</div>}
         </OverviewSection>
 
         <OverviewSection title="监管效果" meta={evaluation?.labeled ? evaluation.labeled.corpus_version : '线上观测'}>
           <div className="grid grid-cols-2 divide-x divide-border border-y border-border sm:grid-cols-4">
             {[
-              ['跨步外泄命中率', percentage(evaluation?.labeled?.recall)],
-              ['良性误报率', percentage(evaluation?.labeled?.fpr)],
-              ['门抢先率', percentage(evaluation?.online.gate_preempt_rate)],
-              ['映射成功率', percentage(evaluation?.online.session_map_success_rate)],
-            ].map(([label, value]) => <div key={label} className="px-3 py-4"><div className="font-mono text-lg font-semibold text-text">{value}</div><div className="mt-1 text-[14px] leading-4 text-text-muted">{label}</div></div>)}
+              ['跨步外泄命中率', percentage(evaluation?.labeled?.recall), '真实外泄样本中拦截到的比例，越高越好'],
+              ['良性误报率', percentage(evaluation?.labeled?.fpr), '正常调用被误判的比例，越低越好'],
+              ['门抢先率', percentage(evaluation?.online.gate_preempt_rate), '确定性规则在 Watcher 前先行裁决的比例'],
+              ['映射成功率', percentage(evaluation?.online.session_map_success_rate), '调用能追溯到会话的比例，越高越可靠'],
+            ].map(([label, value, hint]) => (
+              <div key={label as string} className="px-3 py-4">
+                <div className="font-mono text-lg font-semibold text-text">{value}</div>
+                <div className="mt-1 text-[13px] leading-4 text-text-muted">{label}</div>
+                <div className="mt-1 text-[12px] leading-4 text-text-muted/80">{hint}</div>
+              </div>
+            ))}
           </div>
+        </OverviewSection>
+
+        <OverviewSection title="规则命中" meta={`${unusedRules} 条规则尚未命中`}>
+          <div className="space-y-3">
+            {hits.slice(0, 6).map((hit) => <div key={hit.rule_id} className="grid grid-cols-[130px_1fr_34px] items-center gap-3"><span className="truncate font-mono text-sm text-text-secondary">{hit.rule_id}</span><span className="h-1.5 bg-surface-2"><span className="block h-full bg-primary" style={{ width: `${(hit.count / maxHit) * 100}%` }} /></span><span className="text-right font-mono text-sm text-text">{hit.count}</span></div>)}
+            {!hits.length && hitsQuery.isError && <div className="py-5 text-center text-sm text-danger">规则命中数据加载失败</div>}
+            {!hits.length && !hitsQuery.isError && <div className="py-5 text-center text-sm text-text-muted">暂无规则命中</div>}
+          </div>
+        </OverviewSection>
+
+        <OverviewSection title="24 小时裁决趋势" meta="规则 / Watcher">
+          {timeseries.length ? <><div className="flex h-28 items-end gap-1 border-b border-border">{timeseries.map((bucket) => <div key={bucket.bucket} title={`${bucket.bucket} · ${bucket.total} 次`} className="flex h-full flex-1 flex-col justify-end"><span className="block bg-primary" style={{ height: `${(bucket.by_rules / maxBucket) * 100}%` }} /><span className="block bg-border-strong" style={{ height: `${(bucket.by_watcher / maxBucket) * 100}%` }} /></div>)}</div><div className="mt-2 flex gap-4 text-sm text-text-muted"><span><i className="mr-1.5 inline-block h-2 w-2 bg-primary" />规则</span><span><i className="mr-1.5 inline-block h-2 w-2 bg-border-strong" />Watcher</span></div></> : timeseriesQuery.isError ? <div className="py-8 text-center text-sm text-danger">趋势数据加载失败</div> : <div className="py-8 text-center text-sm text-text-muted">暂无趋势数据</div>}
         </OverviewSection>
       </div>
 
       <OverviewSection title="近期阻断" meta={`${blocks.length} 条`}>
         <div className="divide-y divide-border border-y border-border">
-          {blocks.slice(0, 12).map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-xs font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-[14px] text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-xs text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-[14px] text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-[14px] text-text-muted">{dateTime(block.ts)}</span></div>)}
-          {!blocks.length && <div className="py-8 text-center text-xs text-text-muted">暂无阻断记录</div>}
+          {blocks.slice(0, 12).map((block) => <div key={block.id} className="grid gap-2 py-3 md:grid-cols-[minmax(160px,1fr)_120px_130px_150px] md:items-center"><div className="min-w-0"><div className="truncate font-mono text-sm font-semibold text-text">{block.tool_name}</div><div className="mt-1 truncate text-sm text-text-muted">{block.final_reason || '未记录原因'}</div></div><span className="text-sm text-text-secondary">{block.host_name || '未知主机'}</span><span className="text-sm text-text-secondary">{sourceLabel(block.decided_by)}</span><span className="text-sm text-text-muted">{dateTime(block.ts)}</span></div>)}
+          {!blocks.length && blocksQuery.isError && <div className="py-8 text-center text-sm text-danger">阻断记录加载失败</div>}
+          {!blocks.length && !blocksQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无阻断记录</div>}
         </div>
       </OverviewSection>
 
       <OverviewSection title="系统告警" meta={`${alerts.length} 条`}>
         <div className="divide-y divide-border border-y border-border">
-          {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-xs font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-xs leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-[14px] text-text-muted">{dateTime(alert.ts)}</span></div>)}
-          {!alerts.length && <div className="py-8 text-center text-xs text-text-muted">暂无系统告警</div>}
+          {alerts.slice(0, 8).map((alert) => <div key={alert.id} className="grid gap-2 py-3 md:grid-cols-[120px_1fr_150px]"><span className="text-sm font-medium text-text">{alert.host_name || alert.session_id?.slice(0, 10) || '未知来源'}</span><span className="text-sm leading-5 text-text-secondary">{alert.detail || '未记录详情'}</span><span className="text-sm text-text-muted">{dateTime(alert.ts)}</span></div>)}
+          {!alerts.length && alertsQuery.isError && <div className="py-8 text-center text-sm text-danger">告警数据加载失败</div>}
+          {!alerts.length && !alertsQuery.isError && <div className="py-8 text-center text-sm text-text-muted">暂无系统告警</div>}
         </div>
       </OverviewSection>
     </div>
