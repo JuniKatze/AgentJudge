@@ -5291,12 +5291,30 @@
       "SessionListView": {
         "additionalProperties": true,
         "properties": {
+          "count": {
+            "default": 0,
+            "title": "Count",
+            "type": "integer"
+          },
           "sessions": {
             "items": {
               "$ref": "#/components/schemas/AuditSessionSummary"
             },
             "title": "Sessions",
             "type": "array"
+          },
+          "summary": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Summary",
+            "type": "object"
+          },
+          "total": {
+            "default": 0,
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
@@ -7816,8 +7834,18 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 100,
+              "default": 20,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
               "type": "integer"
             }
           },
@@ -7835,6 +7863,26 @@
                 }
               ],
               "title": "Host Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "Outcome",
+              "type": "string"
             }
           }
         ],

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { motion } from 'motion/react'
@@ -17,6 +17,7 @@ import {
 } from '../../lib/api'
 import type { AuditCall, AuditSessionSummary } from '../../lib/api-generated'
 import { useAuth } from '../../lib/auth-context'
+import { Pagination } from '../ledger/table'
 import { SEVERITY_LABEL, actionLabel, dateTime, sourceLabel } from './shared'
 
 type OutcomeFilter = 'all' | 'blocked' | 'manual' | 'allowed'
@@ -199,36 +200,33 @@ export function SessionInspector({ sessionId, onClose }: { sessionId: string | n
 export function SessionsView({ active, onChoose }: { active: string | null; onChoose: (id: string) => void }) {
   const [query, setQuery] = useState('')
   const [outcome, setOutcome] = useState<OutcomeFilter>('all')
-  const { data: sessions = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ['audit-sessions'],
-    queryFn: () => getAuditSessions(100),
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
+  const { data, isLoading, isError, refetch } = useQuery({
+    // 服务端分页：搜索/结果筛选/页码/每页条数任一变化都重新请求后端。
+    queryKey: ['audit-sessions', page, pageSize, query.trim(), outcome],
+    queryFn: () => getAuditSessions(pageSize, (page - 1) * pageSize, {
+      query: query.trim(), outcome,
+    }),
+    // 翻页时保留上一页数据，避免 total 在加载期间塌缩、页码被钳制回第 1 页。
+    placeholderData: (previous) => previous,
     staleTime: 30_000,
   })
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase()
-    return sessions.filter((session) => {
-      const matchesText = !needle || [session.session_id, session.host_name, session.agent_id].some((value) => String(value || '').toLowerCase().includes(needle))
-      const matchesOutcome = outcome === 'all'
-        || (outcome === 'blocked' && session.denied > 0)
-        || (outcome === 'manual' && session.escalated > 0)
-        || (outcome === 'allowed' && session.tool_total > 0 && session.denied === 0)
-      return matchesText && matchesOutcome
-    })
-  }, [sessions, query, outcome])
+  const sessions = data?.sessions || []
+  const total = data?.total ?? sessions.length
+  const summary = data?.summary || { calls: 0, denied: 0, escalated: 0 }
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
 
-  const totals = useMemo(() => sessions.reduce((result, session) => ({
-    calls: result.calls + session.tool_total,
-    denied: result.denied + session.denied,
-    escalated: result.escalated + session.escalated,
-  }), { calls: 0, denied: 0, escalated: 0 }), [sessions])
+  useEffect(() => setPage(1), [query, outcome, pageSize])
+  useEffect(() => { if (page > pageCount) setPage(pageCount) }, [page, pageCount])
 
   return (
     <>
       <MetricStrip items={[
-        { label: '最近会话', value: sessions.length },
-        { label: '工具调用', value: totals.calls },
-        { label: '已阻断', value: totals.denied, tone: 'danger' },
-        { label: '非自动裁决', value: totals.escalated },
+        { label: '会话', value: total },
+        { label: '工具调用', value: summary.calls },
+        { label: '已阻断', value: summary.denied, tone: 'danger' },
+        { label: '非自动裁决', value: summary.escalated },
       ]} />
 
       <div className="my-5 flex flex-wrap items-center gap-3 border-y border-border py-3">
@@ -241,7 +239,7 @@ export function SessionsView({ active, onChoose }: { active: string | null; onCh
           <option value="manual">包含非自动裁决</option>
           <option value="allowed">全部放行</option>
         </select>
-        <span className="font-mono text-[13px] text-text-muted">{filtered.length} / {sessions.length}</span>
+        <span className="font-mono text-[13px] text-text-muted">{sessions.length} / {total}</span>
       </div>
 
       <section className="min-w-0">
@@ -249,11 +247,12 @@ export function SessionsView({ active, onChoose }: { active: string | null; onCh
           <span>会话 / 主机</span><span>调用</span><span>结果</span><span>最近活动</span><span />
         </div>
         <div className="divide-y divide-border border-b border-border">
-          {filtered.map((session) => <SessionRow key={session.session_id} session={session} active={active === session.session_id} onClick={() => onChoose(session.session_id)} />)}
+          {sessions.map((session) => <SessionRow key={session.session_id} session={session} active={active === session.session_id} onClick={() => onChoose(session.session_id)} />)}
         </div>
         {isLoading && <div className="py-14 text-center text-xs text-text-muted">正在加载审计会话…</div>}
         {isError && <div className="py-14 text-center"><div className="text-sm font-semibold text-danger">会话记录加载失败</div><button type="button" onClick={() => void refetch()} className="mt-2 text-xs font-medium text-primary">重新加载</button></div>}
-        {!isLoading && !isError && !filtered.length && <div className="py-14 text-center"><div className="text-sm font-semibold text-text">没有符合条件的会话</div><div className="mt-1 text-xs text-text-muted">调整搜索词或结果筛选后重试。</div></div>}
+        {!isLoading && !isError && !sessions.length && <div className="py-14 text-center"><div className="text-sm font-semibold text-text">没有符合条件的会话</div><div className="mt-1 text-xs text-text-muted">调整搜索词或结果筛选后重试。</div></div>}
+        <Pagination total={total} page={page} pageCount={pageCount} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />
       </section>
     </>
   )

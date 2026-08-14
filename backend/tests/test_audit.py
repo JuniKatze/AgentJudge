@@ -109,3 +109,44 @@ async def test_note_session_does_not_clobber_with_empty():
     d = await s.session_detail("s1")
     assert d["session"]["system_prompt"] == "prompt v1"  # preserved
     assert d["session"]["agent_id"] == "a1"  # preserved
+
+
+async def test_sessions_page_offsets_and_reports_true_total():
+    s = await _make()
+    for index in range(5):
+        await s.record(rec(session=f"s-{index}", tool=f"exec-{index}"))
+    page1 = await s.sessions_page(limit=2, offset=0)
+    page2 = await s.sessions_page(limit=2, offset=2)
+    page3 = await s.sessions_page(limit=2, offset=4)
+    assert page1["count"] == 2 and page2["count"] == 2 and page3["count"] == 1
+    assert page1["total"] == page2["total"] == page3["total"] == 5
+    keys = lambda result: {row["session_id"] for row in result["sessions"]}
+    assert keys(page1).isdisjoint(keys(page2))
+    assert keys(page2).isdisjoint(keys(page3))
+    # 全量聚合与分页无关：三页调用聚合应一致。
+    assert page1["summary"] == page2["summary"] == page3["summary"]
+
+
+async def test_sessions_page_filters_by_text_and_outcome():
+    s = await _make()
+    for session, host, final, decided in [
+        ("alpha", "生产主机", "deny", "operator"),
+        ("beta", "测试主机", "allow", "watcher"),
+        ("gamma", "生产主机", "deny", "rules"),
+    ]:
+        await s.record({**rec(session=session, final=final, decided=decided), "host_name": host})
+    by_text = await s.sessions_page(query="生产主机")
+    assert by_text["total"] == 2
+    assert {row["session_id"] for row in by_text["sessions"]} == {"alpha", "gamma"}
+    blocked = await s.sessions_page(outcome="blocked")
+    assert blocked["total"] == 2
+    assert {row["session_id"] for row in blocked["sessions"]} == {"alpha", "gamma"}
+    allowed = await s.sessions_page(outcome="allowed")
+    assert allowed["total"] == 1
+    assert allowed["sessions"][0]["session_id"] == "beta"
+    manual = await s.sessions_page(outcome="manual")
+    assert manual["total"] == 1
+    assert manual["sessions"][0]["session_id"] == "alpha"
+    # 组合筛选：文本 + outcome 一起生效。
+    combined = await s.sessions_page(query="生产主机", outcome="blocked")
+    assert combined["total"] == 2

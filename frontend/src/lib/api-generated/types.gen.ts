@@ -3122,9 +3122,23 @@ export type SessionDetailView = {
  */
 export type SessionListView = {
     /**
+     * Count
+     */
+    count?: number;
+    /**
      * Sessions
      */
     sessions: Array<AuditSessionSummary>;
+    /**
+     * Summary
+     */
+    summary?: {
+        [key: string]: number;
+    };
+    /**
+     * Total
+     */
+    total?: number;
     [key: string]: unknown;
 };
 
@@ -4634,9 +4648,21 @@ export type AuditSessionsApiAuditSessionsGetData = {
          */
         limit?: number;
         /**
+         * Offset
+         */
+        offset?: number;
+        /**
          * Host Id
          */
         host_id?: string | null;
+        /**
+         * Query
+         */
+        query?: string;
+        /**
+         * Outcome
+         */
+        outcome?: string;
     };
     url: '/api/audit/sessions';
 };

@@ -325,9 +325,12 @@ export function testModelProvider(id: string): Promise<ApiProviderProbe> {
 
 // ── Audit Sessions ──
 
-export function getAuditSessions(limit = 100, hostId?: string): Promise<SessionListView['sessions']> {
-  const qs = hostId ? `?limit=${limit}&host_id=${encodeURIComponent(hostId)}` : `?limit=${limit}`
-  return request<SessionListView>(`/api/audit/sessions${qs}`).then(r => r.sessions)
+export function getAuditSessions(limit = 20, offset = 0, extra: { hostId?: string; query?: string; outcome?: string } = {}): Promise<SessionListView> {
+  const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+  if (extra.hostId) qs.set('host_id', extra.hostId)
+  if (extra.query) qs.set('query', extra.query)
+  if (extra.outcome && extra.outcome !== 'all') qs.set('outcome', extra.outcome)
+  return request<SessionListView>(`/api/audit/sessions?${qs.toString()}`)
 }
 
 export function getAuditSession(id: string): Promise<SessionDetailView> {

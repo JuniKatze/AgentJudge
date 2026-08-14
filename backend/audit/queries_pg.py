@@ -61,6 +61,51 @@ ORDER BY s.ended_at DESC, s.started_at DESC
 LIMIT $1
 """
 
+# 分页 + 服务端筛选的会话查询。tool_total/denied/escalated 是子查询列,
+# 因此把 Q_SESSIONS 包成 CTE,外层再按 outcome 过滤 + LIMIT/OFFSET。
+# 参数顺序: $1 host_id(空串=不过滤), $2 关键词, $3 outcome, $4 limit, $5 offset
+_SESSIONS_CTE = f"""
+WITH session_rows AS (
+  SELECT s.*,
+     (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id = s.session_id) AS tool_total,
+     (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id = s.session_id AND t.final_action = 'deny')  AS denied,
+     (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id = s.session_id AND t.final_action = 'allow') AS allowed,
+     (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id = s.session_id
+        AND COALESCE(t.decided_by, '') NOT IN ('', {_AUTOMATED_DECIDERS})) AS escalated
+  FROM sessions s
+  WHERE ($1::text = '' OR s.host_id = $1)
+    AND ($2::text = '' OR s.session_id ILIKE '%' || $2 || '%'
+      OR COALESCE(s.host_name, '') ILIKE '%' || $2 || '%'
+      OR COALESCE(s.agent_id, '') ILIKE '%' || $2 || '%')
+)
+"""
+
+# outcome 过滤条件（与服务端筛选保持一致,前端 OutcomeFilter 镜像）。
+_SESSIONS_OUTCOME = """
+  WHERE $3::text = 'all'
+     OR ($3::text = 'blocked' AND denied > 0)
+     OR ($3::text = 'manual' AND escalated > 0)
+     OR ($3::text = 'allowed' AND tool_total > 0 AND denied = 0)
+"""
+
+Q_SESSIONS_PAGE = _SESSIONS_CTE + """
+SELECT * FROM session_rows
+""" + _SESSIONS_OUTCOME + """
+ORDER BY ended_at DESC, started_at DESC
+LIMIT $4 OFFSET $5
+"""
+
+# 同一筛选条件下的全量计数 + 聚合（顶部统计行,与分页无关）。
+Q_SESSIONS_PAGE_SUMMARY = _SESSIONS_CTE + """
+SELECT
+  COUNT(*) AS total,
+  COALESCE(SUM(tool_total), 0) AS calls,
+  COALESCE(SUM(denied), 0) AS denied,
+  COALESCE(SUM(escalated), 0) AS escalated
+FROM session_rows
+""" + _SESSIONS_OUTCOME + """
+"""
+
 Q_SESSIONS_BY_HOST = f"""
 SELECT s.*,
      (SELECT COUNT(*) FROM tool_calls t WHERE t.session_id = s.session_id) AS tool_total,

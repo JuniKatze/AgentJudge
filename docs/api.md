@@ -191,7 +191,7 @@ standby 实例上拦截所有**非 GET/HEAD/OPTIONS** 且路径以 `/api/` 开�
 | GET | `/api/approvals/{host_id}/{tool_call_id}/history` | 登录 | 单次调用的状态迁移历史 + 关联复核记录 |
 | POST | `/api/approvals/{host_id}/{tool_call_id}/cancel` | auditor | 取消进行中的研判(用户取消);已结束 `404` |
 | GET | `/api/notifications` | 登录 | 通知投递尝试记录(可选 `tool_call_id`) |
-| GET | `/api/audit/sessions` | 登录 | 审计会话列表(可选 `host_id`,`limit` 默认 100) |
+| GET | `/api/audit/sessions` | 登录 | 审计会话列表(服务端分页:可选 `limit`/`offset`/`host_id`/`query`/`outcome`,返回 `total`+`summary`) |
 | GET | `/api/events` | 登录 | **事件台账**(三源调和 + offset 分页),见 §5 |
 | GET | `/api/audit/sessions/{session_id}/trace` | 登录 | 会话完整轨迹 |
 | GET | `/api/audit/sessions/{session_id}` | 登录 | 会话详情,不存在 `404` |

@@ -1056,6 +1056,38 @@ class AuditStore(AuditRuntimeQueriesMixin):
                 rows = await conn.fetch(Q.Q_SESSIONS, limit)
         return [dict(r) for r in rows]
 
+    async def sessions_page(
+        self, limit: int = 20, offset: int = 0,
+        host_id: str | None = None, query: str = "", outcome: str = "all",
+    ) -> dict:
+        """Server-side paginated session list with whole-set totals.
+
+        Mirrors the event-ledger UX: the client sends limit/offset plus the
+        active search text and outcome filter, and receives the matching slice
+        together with ``total`` (matching session count) and ``summary`` (the
+        whole-set aggregation of calls/denied/escalated, independent of the
+        current page). Every page turn or filter change re-queries the backend.
+        """
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        if outcome not in {"all", "blocked", "manual", "allowed"}:
+            outcome = "all"
+        args = [host_id or "", (query or "").strip(), outcome]
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(Q.Q_SESSIONS_PAGE, *args, limit, offset)
+            summary = await conn.fetchrow(Q.Q_SESSIONS_PAGE_SUMMARY, *args)
+        return {
+            "sessions": [dict(r) for r in rows],
+            "total": int(summary["total"] or 0),
+            "count": len(rows),
+            "summary": {
+                "calls": int(summary["calls"] or 0),
+                "denied": int(summary["denied"] or 0),
+                "escalated": int(summary["escalated"] or 0),
+            },
+        }
+
     async def sessions_since(
         self, since: datetime, limit: int = 300, host_id: str | None = None,
     ) -> list[dict]:

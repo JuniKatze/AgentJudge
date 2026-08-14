@@ -81,9 +81,19 @@ class AuditBoundary:
         )
         return {"attempts": rows}
 
-    async def audit_sessions(self, limit: int = 100, host_id: str | None = None):
-        rows = await self._state.audit.sessions(limit, host_id)
-        return {"sessions": self._mask(rows)}
+    async def audit_sessions(
+        self, limit: int = 20, offset: int = 0,
+        host_id: str | None = None, query: str = "", outcome: str = "all",
+    ):
+        result = await self._state.audit.sessions_page(
+            limit, offset, host_id=host_id, query=query, outcome=outcome,
+        )
+        return {
+            "sessions": self._mask(result["sessions"]),
+            "total": result["total"],
+            "count": result["count"],
+            "summary": result["summary"],
+        }
 
     async def runtime_events(
         self, range: str = "all", limit: int = 20, offset: int = 0,

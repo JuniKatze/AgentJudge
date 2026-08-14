@@ -195,6 +195,9 @@ class SessionTraceView(_Tolerant):
 
 class SessionListView(_Tolerant):
     sessions: list[AuditSessionSummary]
+    total: int = 0
+    count: int = 0
+    summary: dict[str, int] = {}
 
 
 # ── aggregates ───────────────────────────────────────────────────────────────
