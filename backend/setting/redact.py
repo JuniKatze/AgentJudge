@@ -67,7 +67,7 @@ def redact_params(params: Any, depth: int = 0) -> Any:
                 out[str(key)] = redact_params(value, depth + 1)
         return out
     if isinstance(params, list):
-        return [redact_params(value, depth + 1) for value in params][:50]
+        return [redact_params(value, depth + 1) for value in params]
     if isinstance(params, str):
         return redact_text(params)
     return params

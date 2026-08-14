@@ -63,6 +63,19 @@ def test_redact_params_masks_env_var_in_command():
     assert "abc123" not in out["command"]
 
 
+def test_redact_params_preserves_list_length_while_masking_items():
+    events = [
+        {"id": index, "params": {"token": f"secret-{index}"}}
+        for index in range(200)
+    ]
+
+    out = redact_params({"events": events})
+
+    assert len(out["events"]) == 200
+    assert [event["id"] for event in out["events"]] == list(range(200))
+    assert all(event["params"]["token"] == "***" for event in out["events"])
+
+
 def test_pipeline_masks_all_event_text_shapes_recursively():
     pipeline = object.__new__(ApprovalPipeline)
     pipeline._mask_broadcast = True
