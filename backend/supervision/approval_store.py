@@ -216,7 +216,7 @@ class ApprovalStateStore:
                 "ORDER BY created_at DESC, ledger_id DESC LIMIT $6",
                 list(OPEN_STATES), since, until or datetime.now(timezone.utc),
                 before[0] if before else None, before[1] if before else 0,
-                max(1, min(int(limit), 5000)),
+                max(1, min(int(limit), 50000)),
             )
 
         if connection is not None:

@@ -4,14 +4,14 @@ import { useEffect, useMemo, useState } from 'react'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
-import { cancelApproval, getRuntimeEvents, resolveReview } from '../lib/api'
+import { cancelApproval, getRuntimeEvents, resolveReview, type LedgerQuery } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { useDash } from '../lib/dash-context'
 import type { EventItem } from '../lib/store'
-import type { LedgerSnapshot as EventLedgerSnapshot, LedgerReview as ReviewItem } from '../lib/api-generated'
+import type { LedgerReview as ReviewItem } from '../lib/api-generated'
 import { APPROVAL_TICK_MS } from '../lib/time-budget'
 import { toast } from '../lib/toast-store'
-import { eventKey, formatTime, group, reviewState, severity, command, source, actor } from '../components/ledger/shared'
+import { eventKey, formatTime, severity, command, source } from '../components/ledger/shared'
 import { DecisionBadge, ReviewBadge, Risk } from '../components/ledger/badges'
 import { Metric } from '../components/ledger/metric'
 import { FilterSelect } from '../components/ledger/filters'
@@ -33,12 +33,7 @@ type Filters = {
 }
 
 const EMPTY_FILTERS: Filters = {
-  time: '1h', group: '', host: '', risk: '', decision: '', review: '', source: '', query: '',
-}
-const RANGE_MS: Record<string, number> = {
-  '1h': 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
+  time: 'all', group: '', host: '', risk: '', decision: '', review: '', source: '', query: '',
 }
 
 export default function EventLedger() {
@@ -60,93 +55,43 @@ export default function EventLedger() {
   const [resolution, setResolution] = useState<'confirmed' | 'rejected' | 'false_positive' | 'suggest_rule'>('confirmed')
   const [note, setNote] = useState('')
   const [resolving, setResolving] = useState(false)
-  const [extraPages, setExtraPages] = useState<EventLedgerSnapshot[]>([])
-  const [loadingMore, setLoadingMore] = useState(false)
   const [now, setNow] = useState(Date.now())
 
+  // 服务端 offset 分页：page/pageSize/time/筛选/tab 任一变化都会触发
+  // 一次新的请求，后端返回该页数据 + 整组总数（totals）供 tab 徽标与分页条使用。
+  const queryExtra: LedgerQuery = useMemo(() => ({
+    view,
+    host: filters.host,
+    group: filters.group,
+    risk: filters.risk,
+    decision: filters.decision,
+    review: filters.review,
+    source: filters.source,
+    query: filters.query,
+  }), [view, filters])
   const { data: ledgerData, isLoading: eventsLoading, isError: eventsError, refetch: refetchEvents } = useQuery({
-    queryKey: ['runtime-events', filters.time],
-    queryFn: () => getRuntimeEvents(filters.time),
-    // Older pages belong to the cursor's repeatable snapshot. Mixing them with
-    // a refreshed first page would produce an internally inconsistent ledger.
-    refetchInterval: autoRefresh && extraPages.length === 0 ? refreshMs : false,
+    queryKey: ['runtime-events', filters.time, page, pageSize, queryExtra],
+    queryFn: () => getRuntimeEvents(filters.time, pageSize, (page - 1) * pageSize, queryExtra),
+    // 翻页时保留上一页数据，避免 total 在加载期间塌缩为 0、
+    // 让「page > pageCount」的钳制效果把页码打回第 1 页。
+    placeholderData: (previous) => previous,
+    refetchInterval: autoRefresh ? refreshMs : false,
   })
-  const reviews = useMemo(
-    () => [...(ledgerData?.reviews || []), ...extraPages.flatMap((page) => page.reviews)],
-    [ledgerData, extraPages],
+
+  const rows = useMemo(
+    () => (ledgerData?.events || []) as EventItem[],
+    [ledgerData],
   )
-  const lastPage = extraPages.at(-1) || ledgerData
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), APPROVAL_TICK_MS)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  const allEvents = useMemo(() => {
-    const byKey = new Map<string, EventItem>()
-    ;[
-      ...(ledgerData?.events || []),
-      ...extraPages.flatMap((page) => page.events),
-    ].forEach((item) => {
-      // LedgerEvent 是后端生成的契约类型，EventItem 是页面的合并视图模型
-      //（字段为 LedgerEvent 的超集）；运行期 JSON 形状一致，此处仅做收窄。
-      const row = item as EventItem
-      byKey.set(eventKey(row), row)
-    })
-    if (extraPages.length === 0) {
-      state.items.forEach((item) => {
-        const previous = byKey.get(eventKey(item))
-        if (previous?.kind === 'tool' && item.kind === 'tool' && previous.version !== undefined && (item.version === undefined || previous.version > item.version)) return
-        byKey.set(eventKey(item), item)
-      })
-    }
-    return [...byKey.values()]
-  }, [ledgerData, extraPages, state.items])
-
-  const reviewById = useMemo(() => new Map(reviews.map((item) => [item.tool_call_id, item])), [reviews])
-  const rangeEnd = extraPages.length > 0 && ledgerData?.snapshot_until
-    ? Date.parse(ledgerData.snapshot_until)
-    : now
-  const inRange = useMemo(() => allEvents.filter((item) => {
-    const timestamp = Date.parse(item.timestamp)
-    return Number.isFinite(timestamp) && timestamp <= rangeEnd && timestamp >= rangeEnd - (RANGE_MS[filters.time] || RANGE_MS['1h'])
-  }), [allEvents, filters.time, rangeEnd])
-  const hosts = useMemo(() => [...new Set(inRange.map((item) => item.hostName || item.hostId).filter(Boolean))], [inRange])
-  const groups = useMemo(() => [...new Set(inRange.map(group))], [inRange])
-  const sources = useMemo(() => [...new Set(inRange.map(source))], [inRange])
-
-  const matched = useMemo(() => inRange.filter((item) => {
-    if (filters.host && (item.hostName || item.hostId) !== filters.host) return false
-    if (filters.group && group(item) !== filters.group) return false
-    if (filters.risk && severity(item) !== filters.risk) return false
-    if (filters.source && source(item) !== filters.source) return false
-    if (filters.decision && (item.kind !== 'tool' || item.decision !== filters.decision)) return false
-    if (filters.review) {
-      const related = item.kind === 'tool' ? reviewById.get(item.toolCallId) : undefined
-      if (reviewState(item, related) !== filters.review) return false
-    }
-    if (filters.query) {
-      const haystack = `${command(item)} ${item.hostName || ''} ${group(item)} ${actor(item)} ${item.sessionId || ''} ${item.kind === 'tool' ? item.toolCallId : item.runId}`.toLowerCase()
-      if (!haystack.includes(filters.query.toLowerCase())) return false
-    }
-    return true
-  }), [inRange, filters, reviewById])
-
-  const rows = useMemo(() => matched.filter((item) => {
-    if (view === 'all') return true
-    if (item.kind !== 'tool') return false
-    return reviewById.get(item.toolCallId)?.state === view
-  }).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || b.createdAt - a.createdAt), [matched, view, reviewById])
-
-  const inRangeToolIds = new Set(inRange.filter((item) => item.kind === 'tool').map((item) => item.toolCallId))
-  const scopedReviews = reviews.filter((item) => inRangeToolIds.has(item.tool_call_id))
-  const pendingCount = scopedReviews.filter((item) => item.state === 'pending').length
-  const resolvedCount = scopedReviews.filter((item) => item.state === 'resolved').length
-  const blockedCount = inRange.filter((item) => item.kind === 'tool' && item.decision === 'deny').length
-  const modelCount = inRange.filter((item) => item.kind === 'api').length
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize))
-  const start = (page - 1) * pageSize
-  const visible = rows.slice(start, start + pageSize)
+  const reviewById = useMemo(() => new Map((ledgerData?.reviews || []).map((item) => [item.tool_call_id, item])), [ledgerData])
+  const totals = ledgerData?.totals
+  const total = (view === 'all' ? totals?.all : view === 'pending' ? totals?.pending : totals?.resolved) ?? rows.length
+  const pendingCount = ledgerData?.summary.pending_reviews ?? 0
+  const resolvedCount = ledgerData?.summary.resolved_reviews ?? 0
+  const blockedCount = ledgerData?.summary.blocked_events ?? 0
+  const modelCount = ledgerData?.summary.model_observations ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  // 后端已按 offset 切片返回本页数据，前端不再二次分页。
+  const visible = rows
   const selected = rows.find((item) => eventKey(item) === selectedKey) || rows[0]
   const selectedReview = selected?.kind === 'tool' ? reviewById.get(selected.toolCallId) : undefined
   const selectedBackendConnected = selected
@@ -157,9 +102,13 @@ export default function EventLedger() {
     : connected
   const syncError = eventsError || !connected || protocolError
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), APPROVAL_TICK_MS)
+    return () => window.clearInterval(timer)
+  }, [])
+
   useEffect(() => setPage(1), [filters, pageSize, view])
   useEffect(() => { if (page > pageCount) setPage(pageCount) }, [page, pageCount])
-  useEffect(() => setExtraPages([]), [filters.time])
 
   const select = (item: EventItem) => {
     setSelectedKey(eventKey(item))
@@ -177,7 +126,6 @@ export default function EventLedger() {
     setResolving(true)
     try {
       await resolveReview(reviewFor.tool_call_id, resolution, note.trim())
-      setExtraPages([])
       await refetchEvents()
       setReviewFor(null)
       toast('复核已记录，事件仍保留在台账中', 'ok')
@@ -189,7 +137,7 @@ export default function EventLedger() {
   }
 
   const refreshLedger = async () => {
-    setExtraPages([])
+    setPage(1)
     await refetchEvents()
   }
 
@@ -199,28 +147,6 @@ export default function EventLedger() {
       toast('Watcher 研判已取消，本次工具调用已拒绝', 'ok')
     } catch (error) {
       toast(error instanceof Error ? error.message : '取消失败', 'error')
-    }
-  }
-
-  const loadMore = async () => {
-    if (!lastPage?.next_cursor || loadingMore) return
-    setLoadingMore(true)
-    try {
-      const next = await getRuntimeEvents(filters.time, 200, lastPage.next_cursor)
-      setExtraPages((pages) => [...pages, next])
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      // keyset 游标过期(页面停留/切走标签页超过后端宽限期):重建首屏快照,
-      // 提示重试,而不是让陈旧英文错误卡住"加载更早记录"。
-      if (/cursor/.test(message)) {
-        setExtraPages([])
-        await refetchEvents()
-        toast('数据已更新，请再点一次「加载更多」查看更早事件', 'ok')
-      } else {
-        toast(message || '较早事件加载失败', 'error')
-      }
-    } finally {
-      setLoadingMore(false)
     }
   }
 
@@ -239,28 +165,19 @@ export default function EventLedger() {
         {eventsError && <QueryError message="历史事件加载失败；表格中可能只有当前浏览器收到的实时事件。" retry={() => { void refreshLedger() }} />}
 
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-border bg-border sm:grid-cols-5">
-          <Metric label="范围内事件" value={Math.max(ledgerData?.available ?? 0, inRange.length)} tone="primary" />
+          <Metric label="范围内事件" value={Math.max(ledgerData?.available ?? 0, rows.length)} tone="primary" />
           <Metric label="待复核" value={pendingCount} tone="warning" />
           <Metric label="已复核" value={resolvedCount} tone="success" />
           <Metric label="自动阻断" value={blockedCount} tone="danger" />
           <Metric label="模型观察" value={modelCount} />
         </div>
 
-        {lastPage?.truncated && (
-          <div role="status" className="mt-3 flex items-center justify-between gap-3 rounded-md border border-warning/30 bg-warning-light px-3 py-2 text-xs text-signal-amber">
-            <span>已显示部分记录，该时间段内还有更早事件。点击「加载更多」继续查看，顶部统计数字会随加载更新。</span>
-            <button type="button" onClick={() => void loadMore()} disabled={loadingMore} className="shrink-0 font-semibold text-primary hover:underline disabled:opacity-50">
-              {loadingMore ? '加载中…' : '加载更多'}
-            </button>
-          </div>
-        )}
-
         <div className="mt-5 flex flex-col gap-3 border-b border-border sm:flex-row sm:items-end sm:justify-between">
           <div className="flex items-center gap-1">
             {([
-              ['all', '全部', inRange.length],
-              ['pending', '待复核', pendingCount],
-              ['resolved', '已复核', resolvedCount],
+              ['all', '全部', totals?.all ?? 0],
+              ['pending', '待复核', totals?.pending ?? 0],
+              ['resolved', '已复核', totals?.resolved ?? 0],
             ] as const).map(([id, label, count]) => (
               <button key={id} type="button" onClick={() => setView(id)} className={`relative px-4 py-2.5 text-xs font-semibold ${view === id ? 'text-primary' : 'text-text-secondary hover:text-text'}`}>
                 {label}<span className="ml-1.5 rounded bg-bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-text-muted">{count}</span>
@@ -274,7 +191,7 @@ export default function EventLedger() {
                 <span className={`h-1.5 w-1.5 rounded-full ${syncError ? 'bg-danger' : 'bg-success'}`} />
                 {syncError ? '同步异常' : '实时同步正常'}<Icon name="settings" size={13} />
               </button>
-              {syncOpen && <SyncPanel connected={connected} protocolError={protocolError} ledgerError={eventsError} autoRefresh={autoRefresh} refreshMs={refreshMs} paginationPaused={extraPages.length > 0} onAutoRefresh={setAutoRefresh} onRefreshMs={setRefreshMs} onRefresh={() => { void refreshLedger() }} />}
+              {syncOpen && <SyncPanel connected={connected} protocolError={protocolError} ledgerError={eventsError} autoRefresh={autoRefresh} refreshMs={refreshMs} onAutoRefresh={setAutoRefresh} onRefreshMs={setRefreshMs} onRefresh={() => { void refreshLedger() }} />}
             </div>
             {!inspectorOpen && <button type="button" onClick={() => setInspectorOpen(true)} className="h-8 rounded-md border border-border px-3 text-primary hover:border-primary">事件详情</button>}
           </div>
@@ -282,13 +199,13 @@ export default function EventLedger() {
 
         <div className="mt-4 rounded-md border border-border bg-bg-subtle p-2.5">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            <FilterSelect label="时间范围" value={draft.time} onChange={(value) => setDraft({ ...draft, time: value })} allowAll={false} options={[[ '1h', '近 1 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天']]} />
-            <FilterSelect label="主机组" value={draft.group} onChange={(value) => setDraft({ ...draft, group: value })} options={groups.map((value) => [value, value])} />
-            <FilterSelect label="主机" value={draft.host} onChange={(value) => setDraft({ ...draft, host: value })} options={hosts.map((value) => [value, value])} />
+            <FilterSelect label="时间范围" value={draft.time} onChange={(value) => setDraft({ ...draft, time: value })} allowAll={false} options={[[ 'all', '全部'], ['1h', '近 1 小时'], ['24h', '近 24 小时'], ['7d', '近 7 天']]} />
+            <FilterSelect label="主机组" value={draft.group} onChange={(value) => setDraft({ ...draft, group: value })} options={(ledgerData?.facets.groups || []).map((value) => [value, value])} />
+            <FilterSelect label="主机" value={draft.host} onChange={(value) => setDraft({ ...draft, host: value })} options={(ledgerData?.facets.hosts || []).map((value) => [value, value])} />
             <FilterSelect label="风险等级" value={draft.risk} onChange={(value) => setDraft({ ...draft, risk: value })} options={[[ 'critical', '严重'], ['high', '高危'], ['medium', '中危'], ['low', '低危']]} />
             <FilterSelect label="自动裁决" value={draft.decision} onChange={(value) => setDraft({ ...draft, decision: value })} options={[[ 'allow', '放行'], ['deny', '阻断']]} />
             <FilterSelect label="复核状态" value={draft.review} onChange={(value) => setDraft({ ...draft, review: value })} options={[[ 'pending', '待复核'], ['resolved', '已复核'], ['none', '无需复核']]} />
-            <FilterSelect label="事件来源" value={draft.source} onChange={(value) => setDraft({ ...draft, source: value })} options={sources.map((value) => [value, value])} />
+            <FilterSelect label="事件来源" value={draft.source} onChange={(value) => setDraft({ ...draft, source: value })} options={(ledgerData?.facets.sources || []).map((value) => [value, value])} />
             <label className="col-span-2 block min-w-0"><span className="mb-1 block text-[12px] text-text-muted">关键词</span><input value={draft.query} onChange={(event) => setDraft({ ...draft, query: event.target.value })} className="h-8 w-full rounded-md border border-border bg-card px-2.5 text-xs outline-none focus:border-primary" placeholder="命令 / 工具 / 会话" /></label>
             <div className="col-span-2 flex items-end justify-end gap-2"><button type="button" onClick={reset} className="h-8 rounded-md border border-border bg-card px-4 text-xs text-text-secondary hover:border-primary hover:text-primary">重置</button><button type="button" onClick={() => setFilters(draft)} className="h-8 rounded-md bg-primary px-4 text-xs font-medium text-white hover:bg-primary-hover">筛选</button></div>
           </div>
@@ -310,7 +227,7 @@ export default function EventLedger() {
               </tbody>
             </table>
           </div>
-          <Pagination total={rows.length} page={page} pageCount={pageCount} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />
+          <Pagination total={total} page={page} pageCount={pageCount} pageSize={pageSize} onPage={setPage} onPageSize={setPageSize} />
         </section>
       </main>
 

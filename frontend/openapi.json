@@ -2535,6 +2535,40 @@
         "title": "LedgerEvent",
         "type": "object"
       },
+      "LedgerFacets": {
+        "additionalProperties": false,
+        "description": "Distinct filter values inside the window, so dropdowns stay complete.",
+        "properties": {
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hosts",
+          "groups",
+          "sources"
+        ],
+        "title": "LedgerFacets",
+        "type": "object"
+      },
       "LedgerReview": {
         "additionalProperties": true,
         "properties": {
@@ -2660,23 +2694,16 @@
             "title": "Events",
             "type": "array"
           },
+          "facets": {
+            "$ref": "#/components/schemas/LedgerFacets"
+          },
           "generated_at": {
             "title": "Generated At",
             "type": "string"
           },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          },
           "range": {
             "enum": [
+              "all",
               "1h",
               "24h",
               "7d"
@@ -2699,24 +2726,87 @@
             "title": "Snapshot Until",
             "type": "string"
           },
-          "truncated": {
-            "title": "Truncated",
-            "type": "boolean"
+          "summary": {
+            "$ref": "#/components/schemas/LedgerSummary"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LedgerTotals"
           }
         },
         "required": [
           "events",
           "reviews",
+          "summary",
+          "totals",
+          "facets",
+          "total",
           "count",
           "available",
-          "truncated",
-          "next_cursor",
           "range",
           "since",
           "generated_at",
           "snapshot_until"
         ],
         "title": "LedgerSnapshot",
+        "type": "object"
+      },
+      "LedgerSummary": {
+        "additionalProperties": false,
+        "description": "Whole-window counts, independent from the current ledger page.",
+        "properties": {
+          "blocked_events": {
+            "title": "Blocked Events",
+            "type": "integer"
+          },
+          "model_observations": {
+            "title": "Model Observations",
+            "type": "integer"
+          },
+          "pending_reviews": {
+            "title": "Pending Reviews",
+            "type": "integer"
+          },
+          "resolved_reviews": {
+            "title": "Resolved Reviews",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pending_reviews",
+          "resolved_reviews",
+          "blocked_events",
+          "model_observations"
+        ],
+        "title": "LedgerSummary",
+        "type": "object"
+      },
+      "LedgerTotals": {
+        "additionalProperties": false,
+        "description": "Per-view counts for the current filters, used by the tab badges.",
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "resolved": {
+            "title": "Resolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "pending",
+          "resolved"
+        ],
+        "title": "LedgerTotals",
         "type": "object"
       },
       "LimitView": {
@@ -8495,7 +8585,7 @@
             "name": "range",
             "required": false,
             "schema": {
-              "default": "1h",
+              "default": "all",
               "title": "Range",
               "type": "string"
             }
@@ -8505,18 +8595,98 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 200,
+              "default": 20,
               "title": "Limit",
               "type": "integer"
             }
           },
           {
             "in": "query",
-            "name": "cursor",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "host",
             "required": false,
             "schema": {
               "default": "",
-              "title": "Cursor",
+              "title": "Host",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Group",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "risk",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Risk",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "decision",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Decision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "review",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Review",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Query",
               "type": "string"
             }
           }

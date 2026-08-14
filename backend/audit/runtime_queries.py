@@ -29,7 +29,7 @@ class AuditRuntimeQueriesMixin:
         """Return persisted, resolved tool approvals for runtime history replay."""
         if connection is not None:
             rows = await connection.fetch(
-                Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 5000)),
+                Q.Q_RECENT_TOOL_EVENTS, since, max(1, min(limit, 50000)),
                 before[0] if before else None, before[1] if before else 0,
                 until or datetime.now(timezone.utc),
             )
@@ -108,7 +108,7 @@ class AuditRuntimeQueriesMixin:
         """Return persisted model invocations for runtime history replay."""
         if connection is not None:
             rows = await connection.fetch(
-                Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 5000)),
+                Q.Q_RECENT_MODEL_EVENTS, since, max(1, min(limit, 50000)),
                 before[0] if before else None, before[1] if before else 0,
                 until or datetime.now(timezone.utc),
             )

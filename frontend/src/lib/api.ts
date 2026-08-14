@@ -213,11 +213,25 @@ export function getStats(hostId?: string): Promise<StatsView> {
   return request(`/api/stats${qs}`)
 }
 
-export function getRuntimeEvents(range = '1h', limit = 200, cursor = ''): Promise<LedgerSnapshot> {
+export type LedgerQuery = {
+  view?: string
+  host?: string
+  group?: string
+  risk?: string
+  decision?: string
+  review?: string
+  source?: string
+  query?: string
+}
+
+export function getRuntimeEvents(range = 'all', limit = 20, offset = 0, extra: LedgerQuery = {}): Promise<LedgerSnapshot> {
   // 服务端契约参数名是 range（/api/events，openapi 已声明）；曾误发 range_key
-  // 被 FastAPI 静默忽略导致恒按默认 1h 出数，翻页游标永远够不到更早数据。
-  const qs = new URLSearchParams({ range, limit: String(limit) })
-  if (cursor) qs.set('cursor', cursor)
+  // 被 FastAPI 静默忽略导致恒按默认 1h 出数。分页为服务端 offset 模式：
+  // 翻页/改每页条数/改时间范围都会带新的 limit+offset 重新请求。
+  const qs = new URLSearchParams({ range, limit: String(limit), offset: String(offset) })
+  for (const [key, value] of Object.entries(extra)) {
+    if (value) qs.set(key, value)
+  }
   return request(`/api/events?${qs.toString()}`)
 }
 

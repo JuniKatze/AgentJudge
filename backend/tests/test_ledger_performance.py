@@ -13,7 +13,7 @@ from supervision.review_store import ReviewStore
 
 
 @pytest.mark.slow
-async def test_large_ledger_uses_keyset_indexes_with_bounded_latency():
+async def test_large_ledger_offset_pagination_with_bounded_latency():
     pool = await get_pool()
     async with pool.acquire() as connection:
         await connection.execute(
@@ -50,12 +50,11 @@ async def test_large_ledger_uses_keyset_indexes_with_bounded_latency():
     elapsed = time.perf_counter() - started
     assert first["available"] == 20000
     assert first["count"] == 200
-    assert first["truncated"] is True
-    assert first["next_cursor"]
+    assert first["total"] == 20000
     assert elapsed < 3.0
 
     second = await load_ledger(
-        state, "7d", limit=200, cursor=first["next_cursor"],
+        state, "7d", limit=200, offset=200,
     )
     first_keys = {(event["kind"], event.get("toolCallId") or event.get("runId"))
                   for event in first["events"]}

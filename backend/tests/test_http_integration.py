@@ -159,21 +159,30 @@ async def test_events_range_parameter_is_the_wire_contract(client):
     """HTTP 层固定 /api/events 的时间窗参数名（range）。
 
     曾出现前端发 range_key、后端收 range 的漂移：未知参数被 FastAPI 静默
-    忽略,事件台账恒按默认 1h 出数,翻页游标永远够不到更早数据。这里把
-    「range 是唯一合法参数、非法值 400」钉进契约。
+    忽略,事件台账恒按默认 1h 出数。这里把「range 是唯一合法参数、非法值
+    400、默认 all」钉进契约。分页为服务端 offset 模式,limit/offset 会
+    原样透传给调和层。
     """
     await _login_user(client, "events-range")
     ok = await client.get("/api/events", params={"range": "7d"})
     assert ok.status_code == 200, ok.text
     body = ok.json()
-    assert "events" in body and "reviews" in body
+    assert "events" in body and "reviews" in body and "summary" in body
+    assert "totals" in body and "facets" in body and "total" in body
     # 未知范围必须显式 400,而不是静默回退默认窗口。
     bad = await client.get("/api/events", params={"range": "30d"})
     assert bad.status_code == 400
     # 漂移参数名必须被拒(而不是被当作无副作用地忽略)。
     drift = await client.get("/api/events", params={"range_key": "7d"})
     assert drift.status_code == 200
-    assert drift.json().get("range") == "1h"
+    assert drift.json().get("range") == "all"
+    # offset 分页契约：limit/offset 透传,返回整组总数。
+    paged = await client.get("/api/events", params={"range": "all", "limit": 10, "offset": 20})
+    assert paged.status_code == 200, paged.text
+    paged_body = paged.json()
+    assert paged_body["count"] <= 10
+    assert "total" in paged_body
+    assert paged_body["range"] == "all"
 
 
 async def test_login_wrong_password_is_rejected(client):

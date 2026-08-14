@@ -1400,6 +1400,26 @@ export type LedgerEvent = {
 };
 
 /**
+ * LedgerFacets
+ *
+ * Distinct filter values inside the window, so dropdowns stay complete.
+ */
+export type LedgerFacets = {
+    /**
+     * Groups
+     */
+    groups: Array<string>;
+    /**
+     * Hosts
+     */
+    hosts: Array<string>;
+    /**
+     * Sources
+     */
+    sources: Array<string>;
+};
+
+/**
  * LedgerReview
  */
 export type LedgerReview = {
@@ -1496,18 +1516,15 @@ export type LedgerSnapshot = {
      * Events
      */
     events: Array<LedgerEvent>;
+    facets: LedgerFacets;
     /**
      * Generated At
      */
     generated_at: string;
     /**
-     * Next Cursor
-     */
-    next_cursor: string | null;
-    /**
      * Range
      */
-    range: '1h' | '24h' | '7d';
+    range: 'all' | '1h' | '24h' | '7d';
     /**
      * Reviews
      */
@@ -1520,10 +1537,56 @@ export type LedgerSnapshot = {
      * Snapshot Until
      */
     snapshot_until: string;
+    summary: LedgerSummary;
     /**
-     * Truncated
+     * Total
      */
-    truncated: boolean;
+    total: number;
+    totals: LedgerTotals;
+};
+
+/**
+ * LedgerSummary
+ *
+ * Whole-window counts, independent from the current ledger page.
+ */
+export type LedgerSummary = {
+    /**
+     * Blocked Events
+     */
+    blocked_events: number;
+    /**
+     * Model Observations
+     */
+    model_observations: number;
+    /**
+     * Pending Reviews
+     */
+    pending_reviews: number;
+    /**
+     * Resolved Reviews
+     */
+    resolved_reviews: number;
+};
+
+/**
+ * LedgerTotals
+ *
+ * Per-view counts for the current filters, used by the tab badges.
+ */
+export type LedgerTotals = {
+    /**
+     * All
+     */
+    all: number;
+    /**
+     * Pending
+     */
+    pending: number;
+    /**
+     * Resolved
+     */
+    resolved: number;
 };
 
 /**
@@ -5092,9 +5155,41 @@ export type RuntimeEventsApiEventsGetData = {
          */
         limit?: number;
         /**
-         * Cursor
+         * Offset
          */
-        cursor?: string;
+        offset?: number;
+        /**
+         * View
+         */
+        view?: string;
+        /**
+         * Host
+         */
+        host?: string;
+        /**
+         * Group
+         */
+        group?: string;
+        /**
+         * Risk
+         */
+        risk?: string;
+        /**
+         * Decision
+         */
+        decision?: string;
+        /**
+         * Review
+         */
+        review?: string;
+        /**
+         * Source
+         */
+        source?: string;
+        /**
+         * Query
+         */
+        query?: string;
     };
     url: '/api/events';
 };

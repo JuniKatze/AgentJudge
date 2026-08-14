@@ -7,8 +7,6 @@ the browser never has to guess which copy is authoritative.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
@@ -24,8 +22,11 @@ WINDOWS = {
     "24h": timedelta(hours=24),
     "7d": timedelta(days=7),
 }
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_PAGE_SIZE = 500
+_FETCH_CAP = 50000
 _SOURCE_RANK = {"approval": 4, "tool": 3, "api": 2}
+_VIEWS = ("all", "pending", "resolved")
 
 
 class AgentTraceStep(BaseModel):
@@ -110,16 +111,49 @@ class LedgerReview(BaseModel):
     resolved_at: str
 
 
+class LedgerSummary(BaseModel):
+    """Whole-window counts, independent from the current ledger page."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pending_reviews: int
+    resolved_reviews: int
+    blocked_events: int
+    model_observations: int
+
+
+class LedgerTotals(BaseModel):
+    """Per-view counts for the current filters, used by the tab badges."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    all: int
+    pending: int
+    resolved: int
+
+
+class LedgerFacets(BaseModel):
+    """Distinct filter values inside the window, so dropdowns stay complete."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hosts: list[str]
+    groups: list[str]
+    sources: list[str]
+
+
 class LedgerSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     events: list[LedgerEvent]
     reviews: list[LedgerReview]
+    summary: LedgerSummary
+    totals: LedgerTotals
+    facets: LedgerFacets
+    total: int
     count: int
     available: int
-    truncated: bool
-    next_cursor: str | None
-    range: Literal["1h", "24h", "7d"]
+    range: Literal["all", "1h", "24h", "7d"]
     since: str
     generated_at: str
     snapshot_until: str
@@ -147,125 +181,179 @@ def _sort_key(event: dict) -> tuple[datetime, int, int]:
     )
 
 
-def _encode_cursor(
-    event: dict, since: datetime, until: datetime, range_key: str,
-) -> str:
-    payload = {
-        "ts": _timestamp(event.get("timestamp")).isoformat(),
-        "rank": int(event.get("_sourceRank") or 0),
-        "id": int(event.get("createdAt") or 0),
-        "since": since.isoformat(),
-        "until": until.isoformat(),
-        "range": range_key,
-    }
-    raw = json.dumps(payload, separators=(",", ":")).encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+def _group_of(event: dict) -> str:
+    return str(event.get("groupName") or event.get("groupId") or "未分组")
 
 
-def _decode_cursor(
-    value: str, range_key: str,
-) -> tuple[tuple[datetime, int, int], datetime, datetime]:
-    if not value or len(value) > 2048:
-        raise ValueError("cursor is invalid")
-    try:
-        padding = "=" * (-len(value) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(value + padding))
-        if payload.get("range") != range_key:
-            raise ValueError
-        key = (
-            _timestamp(payload["ts"]), int(payload["rank"]), int(payload["id"]),
+def _severity_of(event: dict) -> str:
+    if event.get("kind") == "api":
+        return "high" if event.get("hiddenAlert") else "low"
+    return str(
+        (event.get("analysis") or {}).get("severity")
+        or ("high" if event.get("violation") else "low")
+    )
+
+
+def _command_of(event: dict) -> str:
+    if event.get("kind") == "api":
+        return f"{event.get('provider') or ''} / {event.get('model') or ''}"
+    params = event.get("params") or {}
+    if isinstance(params, dict):
+        return str(
+            params.get("cmdline") or params.get("command")
+            or params.get("path") or event.get("toolName") or ""
         )
-        since = _timestamp(payload["since"])
-        until = _timestamp(payload["until"])
-        if (
-            key[1] not in _SOURCE_RANK.values()
-            or since == datetime.min.replace(tzinfo=timezone.utc)
-            or until == datetime.min.replace(tzinfo=timezone.utc)
-            or since >= until
-        ):
-            raise ValueError
-        return key, since, until
-    except (
-        ValueError, TypeError, KeyError, AttributeError, UnicodeDecodeError,
-        json.JSONDecodeError, binascii.Error,
-    ) as exc:
-        raise ValueError("cursor is invalid") from exc
+    return str(event.get("toolName") or "")
 
 
-def _source_before(
-    cursor_key: tuple[datetime, int, int] | None, source_rank: int,
-) -> tuple[datetime, int] | None:
-    if cursor_key is None:
-        return None
-    timestamp, cursor_rank, cursor_id = cursor_key
-    if source_rank < cursor_rank:
-        source_id = 2**63 - 1
-    elif source_rank == cursor_rank:
-        source_id = cursor_id
-    else:
-        source_id = 0
-    return timestamp, source_id
+def _actor_of(event: dict) -> str:
+    if event.get("kind") == "tool":
+        return str(event.get("agentId") or event.get("principal") or "未知用户")
+    return str(event.get("principal") or "未知用户")
+
+
+def _source_of(event: dict) -> str:
+    if event.get("kind") == "api":
+        return "模型观察"
+    decided = str(event.get("decidedBy") or "")
+    watcher = str((event.get("analysis") or {}).get("watcherDecision") or "")
+    if decided == "contract" or watcher == "contract" or event.get("violation"):
+        return "Skill 契约"
+    if decided == "dataflow" or watcher == "dataflow":
+        return "数据流策略"
+    if decided in ("rules", "scanner") or watcher == "rule":
+        return "确定性规则"
+    if decided in ("pointer_timeout", "backend_timeout", "audit"):
+        return "安全回退"
+    if decided == "watcher" or watcher == "watcher":
+        return "Watcher"
+    return "默认策略"
+
+
+def _review_state_of(event: dict, review_by_id: dict) -> str:
+    if event.get("kind") == "api":
+        return "not_applicable"
+    review = review_by_id.get(str(event.get("toolCallId") or ""))
+    return str((review or {}).get("state") or "none")
+
+
+def _matches_filters(event: dict, review_by_id: dict, filters: dict) -> bool:
+    """Server-side mirror of the frontend ledger filter bar."""
+    if filters.get("host") and (event.get("hostName") or event.get("hostId")) != filters["host"]:
+        return False
+    if filters.get("group") and _group_of(event) != filters["group"]:
+        return False
+    if filters.get("risk") and _severity_of(event) != filters["risk"]:
+        return False
+    if filters.get("source") and _source_of(event) != filters["source"]:
+        return False
+    if filters.get("decision") and (
+        event.get("kind") != "tool" or event.get("decision") != filters["decision"]
+    ):
+        return False
+    if filters.get("review") and _review_state_of(event, review_by_id) != filters["review"]:
+        return False
+    if filters.get("query"):
+        haystack = (
+            f"{_command_of(event)} {event.get('hostName') or ''} {_group_of(event)} "
+            f"{_actor_of(event)} {event.get('sessionId') or ''} "
+            f"{event.get('toolCallId') if event.get('kind') == 'tool' else event.get('runId') or ''}"
+        ).lower()
+        if filters["query"].lower() not in haystack:
+            return False
+    return True
+
+
+def _matches_view(event: dict, review_by_id: dict, view: str) -> bool:
+    if view == "all":
+        return True
+    if event.get("kind") != "tool":
+        return False
+    review = review_by_id.get(str(event.get("toolCallId") or ""))
+    return str((review or {}).get("state") or "") == view
 
 
 async def load_ledger(
-    state, range_key: str = "1h", limit: int = 200, cursor: str = "",
+    state, range_key: str = "all", limit: int = 20, offset: int = 0,
+    view: str = "all", host: str = "", group: str = "", risk: str = "",
+    decision: str = "", review: str = "", source: str = "", query: str = "",
 ) -> dict:
-    """Return one stable keyset page of reconciled events and reviews."""
+    """Return one offset-based page of reconciled, filtered events.
+
+    Pagination is server-side: the client sends ``limit``/``offset`` (page *
+    page size) plus the active filter bar and the tab view, and receives the
+    matching slice together with whole-set ``total`` and per-view ``totals``.
+    Every page turn, size change or filter change therefore re-queries the
+    backend - exactly what the ledger UI wants.
+    """
     window = WINDOWS.get(range_key)
-    if window is None:
-        raise ValueError("range_key must be one of: 1h, 24h, 7d")
+    if range_key != "all" and window is None:
+        raise ValueError("range_key must be one of: all, 1h, 24h, 7d")
+    if view not in _VIEWS:
+        raise ValueError("view must be one of: all, pending, resolved")
     limit = max(1, min(int(limit), _MAX_PAGE_SIZE))
+    offset = max(0, int(offset))
     generated_at = datetime.now(timezone.utc)
     until = generated_at
-    cursor_key = None
-    since = generated_at - window
-    if cursor:
-        cursor_key, since, until = _decode_cursor(cursor, range_key)
-        if (
-            until > generated_at + timedelta(seconds=5)
-            or since > generated_at
-            or until - since > window + timedelta(minutes=5)
-            # 页面上"加载更早记录"是慢节奏操作:用户可能切走标签页或暂停
-            # 自动刷新后再回来翻页。宽限期必须显著长于会话内的合理翻页间隔,
-            # 否则陈旧的 keyset 书签会让"加载更多"报错(前端会提示重新加载)。
-            or generated_at - until > timedelta(hours=4)
-        ):
-            raise ValueError("cursor is expired or does not match the requested range")
+    since = generated_at - window if window is not None else _EPOCH
 
-    source_limit = limit + 1
+    filters = {
+        "host": host.strip(), "group": group.strip(), "risk": risk.strip(),
+        "decision": decision.strip(), "review": review.strip(),
+        "source": source.strip(), "query": query.strip(),
+    }
 
     pool = await get_pool()
     async with pool.acquire() as connection:
         async with connection.transaction(isolation="repeatable_read", readonly=True):
             tool_events = await state.audit.recent_tool_events(
-                since, limit=source_limit, connection=connection,
-                before=_source_before(cursor_key, _SOURCE_RANK["tool"]),
-                until=until,
+                since, limit=_FETCH_CAP, connection=connection, until=until,
             )
             model_events = await state.audit.recent_model_events(
-                since, limit=source_limit, connection=connection,
-                before=_source_before(cursor_key, _SOURCE_RANK["api"]),
-                until=until,
+                since, limit=_FETCH_CAP, connection=connection, until=until,
             )
             approval_rows = await state.approval_store.list_open(
-                since, until=until, limit=source_limit, connection=connection,
-                before=_source_before(cursor_key, _SOURCE_RANK["approval"]),
+                since, until=until, limit=_FETCH_CAP, connection=connection,
             )
-            available = await connection.fetchval(
-                "SELECT "
-                "(SELECT COUNT(*) FROM tool_calls "
-                "  WHERE ts_at >= $1 AND ts_at <= $2) + "
-                "(SELECT COUNT(*) FROM ("
+            counts = await connection.fetchrow(
+                "WITH in_range_tool_calls AS ("
+                "  SELECT host_id, tool_call_id, final_action FROM tool_calls "
+                "  WHERE ts_at >= $1 AND ts_at <= $2"
+                "), in_range_model_events AS ("
                 "  SELECT DISTINCT host_id, run_id FROM model_runs "
                 "  WHERE phase='start' AND run_id IS NOT NULL AND run_id != '' "
                 "    AND ts_at >= $1 AND ts_at <= $2"
-                ") model_events) + "
-                "(SELECT COUNT(*) FROM approval_states approval "
-                "  WHERE approval.state=ANY($3::text[]) "
-                "    AND approval.created_at >= $1 AND approval.created_at <= $2 "
-                "    AND NOT EXISTS (SELECT 1 FROM tool_calls event "
+                "), in_range_open_approvals AS ("
+                "  SELECT host_id, tool_call_id FROM approval_states "
+                "  WHERE state=ANY($3::text[]) "
+                "    AND created_at >= $1 AND created_at <= $2"
+                "), in_range_review_events AS ("
+                "  SELECT tool_call_id FROM in_range_tool_calls "
+                "  UNION "
+                "  SELECT approval.tool_call_id FROM in_range_open_approvals approval "
+                "  WHERE NOT EXISTS (SELECT 1 FROM in_range_tool_calls event "
+                "    WHERE event.host_id=approval.host_id "
+                "      AND event.tool_call_id=approval.tool_call_id)"
+                "), review_counts AS ("
+                "  SELECT "
+                "    COUNT(*) FILTER (WHERE review.state='pending') AS pending_reviews, "
+                "    COUNT(*) FILTER (WHERE review.state='resolved') AS resolved_reviews "
+                "  FROM review_items review "
+                "  INNER JOIN in_range_review_events event "
+                "    ON event.tool_call_id=review.tool_call_id"
+                ") "
+                "SELECT "
+                "  (SELECT COUNT(*) FROM in_range_tool_calls) + "
+                "  (SELECT COUNT(*) FROM in_range_model_events) + "
+                "  (SELECT COUNT(*) FROM in_range_open_approvals approval "
+                "    WHERE NOT EXISTS (SELECT 1 FROM in_range_tool_calls event "
                 "      WHERE event.host_id=approval.host_id "
-                "        AND event.tool_call_id=approval.tool_call_id))",
+                "        AND event.tool_call_id=approval.tool_call_id)) AS available, "
+                "  (SELECT COUNT(*) FROM in_range_tool_calls "
+                "    WHERE final_action='deny') AS blocked_events, "
+                "  (SELECT COUNT(*) FROM in_range_model_events) AS model_observations, "
+                "  (SELECT pending_reviews FROM review_counts) AS pending_reviews, "
+                "  (SELECT resolved_reviews FROM review_counts) AS resolved_reviews",
                 since, until, ["received", "evaluating", "decided"],
             )
             candidate_tool_ids = [
@@ -296,12 +384,29 @@ async def load_ledger(
         event["_sourceRank"] = _SOURCE_RANK["api"]
         reconciled[_event_key(event)] = event
 
-    ordered = [
-        event for event in reconciled.values()
-        if cursor_key is None or _sort_key(event) < cursor_key
+    ordered = sorted(reconciled.values(), key=_sort_key, reverse=True)
+    review_by_id = {
+        str(review.get("tool_call_id") or ""): review
+        for review in reviews
+    }
+
+    matched = [
+        event for event in ordered
+        if _matches_filters(event, review_by_id, filters)
     ]
-    ordered.sort(key=_sort_key, reverse=True)
-    returned = ordered[:limit]
+    totals = {
+        view_name: sum(
+            1 for event in matched
+            if _matches_view(event, review_by_id, view_name)
+        )
+        for view_name in _VIEWS
+    }
+    visible = [
+        event for event in matched
+        if _matches_view(event, review_by_id, view)
+    ]
+    total = len(visible)
+    returned = visible[offset:offset + limit]
     tool_ids = {
         str(event.get("toolCallId") or "")
         for event in returned if event.get("kind") == "tool"
@@ -310,25 +415,35 @@ async def load_ledger(
         review for review in reviews
         if str(review.get("tool_call_id") or "") in tool_ids
     ]
-    has_more = (
-        len(ordered) > limit
-        or len(tool_events) >= source_limit
-        or len(model_events) >= source_limit
-        or len(approval_rows) >= source_limit
-    )
-    next_cursor = (
-        _encode_cursor(returned[-1], since, until, range_key)
-        if has_more and returned else None
-    )
+
+    hosts = sorted({
+        str(event.get("hostName") or event.get("hostId"))
+        for event in ordered
+        if event.get("hostName") or event.get("hostId")
+    })
+    groups = sorted({_group_of(event) for event in ordered})
+    sources = sorted({_source_of(event) for event in ordered})
+
     for event in returned:
         event.pop("_sourceRank", None)
     return {
         "events": returned,
         "reviews": related_reviews,
+        "summary": {
+            "pending_reviews": int(counts["pending_reviews"] or 0),
+            "resolved_reviews": int(counts["resolved_reviews"] or 0),
+            "blocked_events": int(counts["blocked_events"] or 0),
+            "model_observations": int(counts["model_observations"] or 0),
+        },
+        "totals": {
+            "all": totals["all"],
+            "pending": totals["pending"],
+            "resolved": totals["resolved"],
+        },
+        "facets": {"hosts": hosts, "groups": groups, "sources": sources},
+        "total": total,
         "count": len(returned),
-        "available": int(available or 0),
-        "truncated": has_more,
-        "next_cursor": next_cursor,
+        "available": int(counts["available"] or 0),
         "range": range_key,
         "since": since.isoformat(),
         "generated_at": generated_at.isoformat(),

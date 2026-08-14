@@ -22,17 +22,21 @@ describe('getRuntimeEvents', () => {
     expect(url).not.toContain('range_key')
   })
 
-  it('passes the pagination cursor through unchanged', async () => {
+  it('passes offset pagination and filters through to the backend', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ events: [], reviews: [], count: 0 }),
       { status: 200, headers: { 'Content-Type': 'application/json' } },
     ))
     vi.stubGlobal('fetch', fetchMock)
 
-    await getRuntimeEvents('7d', 200, 'cursor-42')
+    await getRuntimeEvents('all', 50, 100, { view: 'pending', host: 'host-1', query: 'nginx' })
 
     const url = String(fetchMock.mock.calls[0]?.[0] ?? '')
-    expect(url).toContain('range=7d')
-    expect(url).toContain('cursor=cursor-42')
+    expect(url).toContain('range=all')
+    expect(url).toContain('limit=50')
+    expect(url).toContain('offset=100')
+    expect(url).toContain('view=pending')
+    expect(url).toContain('host=host-1')
+    expect(url).toContain('query=nginx')
   })
 })

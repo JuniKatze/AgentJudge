@@ -86,11 +86,15 @@ class AuditBoundary:
         return {"sessions": self._mask(rows)}
 
     async def runtime_events(
-        self, range: str = "1h", limit: int = 200, cursor: str = "",
+        self, range: str = "all", limit: int = 20, offset: int = 0,
+        view: str = "all", host: str = "", group: str = "", risk: str = "",
+        decision: str = "", review: str = "", source: str = "", query: str = "",
     ):
         try:
             result = await load_ledger(
-                self._state, range_key=range, limit=limit, cursor=cursor,
+                self._state, range_key=range, limit=limit, offset=offset,
+                view=view, host=host, group=group, risk=risk,
+                decision=decision, review=review, source=source, query=query,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

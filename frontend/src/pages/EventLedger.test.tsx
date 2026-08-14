@@ -30,6 +30,48 @@ const auth: AuthState = {
   refresh: vi.fn(),
 }
 
+function snapshot(events: Record<string, unknown>[] = [], reviews: Record<string, unknown>[] = [], overrides: Record<string, unknown> = {}) {
+  return {
+    events,
+    reviews,
+    summary: {
+      pending_reviews: 1,
+      resolved_reviews: 0,
+      blocked_events: 0,
+      model_observations: 0,
+    },
+    totals: { all: events.length, pending: 0, resolved: 0 },
+    facets: { hosts: ['host-1'], groups: ['未分组'], sources: ['Watcher'] },
+    total: events.length,
+    count: events.length,
+    available: events.length,
+    range: 'all',
+    since: new Date().toISOString(),
+    generated_at: new Date().toISOString(),
+    snapshot_until: new Date().toISOString(),
+    ...overrides,
+  }
+}
+
+function baseEvent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: 'tool',
+    toolCallId: 'call-review-1',
+    hostId: 'host-1',
+    hostName: '生产主机',
+    toolName: 'exec',
+    params: { command: 'systemctl restart nginx' },
+    sessionId: 'session-1',
+    timestamp: new Date().toISOString(),
+    createdAt: 1,
+    status: 'resolved',
+    decision: 'allow',
+    decidedBy: 'watcher',
+    analysis: { decision: 'allow', severity: 'medium', confidence: 0.71 },
+    ...overrides,
+  }
+}
+
 function renderLedger() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -52,48 +94,22 @@ describe('event ledger review flow', () => {
     toast.mockReset()
     api.cancelApproval.mockReset().mockResolvedValue({ ok: true })
     api.resolveReview.mockReset().mockResolvedValue({ ok: true })
-    api.getRuntimeEvents.mockReset().mockResolvedValue({
-      events: [{
-        kind: 'tool',
-        toolCallId: 'call-review-1',
-        hostId: 'host-1',
-        hostName: '生产主机',
-        toolName: 'exec',
-        params: { command: 'systemctl restart nginx' },
-        sessionId: 'session-1',
-        timestamp: new Date().toISOString(),
-        createdAt: 1,
-        status: 'resolved',
-        decision: 'allow',
-        decidedBy: 'watcher',
-        reviewPriority: 'urgent',
-        analysis: { decision: 'allow', severity: 'medium', confidence: 0.71 },
-      }],
-      reviews: [{
-        id: 1,
-        tool_call_id: 'call-review-1',
-        host_id: 'host-1',
-        session_id: 'session-1',
-        priority: 'urgent',
-        state: 'pending',
-        decision: 'allow',
-        reason: '需要核对变更单',
-        severity: 'medium',
-        confidence: 0.71,
-        agent_trace: [],
-        precontext: {},
-        created_at: new Date().toISOString(),
-        due_at: new Date().toISOString(),
-      }],
-      count: 1,
-      available: 1,
-      truncated: false,
-      next_cursor: null,
-      range: '1h',
-      since: new Date().toISOString(),
-      generated_at: new Date().toISOString(),
-      snapshot_until: new Date().toISOString(),
-    })
+    api.getRuntimeEvents.mockReset().mockResolvedValue(snapshot([baseEvent()], [{
+      id: 1,
+      tool_call_id: 'call-review-1',
+      host_id: 'host-1',
+      session_id: 'session-1',
+      priority: 'urgent',
+      state: 'pending',
+      decision: 'allow',
+      reason: '需要核对变更单',
+      severity: 'medium',
+      confidence: 0.71,
+      agent_trace: [],
+      precontext: {},
+      created_at: new Date().toISOString(),
+      due_at: new Date().toISOString(),
+    }], { totals: { all: 1, pending: 1, resolved: 0 } }))
   })
 
   it('records a human review without removing the event ledger row', async () => {
@@ -152,76 +168,93 @@ describe('event ledger review flow', () => {
     ))
   })
 
-  it('loads an older cursor page without replacing the current events', async () => {
+  it('defaults to the all-time window and page 1 (offset 0, size 20)', async () => {
+    renderLedger()
+    await screen.findByText('systemctl restart nginx')
+
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
+      'all', 20, 0, expect.objectContaining({ view: 'all' }),
+    ))
+    expect(screen.getByText('第 1 / 1 页')).toBeTruthy()
+    // 顶部统计仍是整窗汇总，与分页无关。
+    expect(screen.getByTestId('metric-范围内事件').textContent).toContain('1')
+  })
+
+  it('requests the next page from the backend with a new offset', async () => {
     const user = userEvent.setup()
-    const first = await api.getRuntimeEvents()
+    const current = await api.getRuntimeEvents()
     api.getRuntimeEvents.mockReset()
-      .mockResolvedValueOnce({ ...first, truncated: true, next_cursor: 'older-page' })
       .mockResolvedValueOnce({
-        ...first,
-        events: [{
-          ...first.events[0],
-          toolCallId: 'call-review-older',
-          params: { command: 'journalctl --since yesterday' },
-          createdAt: 0,
-        }],
-        reviews: [],
-        truncated: false,
-        next_cursor: null,
+        ...current,
+        events: Array.from({ length: 20 }, (_, index) => baseEvent({
+          toolCallId: `call-page-${index}`,
+          params: { command: `current-page-${index}` },
+          createdAt: 100 - index,
+        })),
+        total: 21,
+        count: 20,
+        totals: { all: 21, pending: 0, resolved: 0 },
+      })
+      .mockResolvedValueOnce({
+        ...current,
+        events: [baseEvent({ toolCallId: 'call-older', params: { command: 'older-page-row' }, createdAt: 0 })],
+        total: 21,
+        count: 1,
+        totals: { all: 21, pending: 0, resolved: 0 },
       })
 
     renderLedger()
-    await user.click(await screen.findByRole('button', { name: '加载更多' }))
+    await screen.findByText('current-page-0')
+    expect(screen.getByText('第 1 / 2 页')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: '下一页' }))
 
     await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
-      '1h', 200, 'older-page',
+      'all', 20, 20, expect.objectContaining({ view: 'all' }),
     ))
-    expect(screen.getAllByText('systemctl restart nginx').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('journalctl --since yesterday').length).toBeGreaterThan(0)
+    expect(await screen.findByText('older-page-row')).toBeTruthy()
+    expect(screen.getByText('第 2 / 2 页')).toBeTruthy()
   })
 
-  it('recovers automatically when the pagination cursor expires', async () => {
-    // 游标过期(页面停留/切走标签页超过后端宽限期)时:自动重建首屏快照并提示,
-    // 而不是让陈旧的英文错误卡住「加载更多」。
+  it('refetches the most recent rows when the page size changes', async () => {
     const user = userEvent.setup()
-    const first = await api.getRuntimeEvents()
+    const current = await api.getRuntimeEvents()
     api.getRuntimeEvents.mockReset()
-      .mockResolvedValueOnce({ ...first, truncated: true, next_cursor: 'stale-page' })
-      .mockRejectedValueOnce(new Error('cursor is expired or does not match the requested range'))
-      .mockResolvedValueOnce({ ...first, truncated: true, next_cursor: 'fresh-page' })
       .mockResolvedValueOnce({
-        ...first,
-        events: [{
-          ...first.events[0],
-          toolCallId: 'call-recovered-older',
-          params: { command: 'journalctl --since last-week' },
-          createdAt: 0,
-        }],
-        reviews: [],
-        truncated: false,
-        next_cursor: null,
+        ...current,
+        events: Array.from({ length: 20 }, (_, index) => baseEvent({
+          toolCallId: `call-page-${index}`,
+          params: { command: `current-page-${index}` },
+          createdAt: 100 - index,
+        })),
+        total: 60,
+        count: 20,
+        totals: { all: 60, pending: 0, resolved: 0 },
+      })
+      .mockResolvedValueOnce({
+        ...current,
+        events: Array.from({ length: 50 }, (_, index) => baseEvent({
+          toolCallId: `call-size-${index}`,
+          params: { command: `fifty-page-${index}` },
+          createdAt: 100 - index,
+        })),
+        total: 60,
+        count: 50,
+        totals: { all: 60, pending: 0, resolved: 0 },
       })
 
     renderLedger()
-    await user.click(await screen.findByRole('button', { name: '加载更多' }))
+    await screen.findByText('current-page-0')
 
-    // 过期错误被识别:重建首屏(不带 cursor)并提示重试
-    await waitFor(() => expect(toast).toHaveBeenCalledWith(
-      '数据已更新，请再点一次「加载更多」查看更早事件', 'ok',
-    ))
-    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith('1h'))
+    await user.selectOptions(screen.getByLabelText('每页'), '50')
 
-    // 重建后使用新游标可以正常翻页
-    await user.click(await screen.findByRole('button', { name: '加载更多' }))
     await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
-      '1h', 200, 'fresh-page',
+      'all', 50, 0, expect.objectContaining({ view: 'all' }),
     ))
-    expect(screen.getAllByText('journalctl --since last-week').length).toBeGreaterThan(0)
+    expect(await screen.findByText('fifty-page-0')).toBeTruthy()
   })
 
-  it('sends the selected time window to the backend instead of filtering a 1h page locally', async () => {
-    // 回归防护：时间窗选择必须通过 range 参数传给服务端（曾有 range_key 参数
-    // 名漂移，后端恒按默认 1h 出数、翻页游标够不到更早数据）。
+  it('sends the tab view and the selected time window to the backend', async () => {
     const user = userEvent.setup()
     renderLedger()
     await screen.findByText('systemctl restart nginx')
@@ -229,7 +262,46 @@ describe('event ledger review flow', () => {
     await user.selectOptions(screen.getByLabelText('时间范围'), '24h')
     await user.click(screen.getByRole('button', { name: '筛选' }))
 
-    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith('24h'))
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
+      '24h', 20, 0, expect.objectContaining({ view: 'all' }),
+    ))
+
+    await user.click(screen.getByRole('button', { name: /^待复核/ }))
+    await waitFor(() => expect(api.getRuntimeEvents).toHaveBeenLastCalledWith(
+      '24h', 20, 0, expect.objectContaining({ view: 'pending' }),
+    ))
+  })
+
+  it('shows backend totals on the tab badges and whole-window metric cards', async () => {
+    const current = await api.getRuntimeEvents()
+    api.getRuntimeEvents.mockReset().mockResolvedValue({
+      ...current,
+      events: Array.from({ length: 20 }, (_, index) => baseEvent({
+        toolCallId: `call-page-${index}`,
+        params: { command: `current-page-${index}` },
+        createdAt: 100 - index,
+      })),
+      reviews: [],
+      summary: {
+        pending_reviews: 17,
+        resolved_reviews: 13,
+        blocked_events: 11,
+        model_observations: 7,
+      },
+      totals: { all: 48, pending: 17, resolved: 13 },
+      total: 48,
+      count: 20,
+      available: 48,
+    })
+
+    renderLedger()
+    await screen.findByText('current-page-0')
+    expect(screen.getByTestId('metric-待复核').textContent).toContain('17')
+    expect(screen.getByTestId('metric-已复核').textContent).toContain('13')
+    expect(screen.getByTestId('metric-自动阻断').textContent).toContain('11')
+    expect(screen.getByTestId('metric-模型观察').textContent).toContain('7')
+    // tab 徽标来自后端 totals，而不是当前页长度。
+    expect(screen.getByText('第 1 / 3 页')).toBeTruthy()
   })
 
   it('shows a visible failure state instead of an empty table when the ledger query fails', async () => {

@@ -192,7 +192,7 @@ standby 实例上拦截所有**非 GET/HEAD/OPTIONS** 且路径以 `/api/` 开�
 | POST | `/api/approvals/{host_id}/{tool_call_id}/cancel` | auditor | 取消进行中的研判(用户取消);已结束 `404` |
 | GET | `/api/notifications` | 登录 | 通知投递尝试记录(可选 `tool_call_id`) |
 | GET | `/api/audit/sessions` | 登录 | 审计会话列表(可选 `host_id`,`limit` 默认 100) |
-| GET | `/api/events` | 登录 | **事件台账**(三源调和 + keyset 分页),见 §5 |
+| GET | `/api/events` | 登录 | **事件台账**(三源调和 + offset 分页),见 §5 |
 | GET | `/api/audit/sessions/{session_id}/trace` | 登录 | 会话完整轨迹 |
 | GET | `/api/audit/sessions/{session_id}` | 登录 | 会话详情,不存在 `404` |
 | GET | `/api/audit/export` | 登录 | 导出审计(`range` ∈ 1h\|24h\|7d 默认 24h、`format` ∈ json\|html 默认 json、可选 `host_id`);返回附件下载,文件名 `agentjudge-audit-{时间戳}.{json|html}`;导出按掩码策略处理 |
@@ -307,22 +307,33 @@ curl -sS -b cookies.txt \
 # 响应头 Content-Disposition: attachment; filename="agentjudge-audit-<YYYYMMDD-HHMMSS>.json|html"
 ```
 
-### 4.3 事件台账翻页(cursor)
+### 4.3 事件台账分页(offset)
+
+事件台账采用**服务端 offset 分页**:每次翻页 / 修改每页条数 / 修改时间范围 /
+修改筛选条件都会携带新的 `limit` + `offset` 重新请求,后端返回该页数据
+(`events`)以及整组匹配总数(`total`、`totals`)供 tab 徽标与分页条使用。
+筛选条件(`view`/`host`/`group`/`risk`/`decision`/`review`/`source`/`query`)
+同样在服务端生效,保证总数与页码一致。
 
 ```bash
-# 第 1 页:最近 1 小时,每页 200 条(limit 上限 500)
+# 第 1 页:全部时间,每页 20 条(默认 range=all,limit 上限 500)
 curl -sS -b cookies.txt \
-  'http://localhost:3001/api/events?range=1h&limit=200' \
-  | jq '{count, available, truncated, next_cursor, first: .events[0]}'
+  'http://localhost:3001/api/events?range=all&limit=20&offset=0' \
+  | jq '{count, total, totals, first: .events[0]}'
 
-# 第 2 页:原样回传 next_cursor(必须与上一页同 range)
+# 第 2 页:offset = (page-1) * pageSize
 curl -sS -b cookies.txt \
-  'http://localhost:3001/api/events?range=1h&limit=200&cursor=<next_cursor>'
+  'http://localhost:3001/api/events?range=all&limit=20&offset=20'
+
+# 只看待复核工具事件
+curl -sS -b cookies.txt \
+  'http://localhost:3001/api/events?range=all&limit=20&offset=0&view=pending'
 ```
 
-分页语义:`truncated=true` 表示还有更多;`next_cursor` 为 base64url 编码的
-keyset 书签,只能配合相同 `range` 使用,过期宽限期 4 小时——前端"加载更早记录"
-建议直接沿用服务端返回的 `next_cursor`,不要自行拼接。
+分页语义:`total` 为当前筛选（含 `view`）下的匹配总数;`totals` 为
+`all`/`pending`/`resolved` 三个 tab 各自的匹配数;`available` 为窗口内
+可读总量(不受筛选影响,供"范围内事件"指标使用);`facets` 为窗口内
+去重后的 `hosts`/`groups`/`sources`,用于筛选下拉选项。
 
 ## 5. 事件台账字段说明(`LedgerEvent`)
 
@@ -332,9 +343,10 @@ keyset 书签,只能配合相同 `range` 使用,过期宽限期 4 小时——�
 (工具事件键 `tool:<toolCallId>`、模型事件键 `api:<hostId>:<runId>`)冲突时
 权威序为 **approval > tool > api**,高序覆盖低序。
 
-响应形状 `LedgerSnapshot`:`events`、`reviews`(关联的复核记录)、`count`、
-`available`(窗口内可读总量)、`truncated`、`next_cursor`、`range`、
-`since`、`generated_at`、`snapshot_until`。
+响应形状 `LedgerSnapshot`:`events`、`reviews`(关联的复核记录)、`summary`
+(整窗统计,与分页无关)、`totals`(三视图匹配数)、`facets`(筛选项)、
+`total`(当前视图匹配总数)、`count`、`available`(窗口内可读总量)、`range`
+(含 `all`)、`since`、`generated_at`、`snapshot_until`。
 
 `LedgerEvent` 关键字段(`extra="allow"`,未来新增字段向前兼容):
 
