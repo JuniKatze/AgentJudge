@@ -15,6 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from setting.application import SettingsUpdateError, update_system_settings
 from setting.credentials import is_masked
+from setting.model_providers import (
+    credential_name as provider_credential_name,
+)
 from setting.model_providers import resolve_watcher_runtime
 from time_budget import WATCHER_LIMITS, WATCHER_PROBE_TIMEOUT_S
 
@@ -229,11 +232,15 @@ def validate_watcher_limits(watcher: dict) -> None:
 
 async def settings_snapshot(state) -> dict:
     config = await state.config_store.masked()
-    credential = await state.credential_store.metadata("watcher_api_key")
     watcher = dict(config.get("watcher", {}))
     provider_id = str(watcher.get("provider_id") or "")
+    provider_configured = False
     if provider_id:
         provider = await state.model_providers.get(provider_id)
+        provider_configured = bool(
+            provider and provider.get("enabled", True)
+            and provider["credential_configured"]
+        )
         watcher["provider"] = (
             {
                 "id": provider_id,
@@ -242,6 +249,17 @@ async def settings_snapshot(state) -> dict:
             }
             if provider
             else {"id": provider_id, "name": "", "configured": False}
+        )
+    # Watcher 运行时密钥的两种来源：关联的模型服务（provider 密钥）或
+    # watcher.credential 指定的系统凭据。provider 模式下密钥已配即为
+    # 可调用，不应再要求独立的系统凭据。
+    if provider_configured:
+        credential = await state.credential_store.metadata(
+            provider_credential_name(provider_id)
+        )
+    else:
+        credential = await state.credential_store.metadata(
+            state.config_store.watcher().get("credential") or "watcher_api_key"
         )
     return {
         "watcher": watcher,

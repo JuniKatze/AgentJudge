@@ -447,6 +447,31 @@ async def test_get_config_attaches_provider_info(monkeypatch, providers, credent
     assert payload["watcher"]["provider"]["configured"] is True
 
 
+async def test_snapshot_credential_configured_via_bound_provider(
+    monkeypatch, providers, credentials,
+):
+    """Watcher 关联模型服务且密钥已配时，即便系统凭据未写入也应显示已配置。
+
+    回归：主机组页的「系统 API Key」此前只查独立的 watcher_api_key 凭据，
+    与运行时按 provider 密钥解析的口径不一致，导致配了模型服务仍显示未配置。
+    """
+    config_store = await _mount(monkeypatch, providers, credentials)
+    # 确保系统凭据库中不存在 watcher_api_key。
+    assert (await credentials.metadata("watcher_api_key"))["configured"] is False
+    provider = await providers.create(
+        name="ds", api_format="openai", base_url="https://api.deepseek.com",
+        api_key="sk-bound",
+    )
+    await apply_settings(server._state, SettingsUpdate.model_validate({
+        "version": config_store.version,
+        "watcher": {"provider_id": provider["id"]},
+    }), "test-admin", server._refresh_watcher_model_clients)
+    payload = await settings_snapshot(server._state)
+    assert payload["watcherCredential"]["configured"] is True
+    assert payload["watcherCredential"]["status"] == "active"
+    assert payload["watcherCredential"]["lastFour"] == "ound"
+
+
 # ── HTTP 鉴权边界（完整 app）───────────────────────────────────────────────
 
 @pytest.fixture

@@ -97,10 +97,10 @@ export default function GroupSettings() {
               <h4 className="mb-4 text-xs font-semibold text-text-secondary">裁决参数覆盖</h4>
               <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3 text-xs leading-5 text-text-secondary">
                 <div className="font-medium text-text">
-                  系统 API Key {systemConfig?.watcherCredential.configured ? '已配置' : '未配置'}
+                  Watcher 密钥 {systemConfig?.watcherCredential.configured ? '已配置' : '未配置'}
                 </div>
                 <div>
-                  本组使用系统 API Key 与服务地址
+                  本组使用系统密钥与服务地址
                   {systemConfig?.watcher.baseUrl ? `（${systemConfig.watcher.baseUrl}）` : ''}；留空的参数继承系统值。
                 </div>
               </div>
