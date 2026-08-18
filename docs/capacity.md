@@ -17,7 +17,7 @@
 | 广播超时 | 5.0s(`BROADCAST_TIMEOUT_S`) | `time_budget.py` + `hub.py` |
 | 决策 ACK | 0.75s × 2 次(`ACK_TIMEOUT_S`/`ACK_ATTEMPTS`) | `time_budget.py` + `transport/cluster.py` |
 | 台账窗口 | 1h / 24h / 7d | `api/ledger.py` `WINDOWS` |
-| 台账默认页大小 | 200 条/页 | `api/ledger.py` `load_ledger(limit=200)` |
+| 台账默认页大小 | 20 条/页 | `api/ledger.py` `load_ledger(limit=20)` |
 | 台账 API 层页上限 | 500(`_MAX_PAGE_SIZE`) | `api/ledger.py` |
 | 台账查询层单源上限 | 5000 行(`max(1, min(limit, 5000))`) | `audit/runtime_queries.py`、`supervision/approval_store.py` |
 | 审计保留默认 | 90 天(`AUDIT_RETENTION_DAYS_DEFAULT`) | `time_budget.py` + `api/audit.py` |
@@ -71,8 +71,8 @@ architecture.md §2)。最坏投递延迟预算 ≈ 2 × 0.75s + 重连余量;�
 (approval_states / tool_calls / model_runs)按 `_SOURCE_RANK`
 (approval=4 > tool=3 > api=2)在内存按 `(timestamp, rank, id)` 降序合并去重。
 
-- 窗口 `1h/24h/7d`;默认 200 条/页,API 层钳制上限 500(`_MAX_PAGE_SIZE`);
-  底层三个查询各自 `limit+1` 且单源上限 5000 行 —— **200 页大小 + 5000
+- 窗口 `1h/24h/7d`;默认 20 条/页,API 层钳制上限 500(`_MAX_PAGE_SIZE`);
+  底层三个查询各自 `limit+1` 且单源上限 5000 行 —— **20 页大小 + 5000
   查询上限**共同防止单页放大。
 - 键集(keyset)游标:base64(JSON `{ts,rank,id,since,until,range}`),`<=2048`
   字符;翻页用 `(ts,rank,id) < cursor` 条件走索引,无 OFFSET 深翻页。

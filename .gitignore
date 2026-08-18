@@ -26,8 +26,8 @@ node_modules/
 /data/
 /backend/data/
 
-# Backup bundles (DB dump + anchor copy + manifest — contains encrypted credentials)
-/backups/
+# Acceptance / demo — personal working directory, never commit
+/acceptance/
 
 # Frontend build
 /frontend/dist/
