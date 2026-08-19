@@ -47,7 +47,7 @@ frontend/ React 控制台(事件台账/会话审计/规则治理/Skill 报告/�
 | `deploy/` | Docker 双副本 compose、systemd unit |
 | `ops/` | 备份与恢复演练脚本 |
 | `example/` | 环境变量示例、OpenClaw 宿主配置示例 |
-| `docs/` | 交付文档(部署/安全/API/运维/架构/容量/扩展/SSO) |
+| `docs/` | 交付文档(部署指南) |
 
 ## 本地启动
 
@@ -71,14 +71,7 @@ make test-fast        # 跳过 slow 标记
 
 | 文档 | 内容 | 受众 |
 |---|---|---|
-| [docs/deployment.md](docs/deployment.md) | 生产/内网/离线部署、初始化、多环境 | 甲方运维 |
-| [docs/security.md](docs/security.md) | 审计链机制、密钥管理、威胁模型、合规说明 | 安全评审 |
-| [docs/api.md](docs/api.md) | 92 端点分域清单、认证、WebSocket 协议、示例 | 集成工程师 |
-| [docs/operations.md](docs/operations.md) | 健康检查、监控指标、告警、备份恢复演练、升级回滚、故障排查 | 运维 |
-| [docs/architecture.md](docs/architecture.md) | 裁决链、状态机、模块设计 | 开发/评审 |
-| [docs/capacity.md](docs/capacity.md) | 并发/存储/性能边界与扩容路径 | 架构师 |
-| [docs/extending.md](docs/extending.md) | 规则/DLP/能力/Skill 体检扩展点、测试与前端开发 | 二次开发 |
-| [docs/sso.md](docs/sso.md) | OIDC/LDAP 对接、两角色模型、模型服务接入 | 平台对接 |
+| [docs/deployment.md](docs/deployment.md) | 部署架构、双副本、离线、环境变量、宿主接入、初始化、备份恢复、故障排查 | 甲方运维 |
 
 ## 生产配置
 
@@ -99,7 +92,7 @@ AGENTJUDGE_AUDIT_HMAC_KEY_FILE=/run/secrets/agentjudge-audit-hmac
 - 发布前必须重新生成 34 组红队证据并通过 manifest 门禁:
   `make redteam-scenarios && make redteam-release-dir-gate`
 - 迁移 forward-only + checksum 保护;回滚必须备份、锚点、HMAC key 三者一致。
-- 备份与恢复演练、升级回滚 SOP 见 [docs/operations.md](docs/operations.md)。
+- 备份与恢复演练、升级回滚 SOP 见 [docs/deployment.md](docs/deployment.md) §9-§10。
 
 ## 故障排查速查
 
