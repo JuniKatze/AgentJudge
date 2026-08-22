@@ -1,0 +1,44 @@
+# pnpm 极致严格模式 —— 前端依赖管理的强制约束。
+# 参考:https://pnpm.io/settings (pnpm 11 仅 pnpm-workspace.yaml 承载非 auth 设置)
+#
+# 目标:依赖解析、模块布局、构建脚本、运行前校验全部从严,
+#       任何未显式声明/未审阅/不同步的情况都以失败收口,不留宽松路径。
+
+# 仅含根包(frontend 是单一项目,非 workspace)
+packages: []
+
+# ===================== 依赖解析(严格) =====================
+# peer 依赖缺失或版本不满足时,安装直接失败(而非警告)。
+strictPeerDependencies: true
+# 不自动安装缺失的 peer 依赖,要求项目显式声明 —— 杜绝隐式依赖。
+autoInstallPeers: false
+# peer 依赖解析后做去重,避免同一依赖多实例。
+dedupePeerDependents: true
+
+# ===================== 模块布局(严格隔离) =====================
+# 依赖从虚拟 store 经符号链接隔离解析(默认值,显式声明以防漂移)。
+nodeLinker: isolated
+# 禁止提升依赖到 node_modules/.pnpm/node_modules —— 依赖只能从
+# 虚拟 store 解析,杜绝"幽灵依赖"(phantom dependencies)。
+hoist: false
+# 不向根 node_modules 公开提升任何依赖。
+publicHoistPattern: []
+# 禁止完全提升(shamefully-hoist 等同 publicHoistPattern=*),永不启用。
+shamefullyHoist: false
+
+# ===================== 构建脚本(默认拒绝,白名单批准) =====================
+# 存在未审阅的 postinstall 等构建脚本时,安装退出非零。
+strictDepBuilds: true
+# 构建脚本白名单:未列入的一律禁止执行。逐包审阅后显式批准。
+allowBuilds:
+  esbuild: true   # vite 依赖的原生二进制构建
+
+# ===================== 运行前校验 =====================
+# pnpm run/exec 前检查 node_modules 是否与 lockfile 同步,不同步直接报错。
+verifyDepsBeforeRun: error
+
+# ===================== 引擎与锁文件 =====================
+# 严格校验 Node.js 版本满足 package.json 的 engines 声明。
+engineStrict: true
+# 保守解析:直接依赖取满足范围的最低版本,提升可复现性。
+resolutionMode: lowest-direct

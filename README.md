@@ -54,7 +54,7 @@ frontend/ React 控制台(事件台账/会话审计/规则治理/Skill 报告/�
 需要 Docker、Python 3.12、uv、Node 22。
 
 ```bash
-make install          # 后端 uv sync + 前端 npm install + 插件依赖
+make install          # 后端 uv sync + 前端 pnpm install + 插件依赖
 make pg-up            # 启动本地 PostgreSQL 容器
 make admin-init       # 交互式创建初始管理员
 make dev              # 后端 + 前端开发服务器
