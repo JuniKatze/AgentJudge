@@ -123,8 +123,12 @@ def test_production_code_does_not_silently_swallow_broad_exceptions():
 
 
 def test_runtime_versions_have_one_cross_environment_contract():
-    python_version = (REPOSITORY / ".python-version").read_text().strip()
-    node_version = (REPOSITORY / ".node-version").read_text().strip()
+    # 版本文件按端就近管理:Python 归 backend,Node 归 frontend。
+    # Node 运行时版本管理统一用 fnm,唯一事实源是 frontend/.node-version;
+    # 契约测试统一校验所有环境(CI/Docker/Makefile)引用同一份版本。
+    python_version = (BACKEND / ".python-version").read_text().strip()
+    node_version = (BACKEND.parent / "frontend" / ".node-version").read_text().strip()
+    frontend = BACKEND.parent / "frontend"
     project = tomllib.loads((BACKEND / "pyproject.toml").read_text())
     workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
     dockerfile = (REPOSITORY / "Dockerfile").read_text()
@@ -132,14 +136,11 @@ def test_runtime_versions_have_one_cross_environment_contract():
 
     assert python_version == "3.12"
     assert project["project"]["requires-python"] == ">=3.12,<3.13"
-    assert "python-version-file: .python-version" in workflow
+    assert "python-version-file: backend/.python-version" in workflow
     assert f"ARG PYTHON_VERSION={python_version}" in dockerfile
 
     assert node_version == "22"
-    assert (REPOSITORY / ".nvmrc").read_text().strip() == node_version
-    assert f"nodejs {node_version}" in (REPOSITORY / ".tool-versions").read_text().splitlines()
-    assert tomllib.loads((REPOSITORY / ".mise.toml").read_text())["tools"]["node"] == node_version
-    assert "node-version-file: .node-version" in workflow
+    assert "node-version-file: frontend/.node-version" in workflow
     assert f"ARG NODE_VERSION={node_version}" in dockerfile
     assert "--using=$(NODE_VERSION)" in makefile
 
