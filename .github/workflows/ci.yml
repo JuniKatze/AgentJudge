@@ -31,14 +31,13 @@ jobs:
       - uses: astral-sh/setup-uv@v9.0.0
         with:
           version: "0.11.18"
+      # 前端运行时:node 由 setup-node 从 frontend/.node-version 锁定(22,与 mise.toml 一致)。
+      # pnpm 由 node 自带 corepack 激活,版本从 frontend/package.json 的 packageManager 字段
+      # 读取(pnpm@11.22.0)—— 单一来源,与本地 mise+corepack 用法一致。
+      # 不配 cache:pnpm:setup-node 在 pnpm 未装时会找不到 pnpm 而失败(此前 CI 一直挂在这)。
       - uses: actions/setup-node@v7.0.0
         with:
           node-version-file: frontend/.node-version
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: pnpm/action-setup@v4
-        with:
-          run_install: false
       - run: uv sync --locked
         working-directory: backend
       - run: uv run pip-audit
@@ -56,12 +55,12 @@ jobs:
           --manifest eval/redteam/results/release/manifest.json
           eval/redteam/results/release/scenarios-current.jsonl
         working-directory: backend
-      - run: pnpm install --frozen-lockfile
+      - run: corepack pnpm install --frozen-lockfile
         working-directory: frontend
-      - run: pnpm run api:generate
+      - run: corepack pnpm run api:generate
         working-directory: frontend
       - run: git diff --exit-code -- frontend/openapi.json frontend/src/lib/api-generated
-      - run: pnpm test && pnpm run build && pnpm run lint && pnpm audit --audit-level=high
+      - run: corepack pnpm test && corepack pnpm run build && corepack pnpm run lint && corepack pnpm audit --audit-level=high
         working-directory: frontend
       - run: npm ci --omit=peer
         working-directory: adapters/openclaw
