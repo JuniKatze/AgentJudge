@@ -1,0 +1,14 @@
+# ------------------------------------------------------------------
+# 前端运行时统一由 mise 管理 —— 这是本地开发/执行的运行时单一真源。
+#
+#   * node 版本在此锁定(22)。mise 的 node backend 也原生读取
+#     ./.node-version,两处保持同步;CI 与容器用不到 toml,靠
+#     .node-version 与 Dockerfile 的 NODE_VERSION 兜底。
+#   * pnpm 版本不在此声明,由 package.json 的 packageManager
+#     字段(pnpm@11.22.0)锁定,经 node 自带的 corepack 激活。
+#     这样 pnpm 版本只有一个来源,避免与依赖管理重复约定。
+#   * 依赖严格隔离模式见 pnpm-workspace.yaml。
+# ------------------------------------------------------------------
+
+[tools]
+node = "22"

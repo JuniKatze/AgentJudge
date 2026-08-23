@@ -5,25 +5,22 @@ PG_IMAGE ?= postgres:16-alpine
 TEST_DB ?= agentjudge_test
 TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 
-# 前端 Node 版本以 frontend/.node-version 为准。优先使用 fnm 的受管 Node，
-# 未安装版本管理器时回退系统 node。
-NODE_VERSION := $(strip $(shell cat frontend/.node-version))
-FNM := $(shell command -v fnm 2>/dev/null)
-MISE := $(shell command -v mise 2>/dev/null)
-# 前端依赖统一用 pnpm + corepack。corepack 读取 frontend/package.json 的
-# packageManager 字段自动锁定 pnpm 版本（项目级，不依赖全局安装）。
-FRONTEND_PKG := corepack pnpm
-ifeq ($(FNM),)
-ifeq ($(MISE),)
-FRONTEND_PKG := corepack pnpm
-else
+# 前端运行时统一由 mise 管理(frontend/mise.toml 锁定 node = 22)。
+# mise 未安装时直接失败,不做 fnm / 系统 node 静默回退 —— 这是运行时标准。
+# pnpm 版本不在此约定,由 frontend/package.json 的 packageManager
+# 字段(pnpm@11.22.0)锁定,经 node 自带 corepack 激活,在 mise 的 node 下执行。
 FRONTEND_PKG := mise exec -- corepack pnpm
-endif
-else
-FRONTEND_PKG := fnm exec --using=$(NODE_VERSION) -- corepack pnpm
-endif
+
+# mise 缺失时给出明确失败,而不是回退到系统 node。
+define require_mise
+	@command -v mise >/dev/null 2>&1 || { \
+		echo "ERROR: 前端运行时以 mise 为标准,请先安装 mise (https://mise.jdx.dev)"; \
+		exit 1; \
+	}
+endef
 
 install:
+	$(require_mise)
 	cd backend && uv sync
 	cd frontend && $(FRONTEND_PKG) install
 	cd adapters/openclaw && npm install --omit=peer
@@ -42,6 +39,7 @@ install-pointer:
 	@echo "  ⚠ 首次安装请核对 openclaw.json 的 plugins.load.paths 与 authToken 配置"
 
 build:
+	$(require_mise)
 	cd frontend && $(FRONTEND_PKG) run build
 
 dev:
@@ -50,11 +48,13 @@ dev:
 	@echo "Terminal 3 (Web): cd frontend && $(FRONTEND_PKG) run dev"
 
 test: test-db-up
+	$(require_mise)
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q --durations=8
 	cd frontend && $(FRONTEND_PKG) test && $(FRONTEND_PKG) run build && $(FRONTEND_PKG) run lint
 	cd adapters/openclaw && npm test
 
 test-fast: test-db-up
+	$(require_mise)
 	cd backend && AGENTJUDGE_DB_DSN='$(TEST_DB_DSN)' uv run pytest -q -m 'not slow' --durations=8
 	cd frontend && $(FRONTEND_PKG) test && $(FRONTEND_PKG) run build && $(FRONTEND_PKG) run lint
 	cd adapters/openclaw && npm test
@@ -98,6 +98,7 @@ restart:
 	@echo "==> Killing existing backend..."
 	@kill $$(ps aux | grep '[p]ython -m server' | awk '{print $$2}') 2>/dev/null; true
 	@sleep 1
+	$(require_mise)
 	@echo "==> Building frontend..."
 	@cd frontend && $(FRONTEND_PKG) run build
 	@echo "==> Starting backend..."

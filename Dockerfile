@@ -1,13 +1,16 @@
 # syntax=docker/dockerfile:1.7
+# NODE_VERSION 与 frontend/.node-version / frontend/mise.toml 的 node 保持同步(22)。
 ARG NODE_VERSION=22
 ARG PYTHON_VERSION=3.12
 
 FROM node:${NODE_VERSION}-bookworm-slim AS web-build
 WORKDIR /src/frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+# 前端以 pnpm 严格模式构建:corepack 读取 package.json 的 packageManager 锁定
+# pnpm 版本;依赖隔离模式由 pnpm-workspace.yaml 承载。npm 不兼容本项目,勿回退。
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+RUN corepack pnpm install --frozen-lockfile
 COPY frontend/ ./
-RUN npm run build
+RUN corepack pnpm run build
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 COPY --from=ghcr.io/astral-sh/uv:0.11.18 /uv /uvx /bin/
