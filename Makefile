@@ -6,7 +6,7 @@ TEST_DB ?= agentjudge_test
 TEST_DB_DSN ?= postgresql://agentjudge@127.0.0.1:5432/$(TEST_DB)
 
 # 前端运行时统一由 mise 管理(frontend/mise.toml 锁定 node = 22)。
-# mise 未安装时直接失败,不做 fnm / 系统 node 静默回退 —— 这是运行时标准。
+# mise 未安装时直接失败,不做其它版本管理器的静默回退 —— 这是运行时标准。
 # pnpm 版本不在此约定,由 frontend/package.json 的 packageManager
 # 字段(pnpm@11.22.0)锁定,经 node 自带 corepack 激活,在 mise 的 node 下执行。
 FRONTEND_PKG := mise exec -- corepack pnpm

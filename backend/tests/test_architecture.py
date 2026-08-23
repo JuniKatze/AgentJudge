@@ -124,12 +124,14 @@ def test_production_code_does_not_silently_swallow_broad_exceptions():
 
 def test_runtime_versions_have_one_cross_environment_contract():
     # 版本文件按端就近管理:Python 归 backend,Node 归 frontend。
-    # Node 运行时版本管理统一用 fnm,唯一事实源是 frontend/.node-version;
-    # 契约测试统一校验所有环境(CI/Docker/Makefile)引用同一份版本。
+    # Node 运行时版本管理统一用 mise,唯一事实源是 frontend/.node-version
+    # (mise.toml 的 node 与它保持同值);契约测试统一校验所有环境
+    # (CI/Docker/Makefile)引用同一份版本。
     python_version = (BACKEND / ".python-version").read_text().strip()
     node_version = (BACKEND.parent / "frontend" / ".node-version").read_text().strip()
     frontend = BACKEND.parent / "frontend"
     project = tomllib.loads((BACKEND / "pyproject.toml").read_text())
+    mise = tomllib.loads((frontend / "mise.toml").read_text())
     workflow = (REPOSITORY / ".github/workflows/ci.yml").read_text()
     dockerfile = (REPOSITORY / "Dockerfile").read_text()
     makefile = (REPOSITORY / "Makefile").read_text()
@@ -140,9 +142,14 @@ def test_runtime_versions_have_one_cross_environment_contract():
     assert f"ARG PYTHON_VERSION={python_version}" in dockerfile
 
     assert node_version == "22"
+    assert mise["tools"]["node"] == node_version
     assert "node-version-file: frontend/.node-version" in workflow
     assert f"ARG NODE_VERSION={node_version}" in dockerfile
-    assert "--using=$(NODE_VERSION)" in makefile
+    # 运行时统一由 mise 管理:Makefile 走 mise exec,且不再有 fnm / 系统 node 回退;
+    # pnpm 经 corepack 从 frontend/package.json 的 packageManager 激活。
+    assert "mise exec" in makefile
+    assert "fnm" not in makefile
+    assert "corepack pnpm" in makefile
 
     assert "python-downloads" not in (BACKEND / "pyproject.toml").read_text()
     assert "tuna.tsinghua.edu.cn" not in (BACKEND / "uv.lock").read_text()
